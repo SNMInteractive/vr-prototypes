@@ -200,6 +200,12 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   for (const n of Object.keys(wa)) { const d = Math.max(...wa[n].map((v, i) => Math.abs(v - (wb[n]?.[i] ?? 99)))); if (d > worst) { worst = d; worstName = n; } }
   console.log(`  ${Object.keys(wa).length} bones, largest difference ${worst} (${worstName})`);
   ok(worst < 0.02, 'remote ape bones match the sender\'s ape');
+  // A talks loudly: B's copy of A's ape opens its jaw and sticks its tongue out
+  await A.evaluate(() => { window.__net.G.voice.level = 1; });
+  await sleep(800);
+  const talk = await B.evaluate(() => { const A_ = [...window.__net.remotes.players.values()][0].ape; return { jaw: +A_.jaw.rotation.x.toFixed(2), tongueZ: +A_.mouth.tongue.position.z.toFixed(3), neck: !!A_.rig.getObjectByName('neck_foot') }; });
+  console.log('  B sees A talk', talk);
+  ok(talk.jaw < -0.4 && talk.tongueZ < -0.15 && talk.neck, 'remote ape opens its mouth and sticks its tongue out with A\'s voice');
   await B.evaluate(() => { let r = window.__net.G.playerApe.chest; while (r.parent && r.parent.parent) r = r.parent; r.visible = false; window.__net.G.apeHead.visible = false; });   // hide B's own ape for the picture
   // render B's view of A's ape from in front
   const shot = await B.evaluate(() => {

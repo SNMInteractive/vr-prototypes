@@ -2,7 +2,8 @@
 // coat colour. Each player's game solves its own arms (index.html updateApe / posePlayerArm) and sends
 // the result: the head pose, the local matrices of the body and arm bones (chest, belly, upper arms,
 // forearms, hands) and the finger curls, so a remote ape always matches what that player sees in the
-// mirror, whatever the arm solver does. The jaw follows their voice level. Updates play back ~120 ms
+// mirror, whatever the arm solver does. The jaw and the tongue follow their voice level; the neck bends
+// and the mouth has a roof, a floor and a tongue as yours does (index.html). Updates play back ~120 ms
 // late and are interpolated, so the apes move smoothly between packets.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -88,6 +89,7 @@ export function createRemoteApes(G) {
       if (o.isBone) bones[o.name] = o;
       if (!o.isMesh || o.name.startsWith('SM_ApeEye') || o.parent?.name?.startsWith('SM_ApeEye')) return;
       if (o.material.name === 'MAT_Ape_Mouth') { o.material = kit.mouthMat; return; }
+      if (o.name === 'SM_ApePlayer_body') G.flattenBodyNeck(o.geometry);   // keeps the body's neck out of the mouth
       o.material = body;
       if (o.isSkinnedMesh) o.frustumCulled = false;
     });
@@ -100,6 +102,8 @@ export function createRemoteApes(G) {
     headG.add(jawG);
     jawG.add(jaw);
     jaw.position.sub(hinge);
+    mouth.visible = false;   // roof, floor, throat and tongue instead (buildApeMouth in index.html)
+    const mouthParts = G.buildApeMouth(headG, jawG, jawG.position, jaw);
     const rig = root.getObjectByName('RIG_ApePlayer');
     p.group.add(rig);
     p.group.updateMatrixWorld(true);
@@ -121,10 +125,9 @@ export function createRemoteApes(G) {
       sides[S] = { fingers };
     }
     const chest = bind('chest');
-    return {
-      sides, jaw: jawG, bones, rig,
-      chestRel: new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, ONE),
-    };
+    const chestRel = new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, ONE);
+    G.skinApeNeck(head, bones.chest, chestRel);   // the neck bends between the head and the body
+    return { sides, jaw: jawG, mouth: mouthParts, bones, rig, chestRel };
   }
 
   // ---------- posing: copy the sender's bone matrices, curl the fingers ----------
@@ -132,6 +135,7 @@ export function createRemoteApes(G) {
   const _bd = new THREE.Vector3(), _bq = new THREE.Quaternion(), _bq2 = new THREE.Quaternion();
   function poseApe(A, st) {
     A.jaw.rotation.x = -0.5 * st.j;
+    A.mouth.set(st.j);   // the tongue comes out the louder they talk
     if (st.k) {
       BONES.forEach((name, i) => {
         const b = A.bones[name], m = st.k[i];
@@ -141,10 +145,10 @@ export function createRemoteApes(G) {
         e[0] = m[0]; e[1] = m[1]; e[2] = m[2]; e[4] = m[3]; e[5] = m[4]; e[6] = m[5];
         e[8] = m[6]; e[9] = m[7]; e[10] = m[8]; e[12] = m[9]; e[13] = m[10]; e[14] = m[11];
       });
-    } else {   // no bones from them (their ape model did not load): body under the head, arms at rest
-      _fwd.set(0, 0, -1).applyQuaternion(st.hq);
-      _yawQ.setFromAxisAngle(UP, Math.atan2(-_fwd.x, -_fwd.z));
-      _torsoM.compose(st.hp, _yawQ, ONE);
+    } else {   // no bones from them (their ape model did not load): body hanging from the head's neck, arms at rest
+      _yawQ.setFromAxisAngle(UP, G.bodyYawFromHead(st.hq));
+      _bd.copy(G.NECK_PIVOT).applyQuaternion(st.hq).add(st.hp).sub(_fwd.copy(G.NECK_PIVOT).applyQuaternion(_yawQ));
+      _torsoM.compose(_bd, _yawQ, ONE);
       _tm2.multiplyMatrices(_torsoM, A.chestRel).decompose(_bd, _bq, _bs);
       setBoneWorld(A.bones.chest, _bd, _bq);
     }
