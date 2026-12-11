@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proto 01 - Hand locomotion</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ccc; font-family: system-ui, sans-serif; overflow: hidden; }
+  #info { position: absolute; top: 10px; left: 10px; max-width: 420px; font-size: 13px; line-height: 1.4; background: rgba(0,0,0,.6); padding: 10px 12px; border-radius: 6px; }
+  #info b { color: #fff; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info">
+  <b>Proto 01: hand locomotion</b><br>
+  Press <b>Enter VR</b> on the headset. Push off the floor and walls with your hands.<br>
+  Left trigger: back to spawn. Right trigger: cycle tuning preset.<br>
+  Wrist panel (left hand) shows FPS, speed and preset.
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// ---------- Tuning (change these, reload, test) ----------
+const PRESETS = [
+  { name: 'default', jumpMult: 1.1, maxSpeed: 6.5, airDamping: 0.15, wallSlip: 0.25, gravity: 9.8 },
+  { name: 'floaty',  jumpMult: 1.3, maxSpeed: 8.0, airDamping: 0.05, wallSlip: 0.10, gravity: 6.0 },
+  { name: 'heavy',   jumpMult: 1.0, maxSpeed: 5.0, airDamping: 0.30, wallSlip: 0.50, gravity: 12.0 },
+];
+let presetIndex = 0;
+let P = PRESETS[presetIndex];
+const HAND_RADIUS = 0.07;      // m, sphere around each controller grip
+const BODY_RADIUS = 0.22;      // m, sphere around the headset
+const RELEASE_DIST = 0.012;    // m, how far the hand must pull away from a surface to let go
+const VEL_HISTORY = 6;         // frames averaged for the launch velocity
+const SPAWN = new THREE.Vector3(0, 0, 2);
+
+// ---------- Renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFoveation(1);
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07080a);
+scene.fog = new THREE.Fog(0x07080a, 4, 22);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.03, 60);
+camera.position.set(0, 1.4, 0);   // desktop preview only; XR overrides it
+
+// The rig is the player root. Locomotion only ever moves the rig (translation, never rotation).
+const rig = new THREE.Group();
+rig.position.copy(SPAWN);
+rig.add(camera);
+scene.add(rig);
+
+scene.add(new THREE.HemisphereLight(0x9aa6b8, 0x1a1210, 0.9));
+const lamp = new THREE.PointLight(0xffe2b0, 25, 14, 2);
+lamp.position.set(0, 4.5, 0);
+scene.add(lamp);
+
+// ---------- World: floor + boxes (all colliders are axis-aligned boxes) ----------
+const colliders = [];   // { min: Vector3, max: Vector3 }
+const matConcrete = new THREE.MeshLambertMaterial({ color: 0x5a5c5e });
+const matMetal = new THREE.MeshLambertMaterial({ color: 0x4a3a30 });
+const matTile = new THREE.MeshLambertMaterial({ color: 0x8a9290 });
+
+function addBox(cx, cy, cz, sx, sy, sz, mat) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+  mesh.position.set(cx, cy, cz);
+  scene.add(mesh);
+  colliders.push({
+    min: new THREE.Vector3(cx - sx / 2, cy - sy / 2, cz - sz / 2),
+    max: new THREE.Vector3(cx + sx / 2, cy + sy / 2, cz + sz / 2),
+  });
+  return mesh;
+}
+
+// Floor (thick so fast hands never tunnel through)
+addBox(0, -0.5, 0, 24, 1, 24, matConcrete);
+const grid = new THREE.GridHelper(24, 24, 0x222222, 0x222222);
+grid.position.y = 0.002;
+scene.add(grid);
+// Outer walls
+addBox(0, 2.5, -12, 24, 5, 0.6, matTile);
+addBox(0, 2.5, 12, 24, 5, 0.6, matTile);
+addBox(-12, 2.5, 0, 0.6, 5, 24, matTile);
+addBox(12, 2.5, 0, 0.6, 5, 24, matTile);
+// Obstacles: low step, table, two climb pillars, a high ledge, a narrow corridor
+addBox(-3, 0.25, -2, 2, 0.5, 2, matMetal);
+addBox(3, 0.45, -1, 1.6, 0.9, 1.0, matMetal);
+addBox(-1.2, 1.75, -6, 0.6, 3.5, 0.6, matConcrete);
+addBox(1.2, 1.75, -6, 0.6, 3.5, 0.6, matConcrete);
+addBox(0, 2.2, -9.5, 8, 0.4, 4, matMetal);
+addBox(6, 1.5, 4, 0.4, 3, 6, matTile);
+addBox(8, 1.5, 4, 0.4, 3, 6, matTile);
+
+// ---------- Collision helpers ----------
+const _q = new THREE.Vector3();
+// Push a sphere (center p, radius r) out of every collider. Returns { push, normal } or null.
+function resolveSphere(p, r) {
+  const push = new THREE.Vector3();
+  let normal = null;
+  const c = p.clone();
+  for (const b of colliders) {
+    _q.copy(c).clamp(b.min, b.max);
+    const d = c.distanceTo(_q);
+    let n, depth;
+    if (d > 1e-6) {
+      if (d >= r) continue;
+      n = c.clone().sub(_q).divideScalar(d);
+      depth = r - d;
+    } else {
+      // center inside the box: exit through the nearest face
+      const faces = [
+        [c.x - b.min.x, -1, 0, 0], [b.max.x - c.x, 1, 0, 0],
+        [c.y - b.min.y, 0, -1, 0], [b.max.y - c.y, 0, 1, 0],
+        [c.z - b.min.z, 0, 0, -1], [b.max.z - c.z, 0, 0, 1],
+      ].sort((a, b2) => a[0] - b2[0]);
+      const f = faces[0];
+      n = new THREE.Vector3(f[1], f[2], f[3]);
+      depth = f[0] + r;
+    }
+    c.addScaledVector(n, depth);
+    push.addScaledVector(n, depth);
+    if (!normal || n.y > normal.y) normal = n;  // prefer the most floor-like normal
+  }
+  return normal ? { push, normal } : null;
+}
+
+// ---------- Hands ----------
+const hands = [0, 1].map((i) => {
+  const grip = renderer.xr.getControllerGrip(i);
+  const ctrl = renderer.xr.getController(i);
+  rig.add(grip);
+  rig.add(ctrl);
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(HAND_RADIUS, 16, 12),
+    new THREE.MeshLambertMaterial({ color: 0x6b4a32 })
+  );
+  grip.add(mesh);
+  const hand = { i, grip, ctrl, mesh, source: null, handedness: null, anchor: null, normal: null };
+  ctrl.addEventListener('connected', (e) => { hand.source = e.data; hand.handedness = e.data.handedness; });
+  ctrl.addEventListener('disconnected', () => { hand.source = null; hand.anchor = null; });
+  ctrl.addEventListener('selectstart', () => onTrigger(hand));
+  return hand;
+});
+
+function pulse(hand, strength, ms) {
+  const act = hand.source?.gamepad?.hapticActuators?.[0];
+  if (act?.pulse) act.pulse(strength, ms);
+}
+
+function onTrigger(hand) {
+  if (hand.handedness === 'left') respawn();
+  else {
+    presetIndex = (presetIndex + 1) % PRESETS.length;
+    P = PRESETS[presetIndex];
+    pulse(hand, 0.5, 60);
+  }
+}
+
+function handWorld(hand, out) {
+  return out.copy(hand.grip.position).add(rig.position);   // rig never rotates
+}
+
+// ---------- Wrist HUD ----------
+const hudCanvas = document.createElement('canvas');
+hudCanvas.width = 256; hudCanvas.height = 128;
+const hudCtx = hudCanvas.getContext('2d');
+const hudTex = new THREE.CanvasTexture(hudCanvas);
+const hud = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true }));
+hud.position.set(0, 0.06, 0.06);
+hud.rotation.x = -Math.PI / 3;
+let hudAttached = false;
+
+function drawHud(fps, speed) {
+  hudCtx.clearRect(0, 0, 256, 128);
+  hudCtx.fillStyle = 'rgba(0,0,0,0.65)';
+  hudCtx.fillRect(0, 0, 256, 128);
+  hudCtx.fillStyle = fps < 70 ? '#ff6060' : '#9f9';
+  hudCtx.font = 'bold 30px monospace';
+  hudCtx.fillText(`${fps.toFixed(0)} fps`, 12, 38);
+  hudCtx.fillStyle = '#ddd';
+  hudCtx.font = '24px monospace';
+  hudCtx.fillText(`${speed.toFixed(1)} m/s`, 12, 72);
+  hudCtx.fillText(`preset: ${P.name}`, 12, 106);
+  hudTex.needsUpdate = true;
+}
+
+// ---------- Locomotion state ----------
+const velocity = new THREE.Vector3();
+const moveHistory = [];          // recent per-frame body velocities while touching
+const prevRig = new THREE.Vector3();
+const _hw = new THREE.Vector3();
+const _d = new THREE.Vector3();
+const _corr = new THREE.Vector3();
+
+function respawn() {
+  rig.position.copy(SPAWN);
+  velocity.set(0, 0, 0);
+  moveHistory.length = 0;
+  for (const h of hands) h.anchor = null;
+}
+
+function stepLocomotion(dt) {
+  prevRig.copy(rig.position);
+  const wasTouching = hands.some((h) => h.anchor);
+
+  // 1) Free flight: gravity, damping, speed clamp (only when no hand holds a surface)
+  if (!wasTouching) {
+    velocity.y -= P.gravity * dt;
+    velocity.multiplyScalar(Math.max(0, 1 - P.airDamping * dt));
+    if (velocity.length() > P.maxSpeed) velocity.setLength(P.maxSpeed);
+    rig.position.addScaledVector(velocity, dt);
+  }
+
+  // 2) Hands: anchored hands keep their contact point; the body moves opposite to the hand.
+  for (const h of hands) {
+    if (!h.source) continue;
+    handWorld(h, _hw);
+
+    if (h.anchor) {
+      // Slow slide on steep walls so you cannot hang forever
+      if (h.normal.y < 0.5) h.anchor.y -= P.wallSlip * dt;
+      _d.copy(_hw).sub(h.anchor);
+      const s = _d.dot(h.normal);           // + means hand moved away from the surface
+      if (s > RELEASE_DIST) {
+        h.anchor = null;
+      } else {
+        // tangential: full friction; normal: only push out, never pull in
+        _corr.copy(_d).addScaledVector(h.normal, -s).negate();
+        if (s < 0) _corr.addScaledVector(h.normal, -s);
+        rig.position.add(_corr);
+        handWorld(h, _hw);
+      }
+    }
+
+    if (!h.anchor) {
+      const hit = resolveSphere(_hw, HAND_RADIUS);
+      if (hit) {
+        rig.position.add(hit.push);        // hand pushed into a surface: body goes the other way
+        handWorld(h, _hw);
+        h.anchor = _hw.clone();
+        h.normal = hit.normal.clone();
+        const impact = Math.min(1, velocity.length() / 5);
+        pulse(h, 0.15 + 0.5 * impact, 25);
+      }
+    }
+  }
+
+  // 3) Body sphere at the head must never enter geometry
+  const headWorld = _hw.copy(camera.position).add(rig.position);
+  const bodyHit = resolveSphere(headWorld, BODY_RADIUS);
+  if (bodyHit) {
+    rig.position.add(bodyHit.push);
+    const into = velocity.dot(bodyHit.normal);
+    if (into < 0) velocity.addScaledVector(bodyHit.normal, -into);
+  }
+
+  // 4) Velocity bookkeeping: while touching, velocity comes from how the hands moved the body
+  const touching = hands.some((h) => h.anchor);
+  if (touching) {
+    const v = rig.position.clone().sub(prevRig).divideScalar(dt);
+    moveHistory.push(v);
+    if (moveHistory.length > VEL_HISTORY) moveHistory.shift();
+    velocity.set(0, 0, 0);
+  } else if (wasTouching) {
+    // Just let go: launch with the averaged recent motion
+    velocity.set(0, 0, 0);
+    for (const v of moveHistory) velocity.add(v);
+    if (moveHistory.length) velocity.divideScalar(moveHistory.length).multiplyScalar(P.jumpMult);
+    if (velocity.length() > P.maxSpeed) velocity.setLength(P.maxSpeed);
+    moveHistory.length = 0;
+  }
+
+  if (rig.position.y < -10) respawn();
+
+  for (const h of hands) h.mesh.material.color.setHex(h.anchor ? 0xb04a3a : 0x6b4a32);
+  return touching ? (moveHistory.at(-1)?.length() ?? 0) : velocity.length();
+}
+
+// ---------- Loop ----------
+const clock = new THREE.Clock();
+let frames = 0, fpsTime = 0, fps = 0, hudTimer = 0, lastSpeed = 0;
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  frames++; fpsTime += dt;
+  if (fpsTime >= 0.5) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }
+
+  if (renderer.xr.isPresenting) {
+    lastSpeed = stepLocomotion(dt);
+    const left = hands.find((h) => h.handedness === 'left');
+    if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
+    hudTimer += dt;
+    if (hudTimer > 0.25) { hudTimer = 0; drawHud(fps, lastSpeed); }
+  } else {
+    // desktop preview: slow orbit so you can see the test room
+    const t = clock.elapsedTime * 0.15;
+    rig.position.set(Math.sin(t) * 6, 0.6, Math.cos(t) * 6);
+    camera.lookAt(0, 1, -3);
+  }
+  renderer.render(scene, camera);
+});
+
+renderer.xr.addEventListener('sessionstart', () => { camera.rotation.set(0, 0, 0); respawn(); });
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
