@@ -66,9 +66,15 @@ def torso_map(p):
     x, y, z = -p[0], -p[1], p[2]
     return Vector((x * 1.36, (y - 0.015) * 1.1 + 0.0, 0.06 + (z - 0.83) * 0.935))
 
+sys.path.insert(0, HERE)
+from ape_sdf import Ape
+APE = Ape('dummy')
+BRAIN_C, BRAIN_S = APE.brain['center'], APE.brain['scale']
+
 def brain_map(p, c):
+    """Cortex centre onto the ape's brain centre, scaled to fill its (big, cartoon) skull."""
     x, y, z = -p[0], -p[1], p[2]
-    return Vector((x * 1.15, (y + c[1]) * 1.15 - 0.03, (z - c[2]) * 1.15 + 0.875))
+    return Vector((x * BRAIN_S + BRAIN_C[0], (y + c[1]) * BRAIN_S + BRAIN_C[1], (z - c[2]) * BRAIN_S + BRAIN_C[2]))
 
 def evaluated_copy(names, mapper):
     """Join evaluated copies of the named objects into one bmesh, mapped into ape space."""
@@ -229,6 +235,8 @@ if __name__ == '__main__':
     log('parts', len(parts), 'tris', total)
     for p in parts:
         bb = np.array([v.co[:] for v in p.data.vertices])
+        depth = APE.eval(bb)
+        if depth.max() > -0.004: log(f'  !! {p.name} reaches {depth.max():+.4f} m from the skin (should stay inside)')
         log(f'  {p.name:28s} {len(p.data.polygons):5d} tris  x {bb[:,0].min():+.3f}..{bb[:,0].max():+.3f}  y {bb[:,1].min():+.3f}..{bb[:,1].max():+.3f}  z {bb[:,2].min():+.3f}..{bb[:,2].max():+.3f}')
     bpy.ops.object.select_all(action='DESELECT')
     for p in parts: p.select_set(True)
