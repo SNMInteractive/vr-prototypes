@@ -27,7 +27,7 @@
   Grip: grab an ape dummy. Grab two parts of it with both grips and pull your hands apart: the joint between them tears. Grab a hand and the body and the hand comes off; the head comes off at the neck, arms at the shoulder or elbow; both halves of the body split it down the middle. Parts and chunks can be thrown.<br>
   Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
   Watch on the back of your right wrist: poke - / + with your left index finger (keep the left trigger released) for volume, brightness and height (lower it if your hands can't reach the floor).<br>
-  Look in the mirror next to spawn to see yourself.<br>
+  Look in the mirror next to spawn to see yourself: the same ape as the dummies, with your head, arms, hands and fingers following you.<br>
   You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). B: cycle tuning preset. Y: reset dummies.<br>
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
@@ -2284,7 +2284,11 @@ apeTorso.add(apeBody);
 blob(APE.skin, 0, -0.5, -0.085, 0.13, 0.19, 0.05, apeTorso); // belly patch
 const SHOULDERS = [-1, 1].map((x) => new THREE.Vector3(x * 0.19, -0.27, 0.07));
 // the body reaches from the neck to the floor whatever head height you pick on the watch
-function fitApeBody() { apeTorso.scale.y = settings.height / 0.8; }
+function fitApeBody() {
+  apeTorso.scale.y = settings.height / 0.8;
+  // Blender ape: stretch or squash the belly so the hips stay near the floor
+  if (PLAYER_APE) PLAYER_APE.belly.scale.y = THREE.MathUtils.clamp(1 + (settings.height - PLAYER_APE.eyeHeight) / PLAYER_APE.bellyLen, 0.45, 1.6);
+}
 for (const x of [-1, 1]) {
   blob(APE.fur, x * 0.19, -0.27, 0.07, 0.085, 0.08, 0.08, apeTorso);    // shoulder
 }
@@ -2320,26 +2324,172 @@ function updateApe(headPos, headQuat) {
   apeTorso.position.copy(apeHead.position);
   apeTorso.quaternion.copy(_yawQ);
   apeTorso.updateMatrixWorld();
+  const PA = PLAYER_APE;
+  if (PA) { _torsoM.compose(apeTorso.position, apeTorso.quaternion, _one); posePlayerApe(_torsoM); }
+  const UA = PA ? PA.upper : ARM_UPPER, LA = PA ? PA.lower : ARM_LOWER;
   hands.forEach((h, k) => {
     const arm = apeArms[k];
     const side = h.source ? (h.handedness === 'left' ? 0 : 1) : k;
-    _sh.copy(SHOULDERS[side]).applyMatrix4(apeTorso.matrixWorld);
+    const S = side ? 'R' : 'L';
+    if (PA) _sh.copy(PA.sides[S].shoulder).applyMatrix4(_torsoM);
+    else _sh.copy(SHOULDERS[side]).applyMatrix4(apeTorso.matrixWorld);
     if (h.source) _wr.set(h.apeHand.side * 0.028, 0.1, 0).applyMatrix4(h.grip.matrixWorld);   // wrist, behind the palm (grip space)
+    else if (PA) _wr.set(PA.sides[S].s * 0.028, 0.1, 0).applyMatrix4(_tm2.multiplyMatrices(_torsoM, PA.sides[S].restGrip));
     else _wr.copy(_restWrist.set(side ? 0.3 : -0.3, -0.9, -0.05)).applyMatrix4(apeTorso.matrixWorld);
     // two-bone IK: elbow bends down, back and out
     _dir.subVectors(_wr, _sh);
-    const d = Math.min(Math.max(_dir.length(), 0.05), ARM_UPPER + ARM_LOWER - 0.001);
+    const d = Math.min(Math.max(_dir.length(), 0.05), UA + LA - 0.001);
     _dir.normalize();
-    const cosA = (ARM_UPPER * ARM_UPPER + d * d - ARM_LOWER * ARM_LOWER) / (2 * ARM_UPPER * d);
+    const cosA = (UA * UA + d * d - LA * LA) / (2 * UA * d);
     const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
     _pole.set(side ? 0.6 : -0.6, -1, 0.4).applyQuaternion(_yawQ);
     _pole.addScaledVector(_dir, -_pole.dot(_dir)).normalize();
-    _el.copy(_sh).addScaledVector(_dir, ARM_UPPER * cosA).addScaledVector(_pole, ARM_UPPER * sinA);
+    _el.copy(_sh).addScaledVector(_dir, UA * cosA).addScaledVector(_pole, UA * sinA);
+    if (PA) { posePlayerArm(S, _sh, _el, _wr, _yawQ, h); return; }
     placeLimb(arm.upper, _sh, _el, 0.055);
     placeLimb(arm.lower, _el, _wr, 0.048);
     arm.elbow.position.copy(_el);
   });
 }
+
+// ---------- Your ape on the Blender body (assets/ape-player.glb, built by tools/blender/build_player.py) ----------
+// The same ape as the dummies, rigged: a skinned body (chest, belly, upper arms, forearms), skinned
+// three-finger hands (three joints a finger) and a rigid head with a jaw. The head follows the headset,
+// the chest hangs under it (yaw only), the arms reach the hands by the two-bone IK above, the hand
+// bones follow the controller grips and the fingers curl like the hand pose. The procedural ape stays
+// as the fallback; its hidden finger chains still give the fingertip that presses the watch.
+const _tm2 = new THREE.Matrix4(), _restTorso = new THREE.Matrix4(), _torsoM = new THREE.Matrix4();
+const _one = new THREE.Vector3(1, 1, 1), _tm = new THREE.Matrix4(), _bm = new THREE.Matrix4(), _bq = new THREE.Quaternion(),
+  _bq2 = new THREE.Quaternion(), _bd = new THREE.Vector3(), _bd2 = new THREE.Vector3(), _bs = new THREE.Vector3();
+function setBoneWorld(bone, pos, quat) {
+  bone.parent.updateWorldMatrix(true, false);
+  _bm.compose(pos, quat, _one).premultiply(_tm.copy(bone.parent.matrixWorld).invert());
+  _bm.decompose(bone.position, bone.quaternion, _bs);
+  bone.updateMatrixWorld(true);
+}
+function buildPlayerApe(root, info) {
+  root.updateMatrixWorld(true);
+  const V = (a) => new THREE.Vector3(...a);
+  const eyes = V(info.eyes), hinge = V(info.jaw_hinge);
+  const look = { fur: furLambert(APE.fur.color, FUR_TEX, 7), dark: furLambert(APE.furDark.color, FUR_TEX, 7),
+                 skin: furLambert(APE.skin.color, SKIN_TEX, 9), mouth: furLambert(APE.mouth.color, SKIN_TEX, 9) };
+  const KEY = { MAT_Ape_Fur: 'fur', MAT_Ape_FurDark: 'dark', MAT_Ape_Skin: 'skin', MAT_Ape_Mouth: 'mouth' };
+  const bones = {}, palms = {};
+  root.traverse((o) => {
+    if (o.isBone) bones[o.name] = o;
+    if (!o.isMesh || o.name.startsWith('SM_ApeEye') || o.parent?.name?.startsWith('SM_ApeEye')) return;
+    const g = o.geometry;
+    if (!g.attributes.color) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
+    let key = KEY[o.material.name] ?? 'fur';
+    if (key === 'skin' && o.isSkinnedMesh && !/hand/.test(o.name + o.parent?.name)) key = 'fur';   // no belly patch: one coat of fur
+    let p = o; while (p && !/^SM_ApePlayer_hand_[LR]$/.test(p.name)) p = p.parent;
+    if (p && key === 'skin') {
+      o.material = look.skin.clone();
+      o.material.onBeforeCompile = look.skin.onBeforeCompile;
+      o.material.customProgramCacheKey = look.skin.customProgramCacheKey;
+      palms[p.name.slice(-1)] = o;
+    }
+    else o.material = look[key];
+    if (o.isSkinnedMesh) o.frustumCulled = false;
+  });
+  // head, jaw and mouth: rigid, in the head group (origin between the eyes), on the head layer
+  for (const c of apeHead.children.slice()) if (c !== apeJaw) c.removeFromParent();
+  for (const c of apeJaw.children.slice()) c.removeFromParent();
+  const head = root.getObjectByName('SM_ApePlayer_head'), jaw = root.getObjectByName('SM_ApePlayer_jaw'), mouth = root.getObjectByName('SM_ApePlayer_mouth');
+  apeHead.add(head, mouth);
+  head.position.sub(eyes);
+  mouth.position.sub(eyes);
+  apeJaw.position.copy(hinge).sub(eyes);
+  apeJaw.add(jaw);
+  jaw.position.sub(hinge);
+  apeHead.traverse((o) => o.layers.set(HEAD_LAYER));
+  // body: hide the procedural torso and arms, show the skinned ones
+  for (const c of apeTorso.children) c.visible = false;
+  for (const a of apeArms) for (const m of Object.values(a)) m.visible = false;
+  const rig = root.getObjectByName('RIG_ApePlayer');
+  ape.add(rig);
+  rig.updateMatrixWorld(true);
+  const bind = (name) => ({ pos: bones[name].getWorldPosition(new THREE.Vector3()), quat: bones[name].getWorldQuaternion(new THREE.Quaternion()) });
+  const sides = {};
+  for (const S of ['L', 'R']) {
+    const s = S === 'L' ? -1 : 1, g = info.grips[S];
+    const grip = new THREE.Matrix4().makeBasis(V(g.x), V(g.y), V(g.z)).setPosition(V(g.origin));
+    const gripQ = new THREE.Quaternion().setFromRotationMatrix(grip);
+    const handB = bones[`hand_${S}`];
+    const up = bind(`upperarm_${S}`), fo = bind(`forearm_${S}`);
+    // finger joints: curl about the same grip-space axes as the procedural hand (see buildApeHand)
+    const tdir = new THREE.Vector3(-s * 0.25, -0.4, -0.88).normalize().negate();
+    const thumbAxis = new THREE.Vector3(0, s, 0).addScaledVector(tdir, -s * tdir.y).normalize();
+    const fingers = {};
+    for (const f of ['index', 'big', 'thumb']) {
+      const axisW = (f === 'thumb' ? thumbAxis.clone() : new THREE.Vector3(0, 0, -s)).applyQuaternion(gripQ);
+      fingers[f] = [0, 1, 2].map((k) => {
+        const b = bones[`${f}${k}_${S}`];
+        return { bone: b, rest: b.quaternion.clone(), axis: axisW.clone().applyQuaternion(bind(b.name).quat.invert()) };
+      });
+    }
+    sides[S] = {
+      s, hand: handB, palm: palms[S],
+      handInGrip: new THREE.Matrix4().copy(grip).invert().multiply(handB.matrixWorld),
+      restGrip: new THREE.Matrix4().makeTranslation(-eyes.x, -eyes.y, -eyes.z).multiply(grip),   // head-relative rest pose
+      shoulder: V(info.shoulders[S]).sub(eyes),
+      upper: { bone: bones[`upperarm_${S}`], quat: up.quat, dir: fo.pos.clone().sub(up.pos).normalize() },
+      fore: { bone: bones[`forearm_${S}`], quat: fo.quat, dir: new THREE.Vector3(s * 0.028, 0.1, 0).applyMatrix4(grip).sub(fo.pos).normalize() },
+      fingers,
+    };
+  }
+  const chest = bind('chest');
+  return {
+    sides, upper: info.arm_upper, lower: info.arm_lower, eyeHeight: eyes.y,
+    chest: bones.chest, belly: bones.belly, bellyLen: 0.33,
+    chestRel: new THREE.Matrix4().compose(chest.pos.clone().sub(eyes), chest.quat, _one),
+  };
+}
+async function loadPlayerApe() {
+  try {
+    const timeout = new Promise((_, no) => setTimeout(() => no(new Error('timed out')), 20000));
+    const [gltf, info] = await Promise.race([Promise.all([new GLTFLoader().loadAsync('assets/ape-player.glb'),
+      fetch('assets/ape-player.json').then((r) => r.json())]), timeout]);
+    return buildPlayerApe(gltf.scene, info);
+  } catch (e) {
+    console.warn('Player ape model did not load, keeping the procedural ape:', e);
+    return null;
+  }
+}
+const PLAYER_APE = await loadPlayerApe();
+
+// Pose the player rig for this frame (called from updateApe). torsoM: head position + yaw, unscaled.
+function posePlayerApe(torsoM) {
+  const PA = PLAYER_APE;
+  _restTorso.copy(torsoM);
+  _tm.multiplyMatrices(torsoM, PA.chestRel).decompose(_bd, _bq, _bs);
+  setBoneWorld(PA.chest, _bd, _bq);
+}
+function posePlayerArm(S, sh, el, wr, yawQ, h) {
+  const side = PLAYER_APE.sides[S];
+  for (const [seg, a, b] of [[side.upper, sh, el], [side.fore, el, wr]]) {
+    _bd.copy(seg.dir).applyQuaternion(yawQ);
+    _bd2.subVectors(b, a).normalize();
+    _bq.setFromUnitVectors(_bd, _bd2).multiply(_bq2.copy(yawQ).multiply(seg.quat));
+    setBoneWorld(seg.bone, a, _bq);
+  }
+  // hand bone: on the controller grip, or in the rest pose beside the body
+  if (h?.source) _tm.multiplyMatrices(h.grip.matrixWorld, side.handInGrip);
+  else _tm.multiplyMatrices(_tm2.multiplyMatrices(_restTorso, side.restGrip), side.handInGrip);
+  _tm.decompose(_bd, _bq, _bs);
+  setBoneWorld(side.hand, _bd, _bq);
+  // fingers follow the hand pose curls
+  const curl = h?.apeHand?.curl ?? { index: 0, big: 0, thumb: 0 };
+  for (const f of ['index', 'big', 'thumb']) {
+    side.fingers[f].forEach((j, k) => { j.bone.quaternion.copy(j.rest).multiply(_bq2.setFromAxisAngle(j.axis, CURL_ANGLES[f][k] * curl[f])); });
+  }
+  side.hand.updateMatrixWorld(true);
+  if (h) {
+    if (!h.apeHand.skinned) { h.apeHand.group.traverse((o) => { if (o.isMesh) o.visible = false; }); h.apeHand.skinned = true; }
+    if (side.palm) h.mesh = side.palm;   // the palm tints while the hand holds a surface
+  }
+}
+
 
 // ---------- Mirror next to spawn, so you can see your ape ----------
 const mirror = new Reflector(new THREE.PlaneGeometry(1.4, 2.2), { textureWidth: 512, textureHeight: 800, color: 0xb8c0c8 });
@@ -2480,6 +2630,7 @@ const strap = new THREE.Mesh(new THREE.TorusGeometry(0.047, 0.007, 6, 24), new T
 strap.position.set(0, 0, -0.056);   // wraps the forearm under the case
 strap.rotation.y = Math.PI / 2;
 watch.add(watchCase, watchFace, strap);
+if (PLAYER_APE) { watch.position.x = 0.078; strap.position.z = -0.05; hud.position.x = -0.082; }   // the Blender ape's wrists are thicker
 let watchAttached = false;
 let watchDirty = true;
 
