@@ -240,7 +240,35 @@ const APE = {
   pupil: new THREE.MeshBasicMaterial({ color: 0x111111 }),
   mouth: new THREE.MeshLambertMaterial({ color: 0x3a0608 }),
   tooth: new THREE.MeshLambertMaterial({ color: 0xf2ead8 }),
+  sclera: new THREE.MeshLambertMaterial({ color: 0xf4efe6 }),
+  iris: new THREE.MeshLambertMaterial({ color: 0xe8961e, emissive: 0x2a1200 }),
+  shine: new THREE.MeshBasicMaterial({ color: 0xffffff }),
 };
+
+// The ape face, described once for the right side (x >= 0) in head space: head centre at the origin,
+// facing -z. Parts at x = 0 sit on the middle line (split in half on dummies); the rest are mirrored.
+// role picks the material, box marks a tooth. Jaw parts are relative to the jaw hinge.
+const APE_FACE = [
+  ['furDark', 0, 0.066, -0.078, 0.115, 0.03, 0.06],      // brow
+  ['skin', 0.042, 0.0, -0.088, 0.062, 0.072, 0.05],      // face mask lobe (two lobes make a heart)
+  ['skin', 0, -0.04, -0.1, 0.085, 0.06, 0.06],           // lower face
+  ['sclera', 0.042, 0.012, -0.133, 0.027, 0.029, 0.018], // big round eyes
+  ['iris', 0.042, 0.012, -0.149, 0.018, 0.02, 0.006],
+  ['pupil', 0.042, 0.012, -0.154, 0.009, 0.011, 0.004],
+  ['shine', 0.049, 0.021, -0.157, 0.004, 0.004, 0.002],
+  ['skin', 0, -0.05, -0.125, 0.07, 0.035, 0.055],        // upper muzzle
+  ['pupil', 0.022, -0.045, -0.176, 0.008, 0.006, 0.006], // nostril
+  ['fur', 0.14, 0.02, 0, 0.055, 0.062, 0.02],            // ear
+  ['skin', 0.145, 0.02, -0.012, 0.04, 0.044, 0.01],      // inner ear
+  ['tooth', 0.01, -0.075, -0.166, 0, 0, 0, 'box'],
+  ['tooth', 0.03, -0.074, -0.16, 0, 0, 0, 'box'],
+];
+const APE_JAW_HINGE = new THREE.Vector3(0, -0.07, -0.08);
+const APE_JAW = [
+  ['skin', 0, -0.012, -0.05, 0.065, 0.024, 0.055],       // lower jaw
+  ['mouth', 0, 0.012, -0.055, 0.055, 0.02, 0.045],       // inside of the mouth
+];
+const TOOTH_BOX = new THREE.BoxGeometry(0.014, 0.014, 0.008);
 const APE_SPHERE = new THREE.SphereGeometry(1, 16, 12);
 function blob(mat, x, y, z, sx, sy, sz, parent) {
   const m = new THREE.Mesh(APE_SPHERE, mat);
@@ -255,19 +283,29 @@ function blob(mat, x, y, z, sx, sy, sz, parent) {
 function buildApeHand(side) {
   const g = new THREE.Group();
   const palmMat = APE.skin.clone();
-  const palm = blob(palmMat, 0, -0.005, -0.005, 0.045, 0.024, 0.055, g);
+  const palm = blob(palmMat, 0, -0.006, -0.01, 0.04, 0.018, 0.05, g);
+  blob(APE.fur, 0, 0.008, -0.004, 0.042, 0.014, 0.046, g);   // furry back of the hand
   const idx = side > 0 ? 3 : 0;   // index finger sits next to the thumb
   let curledIndex = null;
   for (let k = 0; k < 4; k++) {
-    const f = blob(palmMat, (k - 1.5) * 0.022, -0.02, -0.062, 0.012, 0.014, 0.024, g);
-    f.rotation.x = 0.6;
-    if (k === idx) curledIndex = f;
+    const x = (k - 1.5) * 0.019;
+    const finger = new THREE.Group();
+    blob(palmMat, x, -0.014, -0.071, 0.0095, 0.0095, 0.02, finger).rotation.x = 0.35;   // first joint
+    blob(palmMat, x, -0.031, -0.086, 0.0085, 0.0085, 0.016, finger).rotation.x = 1.0;   // curled tip
+    g.add(finger);
+    if (k === idx) curledIndex = finger;
   }
   // straight index finger, shown while the trigger is held (for pressing the watch)
-  const tipLocal = new THREE.Vector3((idx - 1.5) * 0.022, -0.012, -0.135);
-  const pointer = blob(palmMat, tipLocal.x, -0.012, -0.095, 0.011, 0.011, 0.042, g);
+  const ix = (idx - 1.5) * 0.019;
+  const tipLocal = new THREE.Vector3(ix, -0.01, -0.13);
+  const pointer = new THREE.Group();
+  blob(palmMat, ix, -0.01, -0.076, 0.0095, 0.0095, 0.021, pointer);
+  blob(palmMat, ix, -0.01, -0.111, 0.0085, 0.0085, 0.018, pointer);
   pointer.visible = false;
-  blob(palmMat, side * 0.045, 0.004, -0.025, 0.013, 0.013, 0.028, g).rotation.y = side * 0.5;
+  g.add(pointer);
+  const thumb = blob(palmMat, side * 0.042, -0.004, -0.03, 0.011, 0.011, 0.024, g);
+  thumb.rotation.y = side * 0.6;
+  blob(palmMat, side * 0.052, -0.01, -0.052, 0.009, 0.009, 0.016, g).rotation.y = side * 0.3;
   blob(APE.fur, 0, 0.0, 0.045, 0.042, 0.032, 0.042, g);   // cuff (kept low so it clears the watch)
   return { group: g, palm, curledIndex, pointer, tipLocal };
 }
@@ -839,21 +877,26 @@ function buildHalf(s, look) {
   inner.add(limbBetween(look.fur, V(s * 0.2, 0.9, 0), V(s * 0.3, 0.6, 0.02), 0.055));    // long upper arm
   put(blob(look.fur, 0, 0, 0, 0.05, 0.05, 0.05), s * 0.3, 0.6, 0.02);              // elbow
   inner.add(limbBetween(look.fur, V(s * 0.3, 0.6, 0.02), V(s * 0.32, 0.4, 0.05), 0.048)); // forearm
-  put(blob(DUMMY_SKIN, 0, 0, 0, 0.045, 0.055, 0.04), s * 0.32, 0.35, 0.06);        // knuckle hand
-  put(blob(look.fur, 0, 0, 0, 0.06, 0.06, 0.022), s * 0.135, 1.12, 0);             // ear
-  put(blob(DUMMY_SKIN, 0, 0, 0, 0.042, 0.042, 0.01), s * 0.14, 1.12, 0.012);
-  put(blob(APE.eye, 0, 0, 0, 0.022, 0.022, 0.015), s * 0.042, 1.125, 0.125);       // eye
-  put(blob(APE.pupil, 0, 0, 0, 0.009, 0.011, 0.004), s * 0.042, 1.125, 0.14);
+  put(blob(DUMMY_SKIN, 0, 0, 0, 0.028, 0.038, 0.02), s * 0.325, 0.37, 0.055);     // hanging hand
+  for (let k = 0; k < 4; k++) put(blob(DUMMY_SKIN, 0, 0, 0, 0.008, 0.022, 0.008), s * 0.325, 0.32, 0.055 + (k - 1.5) * 0.013);
+  put(blob(DUMMY_SKIN, 0, 0, 0, 0.008, 0.018, 0.008), s * 0.31, 0.35, 0.078);      // thumb
+
+  // the shared ape face (head space -> dummy space: centre at y 1.1, facing +z, a little set back)
+  const faceMat = { fur: look.fur, furDark: look.dark, skin: DUMMY_SKIN };
+  const placeFace = ([role, x, y, z, sx, sy, sz, kind], ox, oy, oz) => {
+    const mat = faceMat[role] ?? APE[role];
+    const at = [s * x + ox, 1.1 + y + oy, -z - 0.02 + oz];
+    if (kind === 'box') put(new THREE.Mesh(TOOTH_BOX, mat), at[0], at[1], at[2]);
+    else if (x === 0) put(halfEllipsoid(sx, sy, sz, mat, s), at[0], at[1], at[2]);   // middle line: split
+    else put(blob(mat, 0, 0, 0, sx, sy, sz), at[0], at[1], at[2]);
+  };
+  for (const f of APE_FACE) placeFace(f, 0, 0, 0);
+  for (const f of APE_JAW) placeFace(f, 0, APE_JAW_HINGE.y - 0.012, -APE_JAW_HINGE.z);   // jaw hangs a little open
 
   // split trunk and head (each a half shell with a red cut face)
   inner.add(halfLathe(DUMMY_PROFILE, look.fur, s));                                 // one body, hips to crown
   put(halfEllipsoid(0.13, 0.19, 0.05, DUMMY_SKIN, s), 0, 0.64, 0.115);              // belly patch
-  put(halfEllipsoid(0.12, 0.035, 0.07, look.dark, s), 0, 1.17, 0.06);               // brow
-  put(halfEllipsoid(0.1, 0.09, 0.07, DUMMY_SKIN, s), 0, 1.09, 0.07);                // face
-  put(halfEllipsoid(0.075, 0.04, 0.06, DUMMY_SKIN, s), 0, 1.05, 0.12);              // upper muzzle
-  put(halfEllipsoid(0.055, 0.022, 0.04, M.mouth, s), 0, 1.02, 0.135);               // open mouth
-  put(halfEllipsoid(0.065, 0.024, 0.05, DUMMY_SKIN, s), 0, 0.99, 0.12);             // dropped jaw
-  for (const x of [0.012, 0.03]) put(new THREE.Mesh(TOOTH_GEO, M.tooth), s * x, 1.03, 0.168);
+  // (face parts are added above from APE_FACE)
 
   // organs on the cut face
   inner.add(organ(M.brain, s, 1.12, -0.01, 0.022, 0.08, 0.085));
@@ -1322,29 +1365,20 @@ const ape = new THREE.Group();
 scene.add(ape);
 const apeHead = new THREE.Group();
 ape.add(apeHead);
-blob(APE.fur, 0, 0.01, 0.01, 0.13, 0.125, 0.125, apeHead);            // skull
-blob(APE.furDark, 0, 0.07, -0.06, 0.12, 0.035, 0.07, apeHead);         // brow ridge
-blob(APE.skin, 0, -0.01, -0.07, 0.1, 0.09, 0.07, apeHead);             // face
-blob(APE.skin, 0, -0.045, -0.12, 0.075, 0.04, 0.06, apeHead);          // upper muzzle
+blob(APE.fur, 0, 0.01, 0.01, 0.14, 0.135, 0.135, apeHead);            // skull
 // jaw hinges at the back of the mouth and drops open when you talk into the mic
 const apeJaw = new THREE.Group();
-apeJaw.position.set(0, -0.07, -0.08);
+apeJaw.position.copy(APE_JAW_HINGE);
 apeHead.add(apeJaw);
-blob(APE.skin, 0, -0.012, -0.05, 0.065, 0.024, 0.055, apeJaw);         // lower jaw
-blob(APE.mouth, 0, 0.012, -0.055, 0.055, 0.02, 0.045, apeJaw); // mouth inside
-for (const x of [-0.03, -0.01, 0.01, 0.03]) {
-  const t = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.008), APE.tooth);
-  t.position.set(x, -0.075, -0.168);
-  apeHead.add(t);
+function addFacePart(parent, [role, x, y, z, sx, sy, sz, kind]) {
+  for (const m of x === 0 ? [1] : [1, -1]) {
+    const part = kind === 'box' ? new THREE.Mesh(TOOTH_BOX, APE[role]) : blob(APE[role], 0, 0, 0, sx, sy, sz);
+    part.position.set(m * x, y, z);
+    parent.add(part);
+  }
 }
-blob(APE.pupil, 0.025, -0.045, -0.175, 0.008, 0.006, 0.006, apeHead);  // nostrils
-blob(APE.pupil, -0.025, -0.045, -0.175, 0.008, 0.006, 0.006, apeHead);
-for (const x of [-1, 1]) {
-  blob(APE.eye, x * 0.042, 0.025, -0.125, 0.022, 0.022, 0.015, apeHead);
-  blob(APE.pupil, x * 0.042, 0.025, -0.14, 0.009, 0.011, 0.004, apeHead);
-  blob(APE.fur, x * 0.135, 0.02, 0.0, 0.06, 0.06, 0.022, apeHead);     // ear
-  blob(APE.skin, x * 0.14, 0.02, -0.012, 0.042, 0.042, 0.01, apeHead); // inner ear
-}
+for (const f of APE_FACE) addFacePart(apeHead, f);
+for (const f of APE_JAW) addFacePart(apeJaw, f);
 apeHead.traverse((o) => o.layers.set(HEAD_LAYER));
 
 // torso hangs under the head and only follows its yaw
