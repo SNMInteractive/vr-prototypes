@@ -287,11 +287,14 @@ export async function startNet(G) {
   function myPose() {
     G.apeHead.updateMatrixWorld();   // your ape's head: on the headset in VR
     const headM = G.playerForm ? G.camera.matrixWorld : G.apeHead.matrixWorld;   // the baboon: its eyes are your eyes
-    const msg = { h: pose7(headM), c: [0, 0, 0, 0, 0, 0], j: r3(voice.muted ? 0 : G.voice.level), w: [0, 0, 0, 0, 0, 0] };
-    for (const h of G.hands) {   // hand positions (world): the baboon game poses a baboon from them and catches apes by them
+    const msg = { h: pose7(headM), c: [0, 0, 0, 0, 0, 0], j: r3(voice.muted ? 0 : G.voice.level), w: [0, 0, 0, 0, 0, 0], wq: [0, 0, 0, 1, 0, 0, 0, 1] };
+    for (const h of G.hands) {   // hands (world): the baboon game poses a baboon from them (wrists too) and catches apes by them
       const o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
       h.grip.getWorldPosition(_p);
       msg.w[o] = r3(_p.x); msg.w[o + 1] = r3(_p.y); msg.w[o + 2] = r3(_p.z);
+      h.grip.getWorldQuaternion(_q);
+      const oq = o / 3 * 4;
+      msg.wq[oq] = r3(_q.x); msg.wq[oq + 1] = r3(_q.y); msg.wq[oq + 2] = r3(_q.z); msg.wq[oq + 3] = r3(_q.w);
     }
     if (G.flashlight?.on) { msg.f = 1; G.flashDir(_s); msg.fd = [r3(_s.x), r3(_s.y), r3(_s.z)]; }
     for (const h of G.hands) {   // which side: as updateApe picks it

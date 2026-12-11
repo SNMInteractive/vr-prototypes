@@ -33,7 +33,7 @@ export async function createBaboonGame(G) {
   const coatOf = (nr) => COATS[(nr - 1) % COATS.length];
   const myNr = () => G.NET.roster?.()?.me ?? 0;
 
-  // ---------- sound: loud, far-reaching, made from noise (no files) ----------
+  // ---------- sound: made from noise (no files) ----------
   const ctx = G.listener.context;
   const buf = (sec, fn) => {
     const b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * sec), ctx.sampleRate), d = b.getChannelData(0);
@@ -42,9 +42,10 @@ export async function createBaboonGame(G) {
     return b;
   };
   const SND = {
-    // a heavy stomp: a low boom that drops in pitch, a crunch on top
-    stomp: buf(0.7, (t, n, lp, lp2) => Math.sin(2 * Math.PI * (48 - 20 * t) * t) * Math.exp(-t * 6) * 1.0 + lp * 3 * Math.exp(-t * 18) + lp2 * 0.5 * Math.exp(-t * 40)),
-    knuckle: buf(0.35, (t, n, lp, lp2) => Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t * 14) * 0.8 + lp2 * 0.9 * Math.exp(-t * 26) + lp * 1.5 * Math.exp(-t * 10) * (Math.sin(t * 90) > 0 ? 1 : 0.4)),
+    // a heavy step: a soft low boom that drops in pitch (no crunch or ring: Shady found the old one metallic and loud)
+    stomp: buf(0.5, (t, n, lp) => Math.sin(2 * Math.PI * (55 - 25 * t) * t) * Math.exp(-t * 9) * 0.8 + lp * 1.5 * Math.exp(-t * 22)),
+    // a hand landing on the ground: a short dull thud
+    thud: buf(0.3, (t, n, lp) => Math.sin(2 * Math.PI * (72 - 30 * t) * t) * Math.exp(-t * 17) * 0.7 + lp * 1.2 * Math.exp(-t * 24)),
     roar: buf(2.2, (t, n, lp, lp2) => { const env = Math.min(1, t * 4) * Math.exp(-Math.max(0, t - 0.6) * 2.2); const f = 85 + 25 * Math.sin(t * 7) - 20 * t;
       return env * (0.6 * Math.sign(Math.sin(2 * Math.PI * f * t)) * 0.4 + 0.5 * Math.sin(2 * Math.PI * f * 2.01 * t) + lp2 * 1.4 + lp * 2); }),
     breath: buf(1.6, (t, n, lp, lp2) => { const env = Math.sin(Math.PI * Math.min(1, t / 1.5)) ** 2; return env * (lp * 3.5 + lp2 * 0.35 + 0.25 * Math.sin(2 * Math.PI * 55 * t) * (0.5 + 0.5 * Math.sin(t * 30))); }),
@@ -54,18 +55,19 @@ export async function createBaboonGame(G) {
   const pool = [];
   for (let i = 0; i < 8; i++) {
     const a = new THREE.PositionalAudio(G.listener);
-    a.setRefDistance(5);   // very loud: full volume within 5 m, still heard across the map
-    a.setRolloffFactor(0.9);
+    a.setRolloffFactor(1);
     a.setMaxDistance(90);
     G.scene.add(a);
     pool.push(a);
   }
   let poolNext = 0;
-  function sound(name, pos, vol = 1, rate = 1) {
+  // ref: full volume within this many metres (roars carry, steps stay close)
+  function sound(name, pos, vol = 1, rate = 1, ref = 5) {
     if (ctx.state !== 'running') return;
     const a = pool[poolNext];
     poolNext = (poolNext + 1) % pool.length;
     if (a.isPlaying) a.stop();
+    a.setRefDistance(ref);
     a.position.copy(pos);
     a.updateMatrixWorld();
     a.setBuffer(SND[name]);
@@ -75,9 +77,15 @@ export async function createBaboonGame(G) {
   }
 
   // ---------- the monster: footsteps, hand prints, a trail of blood ----------
-  function onPlant(kind, pos, speed, limb, m) {
-    if (kind === 'foot') { sound('stomp', pos, 3.2, 0.9); return; }
-    sound('knuckle', pos, 2.2);
+  // The computer baboon's steps make sound; a player baboon's feet only follow its body (they are not its
+  // hands), so they are silent: its hands make the sound when they land (handLanded).
+  function onPlant(kind, pos, speed, limb, m, mode) {
+    if (mode === 'player') return;
+    if (kind === 'foot') { sound('stomp', pos, 1.1, 0.9, 2); return; }
+    sound('thud', pos, 0.9, 1, 2);
+    handPrint(pos, speed, m);
+  }
+  function handPrint(pos, speed, m) {
     if (speed > 0.6 || m?.bloody) {
       G.addDecal(pos.x, pos.y, pos.z, 0.13 + Math.random() * 0.06, { angle: Math.random() * 6 });   // a bloody hand print
       if (speed > 2.5) G.addDecal(pos.x - Math.random() * 0.3, pos.y, pos.z - Math.random() * 0.3, 0.2, { stretch: 2.2, angle: Math.atan2(m?.vel?.x ?? 0, m?.vel?.z ?? 1), grow: 0.4 });
@@ -85,7 +93,7 @@ export async function createBaboonGame(G) {
     }
   }
   function makeMonster() {
-    const m = createBaboon(kit, { groundAt: map.groundAt, onPlant: (k, p, s, l) => onPlant(k, p, s, l, m) });
+    const m = createBaboon(kit, { groundAt: map.groundAt, onPlant: (k, p, s, l, mode) => onPlant(k, p, s, l, m, mode) });
     m.bloody = true;
     m.dripT = 0;
     map.group.add(m.root);
@@ -237,7 +245,10 @@ export async function createBaboonGame(G) {
     boardT = 0;
     const me = myNr();
     if (game.ph === 'spin') { game.spinT = SPIN_TIME - game.tLeft; wheelTicks = -1; drawWheel(game.order); if (was !== 'spin') say('SPINNING THE WHEEL', 'WHO WILL BE THE BABOON?', 3, '#ffd080'); }
+    if (game.ph !== 'round') { dropAll(); clearLost(); }
     if (game.ph === 'round' && was !== 'round') {
+      dropAll();
+      clearLost();
       G.clearBodies();
       myDead = false;
       setGhost(false);
@@ -273,8 +284,12 @@ export async function createBaboonGame(G) {
       if (changed) onPhase(changed && was === d.ph ? 'x' : was);
       if (game.dead.has(myNr()) && !myDead && game.ph === 'round') die(null);
       boardT = 0;
-    } else if (d.k === 'kill') {
-      applyKill(d, from);
+    } else if (d.k === 'kill' || d.k === 'hold' || d.k === 'drop' || d.k === 'limb') {
+      if (from !== undefined && game.pick && from !== game.pick && d.k !== 'kill') return;   // only the baboon picks apes up
+      if (d.k === 'kill') applyKill(d, from);
+      else if (d.k === 'hold') applyHold(d);
+      else if (d.k === 'drop') applyDrop(d);
+      else applyLimb(d);
     }
   }
 
@@ -326,6 +341,7 @@ export async function createBaboonGame(G) {
       G.setPlayerForm({ scale: BABOON_SCALE_PLAYER, height: BABOON_EYE_HEIGHT });
       G.setPlayerLook({ visible: false });
     } else {
+      for (const h of G.hands) if (h.holdingApe) onRelease(h);
       if (myMonster) myMonster.root.visible = false;
       G.setPlayerForm(null);
       G.setPlayerLook({ visible: true });
@@ -333,6 +349,7 @@ export async function createBaboonGame(G) {
   }
   const _eye = new THREE.Vector3(), _hq = new THREE.Quaternion(), _fw = new THREE.Vector3();
   const handPos = { L: new THREE.Vector3(), R: new THREE.Vector3() };
+  const handRot = { L: new THREE.Quaternion(), R: new THREE.Quaternion() };
   function poseMyMonster(dt) {
     G.camera.getWorldPosition(_eye);
     G.camera.getWorldQuaternion(_hq);
@@ -340,13 +357,15 @@ export async function createBaboonGame(G) {
     const yaw = Math.atan2(_fw.x, _fw.z);
     const d = Math.atan2(Math.sin(yaw - myYaw), Math.cos(yaw - myYaw));
     myYaw += Math.abs(d) > 0.7 ? d - Math.sign(d) * 0.7 : d * Math.min(1, dt * 6);
-    const hands = {};
+    const hands = {}, handQ = {}, curls = {};
     for (const h of G.hands) {
       if (!h.source) continue;
       const s = h.handedness === 'left' ? 'L' : 'R';
       hands[s] = handPos[s].copy(h.pos);
+      handQ[s] = h.grip.getWorldQuaternion(handRot[s]);   // the wrist turns with the controller
+      curls[s] = h.apeHand?.curl;                          // and the fingers close like the ape's
     }
-    myMonster.pose({ mode: 'player', eye: _eye, headQ: _hq, yaw: myYaw, hands }, dt);
+    myMonster.pose({ mode: 'player', eye: _eye, headQ: _hq, yaw: myYaw, hands, handQ, curls }, dt);
     drip(myMonster, dt);
   }
   // your hands leave bloody prints where they push off, while you are the baboon
@@ -356,7 +375,7 @@ export async function createBaboonGame(G) {
       const was = anchored.get(h);
       if (h.anchor && !was && h.normal?.y > 0.7) {
         G.addDecal(h.anchor.x, h.anchor.y - 0.07, h.anchor.z, 0.16, { angle: Math.random() * 6 });
-        sound('knuckle', h.anchor, 2.5);
+        sound('thud', h.anchor, 0.7, 1, 1.5);
       }
       anchored.set(h, !!h.anchor);
     }
@@ -386,75 +405,346 @@ export async function createBaboonGame(G) {
     _fw.set(0, 0, -1).applyQuaternion(_rq);
     const yaw = Math.atan2(_fw.x, _fw.z), d = Math.atan2(Math.sin(yaw - m.yaw), Math.cos(yaw - m.yaw));
     m.yaw += Math.abs(d) > 0.7 ? d - Math.sign(d) * 0.7 : d * Math.min(1, dt * 6);
-    m.pose({ mode: 'player', eye: _rh, headQ: _rq, yaw: m.yaw, hands: p.hands || {} }, dt);
+    m.pose({ mode: 'player', eye: _rh, headQ: _rq, yaw: m.yaw, hands: p.hands || {}, handQ: p.handQ, curls: p.curls }, dt);
     drip(m, dt);
+    handLanded(m, p);
+  }
+  // another player's baboon: a thud and a bloody print when its hand comes down on the ground
+  // (down within 16 cm of the ground, up again past 26 cm, so a hand resting there sounds once)
+  function handLanded(m, p) {
+    m.handDown = m.handDown ?? {};
+    for (const s of ['L', 'R']) {
+      const h = p.hands?.[s];
+      if (!h) continue;
+      const above = h.y - map.groundAt(h.x, h.z, h.y + 0.1);
+      if (!m.handDown[s] && above < 0.16) {
+        m.handDown[s] = true;
+        _v.set(h.x, h.y - above, h.z);
+        G.addDecal(_v.x, _v.y, _v.z, 0.16, { angle: Math.random() * 6 });
+        sound('thud', _v, 0.7, 1, 1.5);
+      } else if (m.handDown[s] && above > 0.26) m.handDown[s] = false;
+    }
   }
 
-  // ---------- tearing apes apart ----------
-  // the parts of the dummy ape that come apart for what was grabbed
+  // ---------- picking apes up and tearing them apart ----------
+  // One hand on an ape picks it up: it hangs from your hand, wherever you carry it (its own client moves it,
+  // and every screen draws it in your hand meanwhile). Two hands on it and pull them apart, like the
+  // dummies: the part nearest the end of a limb comes off. Head or body: dead. An arm: it comes off and the
+  // ape lives on without it (no hand to push or grab with; no arms at all, it can't move).
+  // Messages (the baboon's client decides): hold {v, part, hs, by}, drop {v, hs, vel}, limb {v, side, hs, id, x, y, z, yaw}, kill.
+  const TEAR_PULL = 0.25;   // m further apart than when the second hand took hold
   const TEARS = { head: ['head_L', 'torso_L'], L: ['upperarm_L', 'torso_L'], R: ['upperarm_R', 'torso_R'], body: ['torso_L', 'torso_R'] };
-  function makeCorpse(id, pos, yaw, color, tear) {
-    const g = map.groundAt(pos.x, pos.z, pos.y);
-    const b = G.spawnApe(pos.x, g, pos.z, id, { yaw, color });
+  const holds = new Map();   // victim nr -> { by, parts: { L, R } }: what the baboon's left / right hand holds of them
+  const lost = new Map();    // nr -> { L, R }: arms torn off (yours are G.LOST_ARMS)
+  const stumps = [];         // { nr, S, mesh, t }
+  const handSide = (h) => (h.handedness === 'left' ? 'L' : 'R');
+  const myHand = (S) => G.hands.find((h) => h.source && handSide(h) === S);
+  const holdSide = (H) => (H.parts.L ? 'L' : H.parts.R ? 'R' : null);
+  const nextId = () => 100000 + myNr() * 1000 + (killN++ % 1000);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  // where a part of another ape is, as their client last sent it (before we move their ape into a hand)
+  function partAt(p, part, out) {
+    if (part === 'L' || part === 'R') return p.hands?.[part] ? out.copy(p.hands[part]) : null;
+    out.copy(p.head.position);
+    if (part === 'body') out.y -= 0.35;
+    return out;
+  }
+  function myPartAt(part, out) {
+    if (part === 'L' || part === 'R') { const h = myHand(part); return h ? out.copy(h.pos) : null; }
+    G.apeHead.getWorldPosition(out);
+    if (part === 'body') out.y -= 0.35;
+    return out;
+  }
+  // the baboon's hand: yours, or the one its player sends
+  function baboonHand(by, hs, out) {
+    if (by === myNr()) { const h = myHand(hs); return h ? out.copy(h.pos) : null; }
+    const p = G.NET.remote?.(by);
+    return p?.hands?.[hs] ? out.copy(p.hands[hs]) : null;
+  }
+  function headYaw(q) { _fw.set(0, 0, -1).applyQuaternion(q); return Math.atan2(_fw.x, _fw.z); }   // the dummy ape faces +z
+
+  // a dummy ape in their coat, torn the way they were, where they were (lifted off the ground if they
+  // were up in the air in the baboon's hand), with the arms they had already lost taken off first
+  const piece = (b, name) => b.pieces.find((p) => p.name === name);
+  const bodyOf = (pc) => G.bodies.find((x) => x.pieces?.includes(pc));
+  function spawnDummyAt(id, head, yaw, color) {
+    const g = map.groundAt(head.x, head.z, head.y);
+    const b = G.spawnApe(head.x, g, head.z, id, { yaw, color });
+    const hy = piece(b, 'head_L').node.getWorldPosition(_v2).y;
+    if (head.y - hy > 0.15) { b.obj.position.y += head.y - hy; b.obj.updateMatrixWorld(true); G.ragFromNodes(b); }
     b.pinned = false;
     b.sleeping = false;
+    return b;
+  }
+  function tearArmOff(b, S, quiet) {   // returns the arm's body; the rest stays a body of its own
+    const pA = piece(b, `upperarm_${S}`), pB = piece(b, `torso_${S}`);
+    G.ripApe(bodyOf(pA), null, null, pA, pB, { remote: true, quiet });
+    return { arm: bodyOf(pA), rest: bodyOf(pB) };
+  }
+  function makeCorpse(id, head, yaw, color, tear, nr) {
+    const b = spawnDummyAt(id, head, yaw, color);
+    const gone = nr === myNr() ? G.LOST_ARMS : lost.get(nr);
+    for (const S of ['L', 'R']) if (gone?.[S]) { const { arm } = tearArmOff(b, S, true); if (arm) { G.disposeApe(arm); G.removeBody(arm); } }
     const [a, c] = TEARS[tear] || TEARS.body;
-    const pA = b.pieces.find((p) => p.name === a), pB = b.pieces.find((p) => p.name === c);
-    G.ripApe(b, null, null, pA, pB, { remote: true });
+    const pA = piece(b, a), pB = piece(b, c);
+    G.ripApe(bodyOf(pA), null, null, pA, pB, { remote: true });
     // a big spray: it was alive a moment ago
     pA.node.getWorldPosition(_v);
     G.emitBlood(_v, _v2.set(0, 1, 0), 40, 3.2, 1.2);
-    G.addDecal(pos.x, g, pos.z, 0.6, { grow: 1.5 });
+    const g = map.groundAt(head.x, head.z, head.y);
+    G.addDecal(head.x, g, head.z, 0.6, { grow: 1.5 });
     sound('roar', _v, 2.4, 1.1);
-    return { part: G.bodies.find((x) => x.pieces?.includes(pA)), pA };
+    return { part: bodyOf(pA), pA, partB: bodyOf(pB), pB };
   }
-  // you are the baboon and you grabbed: is there an ape in your hand?
+  // an arm torn off an ape, hanging by its hand from the baboon's hand (at), held there if it is yours (h)
+  function spawnArm(id, color, S, head, yaw, at, h) {
+    const b = spawnDummyAt(id, head, yaw, color);
+    const { arm, rest } = tearArmOff(b, S, true);
+    if (rest && rest !== arm) { G.disposeApe(rest); G.removeBody(rest); }
+    if (!arm) return null;
+    const hp = piece(arm, `hand_${S}`) ?? arm.pieces[0];
+    hp.node.getWorldPosition(_v2);
+    arm.obj.position.add(_v.copy(at).sub(_v2));
+    arm.obj.updateMatrixWorld(true);
+    G.ragFromNodes(arm);
+    arm.bleed = 9;
+    piece(arm, `upperarm_${S}`).node.getWorldPosition(_v);
+    G.emitBlood(_v, _v2.set(0, 1, 0), 30, 2.6, 1);
+    G.playSound('rip', _v, 1, 1.1);
+    if (h) { h.piece = hp; G.attachHand(arm, h); }
+    return arm;
+  }
+  // a raw stump on the shoulder, and blood pumping out of it for a while
+  function addStump(nr, S) {
+    const A = nr === myNr() ? G.playerApe && { chest: G.playerApe.chest, upper: G.playerApe.sides[S].upper.bone } : (() => { const a = G.NET.remote?.(nr)?.ape; return a && { chest: a.bones.chest, upper: a.bones[`upperarm_${S}`] }; })();
+    if (!A?.chest || !A.upper) return;
+    A.upper.getWorldPosition(_v);
+    A.chest.updateWorldMatrix(true, false);
+    const mesh = new THREE.Mesh(STUMP_GEO, G.fleshMat);
+    mesh.position.copy(A.chest.worldToLocal(_v));
+    mesh.scale.setScalar(1 / Math.max(1e-3, A.chest.getWorldScale(_v2).x));
+    A.chest.add(mesh);
+    stumps.push({ nr, S, mesh, upper: A.upper, t: 0, next: 0 });
+  }
+  const STUMP_GEO = new THREE.SphereGeometry(0.045, 12, 8).scale(1, 0.8, 1);
+  function stepStumps(dt) {
+    for (const st of stumps) {
+      st.t += dt;
+      st.next -= dt;
+      if (st.next > 0 || st.t > 25) continue;
+      st.next = st.t < 6 ? 0.12 : 0.9;
+      st.upper.getWorldPosition(_v);
+      G.emitBlood(_v, _v2.set(st.S === 'L' ? -0.6 : 0.6, 0.6, 0), st.t < 6 ? 4 : 2, st.t < 6 ? 1.4 : 0.6, 0.5);
+    }
+  }
+  function markLost(nr, S) {
+    const L = lost.get(nr) ?? { L: false, R: false };
+    L[S] = true;
+    lost.set(nr, L);
+    if (nr === myNr()) G.LOST_ARMS[S] = true;
+    addStump(nr, S);
+  }
+  function clearLost(nr) {   // nr: one ape's arms grow back (it died), or everyone's (no nr)
+    for (let i = stumps.length - 1; i >= 0; i--) if (nr == null || stumps[i].nr === nr) { stumps[i].mesh.removeFromParent(); stumps.splice(i, 1); }
+    if (nr == null) lost.clear(); else lost.delete(nr);
+    if (nr == null || nr === myNr()) G.LOST_ARMS.L = G.LOST_ARMS.R = false;
+  }
+
+  // you are the baboon and you grabbed: is there an ape in your hand? Then you hold it.
   function onGrab(h) {
     if (!active || !iAmBaboon || game.ph !== 'round') return false;
     const r = roster();
     if (!r) return false;
     let best = null, bestD = KILL_REACH;
+    const _pp = _v2;
     for (const nr of r.players) {
       if (nr === myNr() || game.dead.has(nr)) continue;
       const p = G.NET.remote?.(nr);
       if (!p || !p.group.visible) continue;
-      p.head.getWorldPosition(_rh);
-      const parts = [['head', _rh.clone()], ['body', _rh.clone().add(_v.set(0, -0.35, 0))], ['body', _rh.clone().add(_v.set(0, -0.6, 0))]];
-      if (p.hands?.L) parts.push(['L', p.hands.L]);
-      if (p.hands?.R) parts.push(['R', p.hands.R]);
-      for (const [tear, at] of parts) { const d = at.distanceTo(h.pos) - (tear === 'body' ? 0.18 : 0); if (d < bestD) { bestD = d; best = { nr, tear, p }; } }
+      const gone = lost.get(nr) || {};
+      for (const [part, dy, bonus] of [['head', 0, 0], ['body', -0.35, 0.18], ['body', -0.6, 0.18], ['L', 0, 0], ['R', 0, 0]]) {
+        if (gone[part] || !partAt(p, part, _pp)) continue;
+        _pp.y += dy + (part === 'body' ? 0.35 : 0);
+        _pp.add(p.group.position);
+        const d = _pp.distanceTo(h.pos) - bonus;
+        if (d < bestD) { bestD = d; best = { nr, part }; }
+      }
     }
     if (!best) return false;
-    const p = best.p;
-    p.head.getWorldPosition(_rh);
-    p.head.getWorldQuaternion(_rq);
-    _fw.set(0, 0, -1).applyQuaternion(_rq);
-    const yaw = Math.atan2(_fw.x, _fw.z);   // the dummy ape faces +z, turned to where the player faced
-    const id = 100000 + myNr() * 1000 + (killN++ % 1000);
-    const msg = { k: 'kill', v: best.nr, id, tear: best.tear, x: _rh.x, y: _rh.y, z: _rh.z, yaw };
-    const { part, pA } = makeCorpse(id, _rh, yaw, coatOf(best.nr), best.tear);
-    if (part) { h.piece = pA; G.attachHand(part, h); }
-    G.pulse(h, 1, 200);
-    game.dead.add(best.nr);
-    G.NET.sendGame?.(msg);
-    if (isMaster()) broadcast();
-    say(`YOU RIPPED ${wheelLabel(best.nr)} APART`, '', 2.5, '#ff8060');
+    const hs = handSide(h);
+    h.holdingApe = best;
+    const H = holds.get(best.nr) ?? { by: myNr(), parts: {} };
+    H.by = myNr();
+    H.parts[hs] = best.part;
+    H.pull0 = null;
+    holds.set(best.nr, H);
+    G.NET.sendGame?.({ k: 'hold', v: best.nr, part: best.part, hs, by: myNr() });
+    G.pulse(h, 0.7, 70);
+    G.playSound('squish', h.pos, 0.6);
+    if (!H.parts[hs === 'L' ? 'R' : 'L']) say(`YOU GRABBED ${wheelLabel(best.nr)}`, 'GRAB WITH YOUR OTHER HAND AND PULL', 2.5, '#ff8060');
     return true;
   }
-  function applyKill(d, from) {
+  // you let go of an ape: it flies off with your hand's swing
+  function onRelease(h) {
+    const a = h.holdingApe;
+    if (!a) return false;
+    h.holdingApe = null;
+    const hs = handSide(h), H = holds.get(a.nr);
+    if (H) { delete H.parts[hs]; H.pull0 = null; if (!holdSide(H)) holds.delete(a.nr); }
+    _v.copy(h.vel ?? _v.set(0, 0, 0)).multiplyScalar(1.1);
+    if (_v.length() > 14) _v.setLength(14);
+    G.NET.sendGame?.({ k: 'drop', v: a.nr, hs, vel: [r2(_v.x), r2(_v.y), r2(_v.z)] });
+    return true;
+  }
+  // both your hands on one ape: pull them apart and it tears
+  function stepPull() {
+    for (const [nr, H] of holds) {
+      if (H.by !== myNr() || !H.parts.L || !H.parts.R) continue;
+      const hL = myHand('L'), hR = myHand('R');
+      if (!hL || !hR) continue;
+      const d = hL.pos.distanceTo(hR.pos);
+      if (H.pull0 == null) H.pull0 = d;
+      const pull = d - H.pull0;
+      if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); G.pulse(hL, 0.15 + 0.5 * k, 20); G.pulse(hR, 0.15 + 0.5 * k, 20); }
+      if (pull > TEAR_PULL) tear(nr, H, hL, hR);
+    }
+  }
+  function tear(nr, H, hL, hR) {
+    const a = H.parts.L, b = H.parts.R;
+    const arm = (x) => x === 'L' || x === 'R';
+    const p = G.NET.remote?.(nr);
+    if (!p) return;
+    p.head.getWorldPosition(_rh);
+    p.head.getWorldQuaternion(_rq);
+    const yaw = headYaw(_rq), id = nextId();
+    if (arm(a) || arm(b)) {
+      if (a === b) { H.pull0 = null; return; }   // both hands on the same arm: nothing to pull apart
+      // the arm comes off (with both arms held: the one in the hand that pulled further from the head)
+      const hs = arm(a) && arm(b) ? (hL.pos.distanceTo(_rh) > hR.pos.distanceTo(_rh) ? 'L' : 'R') : arm(a) ? 'L' : 'R';
+      const S = H.parts[hs], h = hs === 'L' ? hL : hR;
+      h.holdingApe = null;
+      delete H.parts[hs];
+      H.pull0 = null;
+      markLost(nr, S);
+      spawnArm(id, coatOf(nr), S, _rh, yaw, h.pos, h);
+      G.NET.sendGame?.({ k: 'limb', v: nr, side: S, hs, id, x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw), at: [r2(h.pos.x), r2(h.pos.y), r2(h.pos.z)] });
+      G.pulse(h, 1, 150);
+      say(`YOU TORE ${wheelLabel(nr)}'S ARM OFF`, '', 2.5, '#ff8060');
+      return;
+    }
+    // head or body: they are dead
+    const kind = a === 'head' || b === 'head' ? 'head' : 'body';
+    holds.delete(nr);
+    hL.holdingApe = hR.holdingApe = null;
+    const { part, pA, partB, pB } = makeCorpse(id, _rh, yaw, coatOf(nr), kind, nr);
+    // each hand keeps the half nearest it
+    if (part && partB && part !== partB) {
+      const swap = hL.pos.distanceTo(pA.node.getWorldPosition(_v)) + hR.pos.distanceTo(pB.node.getWorldPosition(_v2)) > hL.pos.distanceTo(pB.node.getWorldPosition(_v)) + hR.pos.distanceTo(pA.node.getWorldPosition(_v2));
+      const [bl, pl, br, pr] = swap ? [partB, pB, part, pA] : [part, pA, partB, pB];
+      hL.piece = pl; G.attachHand(bl, hL);
+      hR.piece = pr; G.attachHand(br, hR);
+    }
+    G.pulse(hL, 1, 200); G.pulse(hR, 1, 200);
+    game.dead.add(nr);
+    clearLost(nr);
+    G.NET.sendGame?.({ k: 'kill', v: nr, id, tear: kind, x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw) });
+    if (isMaster()) broadcast();
+    say(kind === 'head' ? `YOU TORE ${wheelLabel(nr)}'S HEAD OFF` : `YOU TORE ${wheelLabel(nr)} IN HALF`, '', 2.5, '#ff8060');
+  }
+
+  // messages from the baboon's client
+  function applyHold(d) {
+    const H = holds.get(d.v) ?? { by: d.by, parts: {} };
+    H.by = d.by;
+    H.parts[d.hs] = d.part;
+    holds.set(d.v, H);
+    if (d.v === myNr()) { for (const h of G.hands) G.pulse(h, 0.8, 120); say('THE BABOON HAS YOU', 'DON\'T LET IT PULL YOU APART', 2.5); }
+  }
+  function applyDrop(d) {
+    const H = holds.get(d.v);
+    if (H) { delete H.parts[d.hs]; if (!holdSide(H)) holds.delete(d.v); }
+    if (d.v === myNr() && !holds.has(d.v)) dropMe(d.vel);
+  }
+  function applyLimb(d) {
+    const H = holds.get(d.v);
+    if (H) { delete H.parts[d.hs]; if (!holdSide(H)) holds.delete(d.v); }
+    markLost(d.v, d.side);
+    const head = _v3.set(d.x, d.y, d.z), at = d.at ? _v4.fromArray(d.at) : head;
+    spawnArm(d.id, d.v === myNr() ? G.myColor : coatOf(d.v), d.side, head, d.yaw, at, null);
     if (d.v === myNr()) {
-      makeCorpse(d.id, _v.set(d.x, d.y, d.z), d.yaw, G.myColor, d.tear);
+      const h = myHand(d.side);
+      if (h) { G.release(h); h.anchor = null; }
+      for (const o of G.hands) G.pulse(o, 1, 250);
+      redOut.visible = true; redOut.material.opacity = Math.max(redOut.material.opacity, 0.5); deadT = 1.2;
+      if (!holds.has(d.v)) dropMe(null);
+      const both = G.LOST_ARMS.L && G.LOST_ARMS.R;
+      say(both ? 'BOTH YOUR ARMS ARE GONE' : 'YOUR ARM GOT TORN OFF', both ? 'YOU CAN\'T MOVE' : 'YOU CAN STILL MOVE WITH ONE HAND', 3.5);
+    } else say(`${wheelLabel(d.v)} LOST AN ARM`, '', 2, '#ff8060');
+  }
+  function applyKill(d, from) {
+    holds.delete(d.v);
+    if (d.v === myNr()) {
+      dropMe(null);
+      makeCorpse(d.id, _v.set(d.x, d.y, d.z), d.yaw, G.myColor, d.tear, d.v);
       game.dead.add(d.v);
+      clearLost(d.v);
       die(from);
     } else {
-      makeCorpse(d.id, _v.set(d.x, d.y, d.z), d.yaw, coatOf(d.v), d.tear);
+      makeCorpse(d.id, _v.set(d.x, d.y, d.z), d.yaw, coatOf(d.v), d.tear, d.v);
       game.dead.add(d.v);
+      clearLost(d.v);
       say(`${wheelLabel(d.v)} GOT RIPPED APART`, '', 2.5, '#ff8060');
     }
     if (isMaster()) broadcast();
   }
+
+  // you, in the baboon's hand: your part sits in its hand (your hands can't push meanwhile)
+  const _ct = new THREE.Vector3(), _cp = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+  let missingT = 0;
+  function carryMe(dt) {
+    const H = holds.get(myNr()), hs = H && holdSide(H);
+    if (!hs || myDead) { if (G.HOOKS.carried) dropMe(null); return; }
+    if (!baboonHand(H.by, hs, _ct)) { missingT += dt; if (missingT > 1) { holds.delete(myNr()); dropMe(null); } return; }
+    missingT = 0;
+    if (!myPartAt(H.parts[hs], _cp)) return;
+    G.HOOKS.carried = true;
+    G.rig.position.add(_ct.sub(_cp));
+    G.rig.updateMatrixWorld(true);
+  }
+  function dropMe(vel) {
+    if (!G.HOOKS.carried) return;
+    G.HOOKS.carried = false;
+    if (vel) { G.velocity.fromArray(vel); if (G.velocity.length() > 14) G.velocity.setLength(14); }
+    else G.velocity.set(0, 0, 0);
+  }
+  // other apes in the baboon's hand: drawn where its hand is (their own updates catch up a moment later),
+  // and eased back once it lets go
+  const shifted = new Set();
+  function placeHeld(dt) {
+    for (const [nr, H] of holds) {
+      if (nr === myNr()) continue;
+      const p = G.NET.remote?.(nr), hs = holdSide(H);
+      if (!p || !hs || !baboonHand(H.by, hs, _ct) || !partAt(p, H.parts[hs], _cp)) continue;
+      p.group.position.copy(_ct).sub(_cp);
+      shifted.add(p);
+    }
+    for (const p of shifted) {
+      if (holds.has(p.nr) && holdSide(holds.get(p.nr))) continue;
+      p.group.position.multiplyScalar(Math.max(0, 1 - dt * 5));
+      if (p.group.position.lengthSq() < 1e-5) { p.group.position.set(0, 0, 0); shifted.delete(p); }
+    }
+  }
+  function dropAll() {   // round over, map left: nobody holds anybody
+    holds.clear();
+    for (const h of G.hands) h.holdingApe = null;
+    dropMe(null);
+    for (const p of shifted) p.group.position.set(0, 0, 0);
+    shifted.clear();
+  }
   function setGhost(on) { G.setPlayerLook({ visible: !iAmBaboon, ghost: on }); }
   function die(by) {
+    dropMe(null);
+    clearLost(myNr());
     myDead = true;
     deadT = 0;
     G.setPlayerLook({ visible: false });
@@ -579,13 +869,16 @@ export async function createBaboonGame(G) {
     game.ph = 'solo'; game.seq = 0; game.dead.clear(); game.order = []; game.pick = 0;
     myDead = false;
     iAmBaboon = false;
+    clearLost();
     aiReset();
     say('THE BABOON MAP', 'IT HUNTS IN THE DARK. PRESS A FOR LIGHT', 5);
     drawBoard();
   }
   function leave() {
-    active = false;
     becomeBaboon(false);
+    dropAll();
+    clearLost();
+    active = false;
     setGhost(false);
     map.group.visible = false;
     aiHide();
@@ -609,17 +902,24 @@ export async function createBaboonGame(G) {
     if (game.ph === 'solo') stepAI(frameDt);
     else aiHide();
     if (game.ph === 'spin') { game.spinT += dt; spinWheel(game.order, game.pick, game.spinT); }
-    if (iAmBaboon && myMonster) { poseMyMonster(frameDt); stepPrints(); }
+    if (iAmBaboon && myMonster) { poseMyMonster(frameDt); stepPrints(); stepPull(); }
     stepRemotes(frameDt);
+    stepStumps(frameDt);
     stepDeath(dt);
     if (bannerT > 0) { bannerT -= dt; if (bannerT < 1) banner.material.opacity = Math.max(0, bannerT); if (bannerT <= 0) banner.visible = false; }
     boardT -= dt;
     if (boardT <= 0) { boardT = 0.5; drawBoard(); }
   }
+  // after the other apes got their poses this frame: held apes into the baboon's hand, you too if it's you
+  function afterNet(dt) {
+    if (!active) return;
+    carryMe(dt);
+    placeHeld(dt);
+  }
   return {
-    map, enter, leave, step, onMessage, onGrab,
+    map, enter, leave, step, afterNet, onMessage, onGrab, onRelease,
     canRip: () => !active || (iAmBaboon && game.ph === 'round'),
     get game() { return game; }, get iAmBaboon() { return iAmBaboon; }, get ai() { return ai; }, get dead() { return myDead; },
-    debug: { becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
+    debug: { becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, onRelease, stepPull, holds, lost, stumps, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
   };
 }

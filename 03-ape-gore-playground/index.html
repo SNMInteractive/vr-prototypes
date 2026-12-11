@@ -825,6 +825,13 @@ function respawn() {
 
 function stepLocomotion(dt) {
   prevRig.copy(rig.position);
+  if (HOOKS.carried) {   // the baboon has you in its hand: it moves you (baboon/game.js), not your hands
+    velocity.set(0, 0, 0);
+    grounded = false;
+    moveHistory.length = 0;
+    for (const h of hands) h.anchor = null;
+    return 0;
+  }
   const wasTouching = hands.some((h) => h.anchor);
 
   // 1) Free flight: gravity, damping, speed clamp (only when no hand holds a surface)
@@ -845,7 +852,7 @@ function stepLocomotion(dt) {
   // 2) Hands: anchored hands keep their contact point; the body moves opposite to the hand.
   for (const h of hands) {
     if (!h.source) continue;
-    if (h.held) { h.anchor = null; continue; }   // a hand holding a dummy or gore doesn't push off surfaces
+    if (h.held || h.holdingApe || armLost(h)) { h.anchor = null; continue; }   // a hand holding a dummy, gore or an ape (or torn off) doesn't push off surfaces
     handWorld(h, _hw);
 
     if (h.anchor) {
@@ -1565,10 +1572,15 @@ function attachHand(b, h) {
   b.sleeping = false;
 }
 
-// Hooks the baboon game (baboon/game.js) fills in: who may rip things, and a grab that catches a player.
-const HOOKS = { canRip: () => true, onGrab: null };
+// Hooks the baboon game (baboon/game.js) fills in: who may rip things, a grab that catches a player and
+// its release, and whether the baboon is carrying you (then it moves you, see stepLocomotion).
+const HOOKS = { canRip: () => true, onGrab: null, onRelease: null, carried: false };
+// Arms the baboon tore off you: that hand can't push, grab or be seen (posePlayerArm folds the arm away).
+const LOST_ARMS = { L: false, R: false };
+const sideOf = (h) => ((h.source ? h.handedness === 'left' : h.i === 0) ? 'L' : 'R');
+const armLost = (h) => LOST_ARMS[sideOf(h)];
 function grab(h) {
-  if (!h.source || h.held) return;
+  if (!h.source || h.held || h.holdingApe || armLost(h)) return;
   h.grip.getWorldPosition(h.pos);
   if (HOOKS.onGrab?.(h)) return;
   let best = null, bestD = GRAB_RADIUS, bestPiece = null;
@@ -1614,6 +1626,7 @@ function grab(h) {
 }
 
 function release(h) {
+  if (HOOKS.onRelease?.(h)) return;
   const b = h.held;
   h.piece = null;
   if (!b) return;
@@ -3398,6 +3411,7 @@ function hingeQuat(out, d, n, inHinge) {   // bone orientation for direction d a
 // shared half and half between the elbow and the wrist, so neither joint twists far enough to pinch.
 function posePlayerArm(S, sh, el, wr, hinge, h, k = 1) {
   const side = PLAYER_APE.sides[S], f = side.fore;
+  side.hand.scale.setScalar(LOST_ARMS[S] ? 0.001 : 1);
   // hand bone: on the controller grip, or in the rest pose beside the body
   if (h?.source) _tm.multiplyMatrices(h.grip.matrixWorld, side.handInGrip);
   else _tm.multiplyMatrices(_tm2.multiplyMatrices(_restTorso, side.restGrip), side.handInGrip);
@@ -3430,6 +3444,13 @@ function posePlayerArm(S, sh, el, wr, hinge, h, k = 1) {
     side.fingers[f].forEach((j, k) => { j.bone.quaternion.copy(j.rest).multiply(_bq2.setFromAxisAngle(j.axis, CURL_ANGLES[f][k] * curl[f])); });
   }
   side.hand.updateMatrixWorld(true);
+  if (LOST_ARMS[S]) {   // torn off: the arm folds to nothing at the shoulder (these bone matrices go online too)
+    side.upper.bone.matrix.scale(_bs.setScalar(0.001));
+    side.upper.bone.updateMatrixWorld(true);
+    side.upper.bone.getWorldPosition(_bd);
+    side.hand.position.copy(side.hand.parent.worldToLocal(_bd));
+    side.hand.updateMatrixWorld(true);
+  }
   if (h) {
     if (!h.apeHand.skinned) { h.apeHand.group.traverse((o) => { if (o.isMesh) o.visible = false; }); h.apeHand.skinned = true; }
     if (side.palm) h.mesh = side.palm;   // the palm tints while the hand holds a surface
@@ -3775,6 +3796,7 @@ const G = {
   skinApeNeck, buildApeMouth, flattenBodyNeck, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, myColor: APE.fur.color.getHex(),
+  rig, velocity, HOOKS, LOST_ARMS, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
 };
 let baboonGame = null, baboonLoading = null, mapBusy = false;
@@ -3804,11 +3826,15 @@ async function setMap(name) {
       currentMap = 'baboon';
       HOOKS.canRip = game.canRip;
       HOOKS.onGrab = game.onGrab;
+      HOOKS.onRelease = game.onRelease;
       game.enter();
     } else {
       game?.leave();
       HOOKS.canRip = () => true;
       HOOKS.onGrab = null;
+      HOOKS.onRelease = null;
+      HOOKS.carried = false;
+      LOST_ARMS.L = LOST_ARMS.R = false;
       world.visible = true;
       colliders = playgroundColliders;
       spawnPoint = SPAWN; spawnYaw = 0;
@@ -3849,7 +3875,8 @@ renderer.setAnimationLoop(() => {
     stepSnapTurn();
     pollButtons();
     lastSpeed = stepLocomotion(dt);
-    pollTuningInput(dt);
+    const wrists = !playerForm;   // as the baboon (or any other form) there is no watch or tuning panel on your wrists
+    if (wrists) pollTuningInput(dt);
     rig.updateMatrixWorld(true);
     for (const h of hands) if (h.source) { trackHand(h, dt); stepHandPose(h, dt); }
     checkRips();
@@ -3861,11 +3888,14 @@ renderer.setAnimationLoop(() => {
     if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
     const right = hands.find((h) => h.handedness === 'right');
     if (right && !watchAttached) { right.grip.add(watch); watchAttached = true; }
-    if (right) stepWatch(dt, right);
+    watch.visible = wrists && !LOST_ARMS.R;
+    hud.visible = wrists && !LOST_ARMS.L;
+    if (LOST_ARMS.R && flashlight.on) setFlashlight(false);   // no right hand, no flashlight
+    if (right && watch.visible && !LOST_ARMS.L) stepWatch(dt, right);
     watchTimer += dt;
-    if (watchDirty || watchTimer > 5) { watchTimer = 0; drawWatch(); }
+    if (wrists && (watchDirty || watchTimer > 5)) { watchTimer = 0; drawWatch(); }
     hudTimer += dt;
-    if (hudTimer > 0.25 || hudDirty) { hudTimer = 0; drawHud(fps, lastSpeed); }
+    if (wrists && (hudTimer > 0.25 || hudDirty)) { hudTimer = 0; drawHud(fps, lastSpeed); }
   } else {
     // desktop preview: slow orbit so you can see the test room
     const t = clock.elapsedTime * 0.15;
@@ -3892,6 +3922,7 @@ renderer.setAnimationLoop(() => {
   stepMapButtons(dt);
   if (currentMap === 'baboon') baboonGame?.step(dt);
   NET.step?.(dt);
+  if (currentMap === 'baboon') baboonGame?.afterNet(dt);   // held apes sit in the baboon's hand
   renderer.render(scene, camera);
 });
 

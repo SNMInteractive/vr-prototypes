@@ -1,7 +1,7 @@
 // The baboon map: a dead forest at night, walled in by cliffs. Bare trees with branches to climb, broken
 // walls, a shack with a flat roof, a watch tower, crates and rocks. It is dark on purpose: a dim lamp
 // at the spawn clearing (with the wheel, the score board and the way back), a red lamp in the baboon's
-// den at the far end, a little moonlight, thick black fog. Bring a flashlight (A).
+// den at the far end, moonlight to see by, fog that hides what is far off. A flashlight (A) helps.
 // Every collider is an axis-aligned box like the playground's, and the layout comes from a fixed seed,
 // so every player gets the same map.
 import * as THREE from 'three';
@@ -211,11 +211,11 @@ export function buildBaboonMap(scene) {
 
   // lights: these join the scene only while you're on this map
   const lights = [];
-  const spawnLamp = new THREE.PointLight(0xffa860, 9, 12, 1.6);
+  const spawnLamp = new THREE.PointLight(0xffa860, 16, 20, 1.4);
   spawnLamp.position.set(0, 3.0, 19.2);
-  const denLamp = new THREE.PointLight(0xff2a10, 7, 10, 1.6);
+  const denLamp = new THREE.PointLight(0xff2a10, 11, 15, 1.4);
   denLamp.position.set(DEN.x, 3.0, DEN.z);
-  const moon = new THREE.DirectionalLight(0x5a6a99, 0.22);
+  const moon = new THREE.DirectionalLight(0x8a9acc, 1.4);   // enough moonlight to see the shapes round you (Shady: add light so you can see)
   moon.position.set(-20, 30, 10);
   lights.push(spawnLamp, denLamp, moon);
   for (const l of lights) group.add(l);
@@ -233,7 +233,7 @@ export function buildBaboonMap(scene) {
     group, colliders, groundAt, lights, MAT,
     spawn: SPAWN, spawnYaw: 0, den: DEN, denYaw: Math.PI,
     wheel: new THREE.Vector3(0, 0, 15.2), board: new THREE.Vector3(3.2, 0, 18.6), button: new THREE.Vector3(-2.6, 0, 20.2),
-    env: { background: 0x030405, fog: 0.062, hemi: [0x1c2433, 0x060504, 0.22] },
+    env: { background: 0x0a0d14, fog: 0.04, hemi: [0x4a5a80, 0x1c1812, 1.2] },
     half,
   };
 }
