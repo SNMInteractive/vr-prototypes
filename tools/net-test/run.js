@@ -308,13 +308,48 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   const seen = await run.evaluate((nr) => { const m = window.__proto.baboon.debug.remoteMonsters.get(nr); const p = window.__net.remotes.players.get(nr); return { monster: !!m && m.root.visible, apeHidden: !p.rig?.visible || !p.group.visible || p.ape?.rig?.visible === false }; }, gb.me);
   console.log('  runner sees the baboon', seen);
   ok(seen.monster, 'the runner sees a baboon where the other player is');
-  // the baboon grabs the runner's head: the runner is ripped apart on both screens
-  const killed = await bab.evaluate((nr) => { const P = window.__proto, h = P.hands[1]; window.__net.remotes.players.get(nr).head.getWorldPosition(h.pos); return P.baboon.onGrab(h) !== false; }, gr.me);
-  await sleep(600);
+  // the baboon picks the runner up by the head: the runner hangs from its hand (on both screens); let go: dropped
+  await bab.evaluate(() => { window.__proto.hands.forEach((h, i) => { h.handedness = i ? 'right' : 'left'; h.source = h.source || { handedness: h.handedness }; }); });
+  const grabPart = (nr, side, part) => bab.evaluate(([nr, side, part]) => {
+    const P = window.__proto, h = P.hands[side === 'L' ? 0 : 1], p = window.__net.remotes.players.get(nr);
+    if (h.held) P.release(h);   // let go of what it holds first (a torn-off arm)
+    if (part === 'head') p.head.getWorldPosition(h.pos);
+    else if (part === 'body') p.head.getWorldPosition(h.pos).y -= 0.4;
+    else h.pos.copy(p.hands[part]).add(p.group.position);
+    return P.baboon.onGrab(h) !== false;
+  }, [nr, side, part]);
+  const holdState = (p, nr) => p.evaluate((nr) => { const g = window.__proto.baboon, H = g.debug.holds.get(nr); return { parts: H ? { ...H.parts } : null, carried: window.__proto.HOOKS.carried, lost: { ...window.__proto.G.LOST_ARMS }, lostSeen: { ...(g.debug.lost.get(nr) || {}) } }; }, nr);
+  const picked = await grabPart(gr.me, 'R', 'head');
+  await sleep(700);
+  const inHand = await bab.evaluate((nr) => { const P = window.__proto, p = window.__net.remotes.players.get(nr); return p.head.getWorldPosition(new p.head.position.constructor()).distanceTo(P.hands[1].pos); }, gr.me);
+  const hb1 = await holdState(bab, gr.me), hr1 = await holdState(run, gr.me);
+  console.log('  picked up', { picked, inHand: +inHand.toFixed(3), baboon: hb1, runner: hr1 });
+  ok(picked && hb1.parts?.R === 'head' && hr1.parts?.R === 'head' && hr1.carried && inHand < 0.05, 'one hand picks the runner up by the head (no tearing): it hangs from the baboon\'s hand');
+  await bab.evaluate(() => window.__proto.release(window.__proto.hands[1]));
+  await sleep(500);
+  const hr2 = await holdState(run, gr.me);
+  ok(!hr2.parts && !hr2.carried && !(await gs(run)).iDied, 'let go: the runner drops, alive');
+  // hold the head and the left hand, pull: the arm comes off, the runner lives without it
+  await grabPart(gr.me, 'R', 'head');
+  const gotHand = await grabPart(gr.me, 'L', 'L');
+  await sleep(400);
+  const pullApart = () => bab.evaluate(() => { const [l, r] = window.__proto.hands; l.pos.addScaledVector(l.pos.clone().sub(r.pos).normalize(), 0.45); });
+  await pullApart();
+  await sleep(700);
+  const hb3 = await holdState(bab, gr.me), hr3 = await holdState(run, gr.me);
+  const arms = (p) => p.evaluate(() => window.__proto.bodies.filter((b) => b.ape?.id >= 100000 && b.pieces.every((x) => /arm|hand/.test(x.name))).length);
+  console.log('  arm pull', { gotHand, baboon: hb3, runner: hr3, arms: [await arms(bab), await arms(run)], runnerDied: (await gs(run)).iDied });
+  ok(gotHand && hr3.lost.L && hb3.lostSeen.L && !(await gs(run)).iDied && hr3.parts?.R === 'head', 'pulling the hand off tears the arm off: the runner lives without its left arm, still held');
+  ok(await arms(bab) >= 1 && await arms(run) >= 1, 'both see the torn-off arm');
+  // a hand on the body as well and pull: the head comes off, the runner is dead
+  const gotBody = await grabPart(gr.me, 'L', 'body');
+  await sleep(400);
+  await pullApart();
+  await sleep(700);
   const kb = await gs(bab), kr = await gs(run);
   const corpses = (p) => p.evaluate(() => window.__proto.bodies.filter((b) => b.ape?.id >= 100000).length);
-  console.log('  after the grab', { killed, deadOnBaboon: kb.dead, deadOnRunner: kr.dead, runnerDied: kr.iDied, corpses: [await corpses(bab), await corpses(run)] });
-  ok(killed && kb.dead.includes(gr.me) && kr.dead.includes(gr.me) && kr.iDied, 'the baboon rips the runner apart, both agree the runner is dead');
+  console.log('  after the pull', { gotBody, deadOnBaboon: kb.dead, deadOnRunner: kr.dead, runnerDied: kr.iDied, corpses: [await corpses(bab), await corpses(run)], held: await bab.evaluate(() => window.__proto.hands.map((h) => !!h.held)) });
+  ok(gotBody && kb.dead.includes(gr.me) && kr.dead.includes(gr.me) && kr.iDied, 'two hands and a pull tear the head off: both agree the runner is dead');
   ok(await corpses(bab) >= 2 && await corpses(run) >= 2, 'both see the torn body');
   await A.waitForFunction(() => window.__proto.baboon.game.ph === 'end', null, { timeout: 8000 }).catch(() => {});
   await sleep(400);

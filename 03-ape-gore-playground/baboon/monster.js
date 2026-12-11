@@ -98,9 +98,41 @@ export function createBaboon(kit, opts = {}) {
     const up = B(`${s}_Upperarm`), fo = B(`${s}_Forearm`), ha = B(`${s}_Hand`), mid = B(`${s}_Mid1`), cl = B(`${s}_Clavicle`);
     arms[s] = { s, sign: s === 'L' ? 1 : -1, up, fo, ha, mid, cl, a: R(fo).p.distanceTo(R(up).p), b: R(ha).p.distanceTo(R(fo).p) };
   }
+  // A player's baboon hand follows the controller like the ape's: the wrist turns with it and the fingers
+  // curl with its buttons. Each hand's rest frame in WebXR grip-space terms (+Y back along the forearm,
+  // -Z toward the thumb, X = Y x Z), from where its middle finger and thumb point in the rest pose.
+  const FINGERS = { Thumb: ['thumb', [0.5, 0.6, 0.5]], Index: ['index', [1.1, 1.3, 0.9]], Mid: ['big', [1.1, 1.3, 0.9]], Ring: ['big', [1.1, 1.3, 0.9]], Pinky: ['big', [1.1, 1.3, 0.9]] };
+  for (const s of ['L', 'R']) {
+    const A = arms[s], hp = R(A.ha).p;
+    const f = R(A.mid).p.clone().sub(hp).normalize();
+    const th = R(B(`${s}_Thumb3`)).p.clone().sub(hp);
+    th.addScaledVector(f, -th.dot(f)).normalize();
+    const Y = f.clone().negate(), Z = th.clone().negate(), X = new THREE.Vector3().crossVectors(Y, Z);
+    A.restFrameQi = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z)).invert();
+    A.palmLen = R(A.mid).p.distanceTo(hp);
+    const palmN = s === 'R' ? X.clone().negate() : X.clone();   // the back of a right hand is +X in grip space
+    A.fingers = [];
+    for (const [fn, [key, angs]] of Object.entries(FINGERS)) for (let i = 1; i <= 3; i++) {
+      const o = B(`${s}_${fn}${i}`);
+      if (!o) continue;
+      const nx = B(`${s}_${fn}${i + 1}`), pv = B(`${s}_${fn}${i - 1}`) ?? A.ha;
+      const dir = nx ? R(nx).p.clone().sub(R(o).p) : R(o).p.clone().sub(R(pv).p);
+      const ax = new THREE.Vector3().crossVectors(dir.normalize(), palmN).normalize();   // turning +angle about it curls toward the palm
+      A.fingers.push({ o, ax: ax.applyQuaternion(R(o).q.clone().invert()), ang: angs[i - 1], key });
+    }
+  }
+  const _fq = new THREE.Quaternion(), _hm = new THREE.Quaternion(), _gy = new THREE.Vector3();
+  function poseFingers(A, curl) {
+    for (const F of A.fingers) {
+      F.o.quaternion.copy(R(F.o).l);
+      const c = curl?.[F.key] ?? 0;
+      if (c) F.o.quaternion.multiply(_fq.setFromAxisAngle(F.ax, F.ang * c));
+    }
+  }
   const _sh = new THREE.Vector3(), _el = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _pole = new THREE.Vector3();
-  // target and handDir in the model frame; pole: which way the elbow points
-  function poseArm(A, target, handDir, pole) {
+  // target and handDir in the model frame; pole: which way the elbow points; handQm: the controller's
+  // rotation in the model frame (the hand then turns with it instead of pointing along handDir)
+  function poseArm(A, target, handDir, pole, handQm) {
     modelP(A.up, _sh);
     _d.subVectors(target, _sh);
     let dist = _d.length();
@@ -113,7 +145,8 @@ export function createBaboon(kit, opts = {}) {
     _el.copy(_sh).addScaledVector(_d, along).addScaledVector(_pole, h);
     aim(A.up, R(A.fo).p, _v3.subVectors(_el, _sh));
     aim(A.fo, R(A.ha).p, _v3.subVectors(_t, _el));
-    if (handDir) aim(A.ha, R(A.mid).p, handDir);
+    if (handQm) setModelQ(A.ha, _hm.copy(handQm).multiply(A.restFrameQi).multiply(R(A.ha).q));
+    else if (handDir) aim(A.ha, R(A.mid).p, handDir);
   }
 
   // ---------- the legs: rigid, swung from the hip ----------
@@ -134,7 +167,7 @@ export function createBaboon(kit, opts = {}) {
     _home.y = groundAt(_home.x, _home.z, root.position.y + 0.8);
     return _home;
   }
-  let gaitT = 0;
+  let gaitT = 0, curMode = 'ai';
   function stepGait(dt, vel, gait) {
     gaitT += dt;
     const speed = Math.hypot(vel.x, vel.z);
@@ -147,7 +180,7 @@ export function createBaboon(kit, opts = {}) {
         const k = l.sw.t, e = k * k * (3 - 2 * k);
         l.cur.lerpVectors(l.sw.from, l.sw.to, e);
         l.cur.y += Math.sin(Math.PI * k) * l.sw.lift;
-        if (k >= 1) { l.plant.copy(l.sw.to); l.cur.copy(l.plant); l.sw = null; opts.onPlant?.(l.hand ? 'hand' : 'foot', l.plant, speed, l.k); }
+        if (k >= 1) { l.plant.copy(l.sw.to); l.cur.copy(l.plant); l.sw = null; opts.onPlant?.(l.hand ? 'hand' : 'foot', l.plant, speed, l.k, curMode); }
       } else l.cur.copy(l.plant);
     }
     const busy = (g) => g.some((k) => byK[k].sw);
@@ -187,11 +220,13 @@ export function createBaboon(kit, opts = {}) {
   const vel = new THREE.Vector3(), prevPos = new THREE.Vector3();
   let hasPrev = false;
 
-  // in.mode 'player': in.eye (world), in.headQ (world), in.hands {L, R} (world or null), in.yaw (radians)
+  // in.mode 'player': in.eye (world), in.headQ (world), in.hands {L, R} (world or null), in.yaw (radians),
+  //                   in.handQ {L, R} (controller grip rotations, world), in.curls {L, R} ({index, big, thumb} 0..1)
   // in.mode 'ai':     root already placed (root.position, root.rotation.y); in.state: idle|walk|run|attack|feast,
   //                   in.look (world point or null), in.attack {side, t 0..1, at (world)}
   function pose(inp, dt) {
     breathT += dt;
+    curMode = inp.mode;
     if (hasPrev && dt > 0) vel.subVectors(root.position, prevPos).divideScalar(dt);
     // rest local rotations everywhere we pose, so nothing accumulates
     for (const n of ['BoneRoot', 'Waist', 'Spine01', 'Spine02', 'L_Clavicle', 'R_Clavicle', 'Head']) { const o = B(n); o.quaternion.copy(R(o).l); }
@@ -257,8 +292,18 @@ export function createBaboon(kit, opts = {}) {
     }
     for (const s of ['L', 'R']) {
       const A = arms[s], pole = s === 'L' ? _poleL : _poleR;
-      let world = null, dir = _handDown;
-      if (inp.mode === 'player') { world = inp.hands?.[s] ?? null; dir = _handFwd; }
+      let world = null, dir = _handDown, hq = null;
+      if (inp.mode === 'player') {
+        dir = _handFwd;
+        if (inp.hands?.[s]) {
+          world = _v3.copy(inp.hands[s]);
+          const gq = inp.handQ?.[s];
+          if (gq) {   // the palm closes round the controller: the wrist sits half a palm back along the forearm
+            world.addScaledVector(_gy.set(0, 1, 0).applyQuaternion(gq), A.palmLen * S * 0.5);
+            hq = body.getWorldQuaternion(_rq).invert().multiply(gq);
+          }
+        }
+      }
       else if (state === 'attack' && inp.attack?.side === s) {
         // swipe: claws up and back, then down across what it hits
         const k = inp.attack.t, up = Math.sin(Math.min(1, k / 0.45) * Math.PI / 2), down = Math.max(0, (k - 0.45) / 0.55);
@@ -272,7 +317,8 @@ export function createBaboon(kit, opts = {}) {
         dir = byK[s].sw ? _handFwd : _handDown;
       }
       if (!world) { world = _v3.copy(HOME[s]).multiplyScalar(S); world.y = 0.15 * S; root.localToWorld(world); }
-      if (!inp.skip?.includes('arms')) poseArm(A, body.worldToLocal(_v2.copy(world)), dir, pole);
+      if (!inp.skip?.includes('arms')) poseArm(A, body.worldToLocal(_v2.copy(world)), dir, pole, hq);
+      poseFingers(A, inp.mode === 'player' ? inp.curls?.[s] : null);
     }
     for (const k of ['l', 'r']) {
       const l = byK[k];

@@ -20,7 +20,7 @@ const ONE = new THREE.Vector3(1, 1, 1);
 export const BONES = ['chest', 'belly', 'upperarm_L', 'forearm_L', 'hand_L', 'upperarm_R', 'forearm_R', 'hand_R', 'ftwist_L', 'ftwist_R'];
 
 // a flashlight beam: a long faint cone from the hand (the light itself comes from a small pool of spot lights)
-const BEAM_GEO = new THREE.ConeGeometry(0.9, 7, 18, 1, true).translate(0, -3.5, 0).rotateX(-Math.PI / 2);   // apex at 0, along -z
+const BEAM_GEO = new THREE.ConeGeometry(0.9, 7, 18, 1, true).translate(0, -3.5, 0).rotateX(Math.PI / 2);   // apex at 0, opening along -z (the way the light points)
 const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff0d0, transparent: true, opacity: 0.05, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
 const FLASH_LIGHTS = 2;
 
@@ -186,7 +186,7 @@ export function createRemoteApes(G) {
   function push(nr, d) {
     if (!d.h) return;   // a body-only update (desktop player)
     const p = players.get(nr) ?? add(nr);
-    p.snaps.push({ t: clockT, h: toPose(d.h), k: d.k || null, c: d.c || [], j: d.j || 0, w: d.w || null, f: d.f || 0, fd: d.fd || null });
+    p.snaps.push({ t: clockT, h: toPose(d.h), k: d.k || null, c: d.c || [], j: d.j || 0, w: d.w || null, wq: d.wq || null, f: d.f || 0, fd: d.fd || null });
     if (p.snaps.length > 30) p.snaps.shift();
     p.seen = clockT;
   }
@@ -200,7 +200,15 @@ export function createRemoteApes(G) {
     if (!b || t <= a.t) return a;
     const k = Math.min(1, (t - a.t) / Math.max(1e-3, b.t - a.t));
     const w = a.w && b.w ? a.w.map((v, i) => v + (b.w[i] - v) * k) : a.w || b.w;
-    return { h: lerpPose(a.h, b.h, k), k: lerpBones(a.k, b.k, k), c: a.c.map((v, i) => v + ((b.c[i] ?? v) - v) * k), j: a.j + (b.j - a.j) * k, w, f: b.f, fd: b.fd };
+    let wq = a.wq && b.wq ? a.wq.slice() : a.wq || b.wq;
+    if (a.wq && b.wq) for (let o = 0; o < 8; o += 4) {   // nlerp each hand's rotation the short way round
+      const sg = a.wq[o] * b.wq[o] + a.wq[o + 1] * b.wq[o + 1] + a.wq[o + 2] * b.wq[o + 2] + a.wq[o + 3] * b.wq[o + 3] < 0 ? -1 : 1;
+      let n = 0;
+      for (let i = 0; i < 4; i++) { wq[o + i] = a.wq[o + i] + (sg * b.wq[o + i] - a.wq[o + i]) * k; n += wq[o + i] * wq[o + i]; }
+      n = Math.sqrt(n) || 1;
+      for (let i = 0; i < 4; i++) wq[o + i] /= n;
+    }
+    return { h: lerpPose(a.h, b.h, k), k: lerpBones(a.k, b.k, k), c: a.c.map((v, i) => v + ((b.c[i] ?? v) - v) * k), j: a.j + (b.j - a.j) * k, w, wq, f: b.f, fd: b.fd };
   }
 
   function step(dt) {
@@ -218,6 +226,10 @@ export function createRemoteApes(G) {
         p.hands = p.hands ?? { L: new THREE.Vector3(), R: new THREE.Vector3() };
         p.hands.L.fromArray(st.w, 0);
         p.hands.R.fromArray(st.w, 3);
+        p.handQ = p.handQ ?? { L: new THREE.Quaternion(), R: new THREE.Quaternion() };
+        if (st.wq) { p.handQ.L.fromArray(st.wq, 0); p.handQ.R.fromArray(st.wq, 4); }
+        p.curls = p.curls ?? { L: {}, R: {} };
+        ['L', 'R'].forEach((S, n) => { const c = p.curls[S]; c.index = st.c[n * 3] ?? 0; c.big = st.c[n * 3 + 1] ?? 0; c.thumb = st.c[n * 3 + 2] ?? 0; });
       } else p.hands = null;
       p.flash = !!st.f && !!p.hands;
       if (st.fd) p.fdir.fromArray(st.fd).normalize();
