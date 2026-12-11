@@ -59,7 +59,9 @@ def material(name, rgb, rough=0.8):
     return m
 
 BODY_MAT = ('MAT_Ape_Body', (0.42, 0.3, 0.22))
-TONE_RANGE = (0.06, 0.03)   # m of signed distance mapped onto 0..1 (0.5 = the patch edge) for skin and mouth
+# m of signed distance mapped onto 0..1 (0.5 = the patch edge) for skin and mouth. The skin range is wide so the
+# value stays linear across even the biggest triangles: the edge the game draws at 0.5 is then smooth, not jagged
+TONE_RANGE = (0.15, 0.03)
 
 def body_mesh(ape, lo, hi, name):
     t = time.time()
@@ -345,7 +347,7 @@ def chain_edges(bm, es):
             chains.append(chain)
     return chains
 
-EYE_COLS = {'Sclera': (0.93, 0.92, 0.88), 'Iris': (0.3, 0.15, 0.045), 'Pupil': (0.012, 0.01, 0.01), 'Shine': (1, 1, 1)}
+EYE_COLS = {'Sclera': (0.95, 0.94, 0.9), 'Iris': (0.5, 0.27, 0.07), 'Pupil': (0.012, 0.01, 0.01), 'Shine': (1, 1, 1)}
 
 def add_eyes(ape, parent_for):
     """Big cartoon eyeballs: one sphere each with its pole looking forward, so the iris and pupil edges
@@ -368,12 +370,12 @@ def add_eyes(ape, parent_for):
             p.use_smooth = True
             d = p.center.normalized()
             ang = math.degrees(math.acos(max(-1, min(1, d.y))))
-            p.material_index = 2 if ang < 3 * step else 1 if ang < 6 * step else 0
+            p.material_index = 2 if ang < 4 * step else 1 if ang < 7 * step else 0   # big iris and pupil
         o = link(bpy.data.objects.new(me.name, me))
         o.location = c
         o.parent = parent_for(side)
         out.append(o)
-        for i, (dirn, r) in enumerate([((s * 0.34, 0.86, 0.2), 0.0078), ((-s * 0.2, 0.93, -0.26), 0.0036)]):
+        for i, (dirn, r) in enumerate([((s * 0.34, 0.86, 0.22), 0.0095), ((-s * 0.22, 0.92, -0.26), 0.0045)]):
             bm = bmesh.new()
             bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=r)
             sm = bpy.data.meshes.new(f'SM_ApeEye_Shine{i}_{side}')
