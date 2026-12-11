@@ -202,7 +202,8 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
     h.pos.copy(b.obj.position);
     P.attachHand(b, h);   // the hand holds the chest right there
   });
-  await sleep(1500);
+  await sleep(1500);   // (headless frames can be ~1 a second with the whole map drawn: wait for B to catch up, up to 5 s more)
+  await B.waitForFunction(() => { const b = window.__proto.bodies.find((x) => x.ape?.id === 2); return b.netHeld && b.obj.position.y > 0.9; }, null, { timeout: 5000 }).catch(() => {});
   const bpos = await B.evaluate(() => { const b = window.__proto.bodies.find((x) => x.ape?.id === 2); return { held: !!b.netHeld, p: b.obj.position.toArray().map((v) => +v.toFixed(3)) }; });
   // the body's root follows its chest link, a few cm from where the test put the body
   const apos = await A.evaluate(() => window.__proto.bodies.find((x) => x.ape?.id === 2).obj.position.toArray().map((v) => +v.toFixed(3)));
