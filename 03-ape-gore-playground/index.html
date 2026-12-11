@@ -30,6 +30,7 @@
   Look in the mirror next to spawn to see yourself: the same ape as the dummies, with your head, arms, hands and fingers following you.<br>
   You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). B: cycle tuning preset. Y: reset dummies.<br>
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
+  <b>Online:</b> you join the public room on your own, and other players' apes show up with their heads, hands, fingers and talking mouths; you hear them from their ape (voice needs the mic you allow when entering VR). Tears, carried and thrown parts and Y resets are shared. The computer left of spawn joins a room by code: poke the digits with a straight index finger, then JOIN (PUB: back to the public room, MIC: mute). Same code = same room. <code>?offline=1</code> plays alone, <code>?region=us</code> picks another Photon region (everyone has to use the same one).<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
   Left thumbstick: up/down picks a value on the wrist panel, left/right changes it.<br>
   X button: reset the picked value to the preset.<br>
@@ -592,7 +593,12 @@ function pollTuningInput(dt) {
   stick.aDown = aDown;
 
   const yDown = !!gp.buttons[5]?.pressed;   // Y on the left Quest Touch: reset dummies and gore
-  if (yDown && !stick.yDown) { resetDummies(); pulse(left, 0.5, 60); }
+  if (yDown && !stick.yDown) {
+    NET.lookSeed = (Math.random() * APE_LOOKS.length) | 0;   // new coats, the same for everyone in the room
+    resetDummies();
+    NET.onReset?.(NET.lookSeed);
+    pulse(left, 0.5, 60);
+  }
   stick.yDown = yDown;
 }
 function nudge(hand, dir) {
@@ -1621,7 +1627,7 @@ const _cn = new THREE.Vector3(), _cp = new THREE.Vector3();
 const _c = new THREE.Vector3(), _r = new THREE.Vector3(), _t = new THREE.Vector3(), _ax = new THREE.Vector3(), _dqp = new THREE.Quaternion();
 
 function stepBody(b, dt) {
-  if (b.pinned) return;
+  if (b.pinned || b.netHeld) return;   // netHeld: another player carries or threw it (net/net.js moves it)
   if (b.primary) {   // follow the hand
     _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
     _m.decompose(b.obj.position, b.obj.quaternion, _s);
@@ -1975,13 +1981,16 @@ function makeApeBody(root, pieces, ape, extra = {}) {
   return b;
 }
 
-function spawnApe(x, y, z) {
-  const look = APE_LOOKS[(Math.random() * APE_LOOKS.length) | 0];
+// Online play (net/net.js) fills in these hooks; offline they stay empty. lookSeed picks the dummies' coats,
+// so everyone in a room sees the same ones.
+const NET = { lookSeed: (Math.random() * APE_LOOKS.length) | 0, onRip: null, onReset: null, step: null };
+function spawnApe(x, y, z, id = 0) {
+  const look = APE_LOOKS[(NET.lookSeed + id) % APE_LOOKS.length];
   const root = new THREE.Group();
   const pieces = APE_KIT.pieces.map((k) => buildApePiece(k, look));
   for (const p of pieces) { p.node.position.copy(p.kit.center).sub(APE_KIT.com); root.add(p.node); }
   const byName = Object.fromEntries(pieces.map((p) => [p.name, p]));
-  const ape = { look, joints: APE_JOINTS.map(([name, kind, a, b]) => ({ name, kind, a: byName[a], b: byName[b], intact: true })) };
+  const ape = { id, look, joints: APE_JOINTS.map(([name, kind, a, b]) => ({ name, kind, a: byName[a], b: byName[b], intact: true })) };
   root.position.set(x, y + APE_KIT.com.y - APE_KIT.floorY, z);
   root.lookAt(SPAWN.x, root.position.y, SPAWN.z);   // face the spawn point
   scene.add(root);
@@ -2182,21 +2191,23 @@ function splitApe(b) {
 }
 
 // Tear the joints between parts pA and pB. hA/hB: the hands holding them (null for the desktop click).
-function ripApe(b, hA, hB, pA, pB) {
+// opts.remote: another player tore it (no fling, not sent back); opts.quiet: catching up on join (no gush).
+function ripApe(b, hA, hB, pA, pB, opts = {}) {
   const torn = chooseTears(b, pA, pB);
   if (!torn.length) return false;
+  if (!opts.remote) NET.onRip?.(b.ape.id, pA.name, pB.name);
   b.obj.updateMatrixWorld(true);
   for (const j of torn) openJoint(j);
   const parts = splitApe(b);
   const bodyOf = (p) => parts.find((x) => x.pieces.includes(p));
-  for (const nb of parts) { nb.wounds = nb.pieces.flatMap((p) => p.wounds); if (nb.wounds.length) nb.bleed = BLEED_TIME; }
+  for (const nb of parts) { nb.wounds = nb.pieces.flatMap((p) => p.wounds); if (nb.wounds.length && !opts.quiet) nb.bleed = BLEED_TIME; }
   const big = torn.some((j) => j.kind === 'mid');
-  playSound('rip', b.obj.position, big ? 1 : 0.8, big ? 1 : 1.15);
+  if (!opts.quiet) playSound('rip', b.obj.position, big ? 1 : 0.8, big ? 1 : 1.15);
   if (hA && hB) {
     attachHand(bodyOf(pA), hA); hA.piece = pA;
     attachHand(bodyOf(pB), hB); hB.piece = pB;
     pulse(hA, 1, big ? 120 : 80); pulse(hB, 1, big ? 120 : 80);
-  } else {
+  } else if (!opts.remote) {
     // desktop click: the torn-off part flies away from the rest
     const keep = bodyOf(pB);
     for (const nb of parts) {
@@ -2206,7 +2217,7 @@ function ripApe(b, hA, hB, pA, pB) {
     }
   }
   // a gush of blood from every new cut, chunks of meat, and gut or tendon strands across the gap
-  for (const j of torn) {
+  for (const j of opts.quiet ? [] : torn) {
     for (const p of [j.a, j.b]) {
       const w = p.wounds.at(-1);
       if (!w) continue;
@@ -2258,7 +2269,7 @@ function resetDummies() {
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
   if (TEST_SCENE) spawnTestScene();
-  else for (const [x, y, z] of DUMMY_SPOTS) (APE_KIT ? spawnApe : spawnDummy)(x, y, z);
+  else DUMMY_SPOTS.forEach(([x, y, z], i) => (APE_KIT ? spawnApe : spawnDummy)(x, y, z, i));
 }
 resetDummies();
 
@@ -2738,12 +2749,13 @@ function playSound(name, pos, volume = 1, rate = 1) {
 }
 
 // ---------- Voice: mic level opens the ape's jaw ----------
-const voice = { level: 0, analyser: null, data: null, asked: false };
+const voice = { level: 0, analyser: null, data: null, asked: false, stream: null };
 async function startMic() {
   if (voice.asked || !navigator.mediaDevices?.getUserMedia) return;
   voice.asked = true;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    voice.stream = stream;   // also sent to other players (net/voice-chat.js)
     const src = listener.context.createMediaStreamSource(stream);
     voice.analyser = listener.context.createAnalyser();
     voice.analyser.fftSize = 512;
@@ -2949,6 +2961,7 @@ renderer.setAnimationLoop(() => {
   stepStrands();
   stepBlood(dt);
   stepDecals(dt);
+  NET.step?.(dt);
   renderer.render(scene, camera);
 });
 
@@ -2972,6 +2985,14 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+// ---------- Online play: Photon rooms, other players' apes, shared dummies, voice, the room terminal (net/) ----------
+if (URLQ.get('offline') !== '1') {
+  import('./net/net.js').then((m) => m.startNet({
+    NET, scene, camera, renderer, hands, bodies, colliders, settings, voice, listener, playSound, pulse, ripApe, resetDummies,
+    toneMat, splitTone, furLambert, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
+  })).catch((e) => console.warn('Online play is off:', e));
+}
 </script>
 </body>
 </html>
