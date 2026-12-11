@@ -128,7 +128,7 @@ def dummy_joints(ape):
 
 def build_dummy():
     ape = Ape('dummy')
-    ob = body_mesh(ape, (-0.6, -0.26, -0.06), (0.6, 0.32, 1.16), 'SM_ApeDummy')
+    ob = body_mesh(ape, (-0.72, -0.26, -0.06), (0.72, 0.4, 1.16), 'SM_ApeDummy')   # room for the fists out at the sides
     J = dummy_joints(ape)
     bm = bmesh.new(); bm.from_mesh(ob.data)
     # 1) planar cuts: the middle line through everything, joints only inside their own region

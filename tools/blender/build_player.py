@@ -119,7 +119,10 @@ def main():
         side = 'L' if s < 0 else 'R'
         A = ape.arms[s]
         bone(f'upperarm_{side}', A['shoulder'], A['elbow'], 'chest')
-        bone(f'forearm_{side}', A['elbow'], A['wrist'], f'upperarm_{side}', True)
+        fb = bone(f'forearm_{side}', A['elbow'], A['wrist'], f'upperarm_{side}', True)
+        # twist bone: lies along the forearm and turns with the hand's roll but never bends with it, so the
+        # forearm twists smoothly and stays straight (a bent wrist bends at the wrist, not along the arm)
+        bone(f'ftwist_{side}', A['elbow'], A['wrist'], f'upperarm_{side}').roll = fb.roll
         origin, R = A['grip']
         G = lambda v, o=origin, R=R: o + R @ np.array(v, float)
         bone(f'hand_{side}', A['wrist'], G((s * 0.03, -0.01, 0)))
@@ -135,30 +138,39 @@ def main():
         BA.log('bind', mesh.name, r)
     # the hand bones take the last few cm of the forearm, so the wrist turns with the hand (and stays under the watch)
     bind(body, {'chest', 'belly', 'upperarm_L', 'forearm_L', 'upperarm_R', 'forearm_R', 'hand_L', 'hand_R'})
-    # bone heat leaves the hand bones only a little of the forearm; blend it in properly: the forearm's end
-    # inside the hand's furry wrist moves with the hand (no seam, no gap, nothing poking through under the
-    # watch), and over the next 11 cm it turns more and more with it, so a bent or turned wrist bends
-    # there, at the wrist, in one smooth curve (not as a crease halfway up the forearm)
+    # bone heat leaves the hand bones only a little of the forearm; set the wrist up by hand: the forearm's
+    # end inside the hand's furry wrist moves with the hand (no seam, no gap, nothing poking through under
+    # the watch); just above the fur cuff it hands over to the twist bone in 4 cm (that is the wrist joint:
+    # the only place a bent wrist bends), and over the next 10 cm to the forearm bone. The twist bone and
+    # the forearm bone lie on the same line, so that stretch only spreads the turn: the forearm stays straight.
     vg = {g.name: g for g in body.vertex_groups}
+    for s in (-1, 1):
+        name = f'ftwist_{"L" if s < 0 else "R"}'
+        if name not in vg: vg[name] = body.vertex_groups.new(name=name)
+    S = lambda t: t * t * (3 - 2 * t)
     for s in (-1, 1):
         side = 'L' if s < 0 else 'R'
         Wp, El = ape.arms[s]['wrist'], ape.arms[s]['elbow']
         ax = (El - Wp) / np.linalg.norm(El - Wp)
-        hg = vg[f'hand_{side}']
+        hg, tg = vg[f'hand_{side}'], vg[f'ftwist_{side}']
         n = 0
         for v in body.data.vertices:
             q = np.array(v.co) - Wp
             d = q @ ax
-            if d > 0.16 or d < -0.06 or np.linalg.norm(q - ax * d) > 0.09:
+            if d > 0.17 or d < -0.06 or np.linalg.norm(q - ax * d) > 0.09:
                 continue
-            t = float(np.clip((d - 0.03) / 0.11, 0.0, 1.0))
-            wh = 1.0 - t * t * (3 - 2 * t)
-            others = [(g.group, g.weight) for g in v.groups if g.group != hg.index]
+            a = S(float(np.clip((d - 0.03) / 0.04, 0.0, 1.0)))      # 0 in the cuff, 1 above the wrist joint
+            b = S(float(np.clip((d - 0.07) / 0.1, 0.0, 1.0)))       # twist fades into the forearm bone
+            wh, wt = 1.0 - a, a * (1.0 - b)
+            others = [(g.group, g.weight) for g in v.groups if g.group not in (hg.index, tg.index)]
             tot = sum(w for _, w in others)
+            rest = 1.0 - wh - wt
             for gi, w in others:
-                body.vertex_groups[gi].add([v.index], w / tot * (1 - wh) if tot > 0 else 0.0, 'REPLACE')
-            if wh > 0:
-                hg.add([v.index], wh, 'REPLACE')
+                body.vertex_groups[gi].add([v.index], w / tot * rest if tot > 0 else 0.0, 'REPLACE')
+            if tot <= 0 and rest > 0: vg[f'forearm_{side}'].add([v.index], rest, 'REPLACE')
+            for g, w in ((hg, wh), (tg, wt)):
+                if w > 1e-4: g.add([v.index], w, 'REPLACE')
+                else: g.remove([v.index])
             n += 1
         BA.log('wrist blend', side, n, 'verts')
     for side, h in hands.items():
