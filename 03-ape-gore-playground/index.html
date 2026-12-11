@@ -25,9 +25,10 @@
   <b>Ape gore playground</b><br>
   Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is low.<br>
   Grip: grab an ape dummy. Grab it with both grips and pull your hands apart to rip it in half. Halves and chunks can be thrown.<br>
-  Watch on your right wrist: hold the left trigger to point, then poke - / + for volume and brightness.<br>
+  Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
+  Watch on the back of your right wrist: poke - / + with your left index finger (keep the left trigger released) for volume, brightness and height (lower it if your hands can't reach the floor).<br>
   Look in the mirror next to spawn to see yourself.<br>
-  You are ape-sized: your head sits low to the ground. Trigger: point a finger. Left stick click: back to spawn (also re-measures your height). B: cycle tuning preset. Y: reset dummies.<br>
+  You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). B: cycle tuning preset. Y: reset dummies.<br>
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
   Left thumbstick: up/down picks a value on the wrist panel, left/right changes it.<br>
@@ -77,7 +78,7 @@ const SNAP_RELEASE = 0.3;      // ...and must come back inside this before the n
 
 // ---------- Player settings (kept between visits). URL: ?gore=low|full, ?scene=goretest ----------
 const URLQ = new URLSearchParams(location.search);
-const settings = { volume: 0.7, brightness: 1.0, goreLow: false };
+const settings = { volume: 0.7, brightness: 1.0, goreLow: false, height: 0.68 };   // height: your ape head above the floor (m)
 try { Object.assign(settings, JSON.parse(localStorage.getItem('ape-settings') || '{}')); } catch { /* ignore */ }
 if (URLQ.get('gore') === 'low') settings.goreLow = true;
 if (URLQ.get('gore') === 'full') settings.goreLow = false;
@@ -104,16 +105,22 @@ camera.position.set(0, 1.4, 0);   // desktop preview only; XR overrides it
 const rig = new THREE.Group();
 rig.position.copy(SPAWN);
 // playerBody lowers the headset and controllers so you are ape-sized: however tall you are, your
-// head ends up APE_HEAD_HEIGHT above the floor and the legless ape body sits on the ground.
-const APE_HEAD_HEIGHT = 0.85;  // m
+// head ends up settings.height above the floor (low enough that your hands reach the ground) and the
+// legless ape body sits on the ground. Your standing height is the highest the headset has been since
+// the last respawn, so putting the headset on or bending down never leaves you floating too high.
 const playerBody = new THREE.Group();
 rig.add(playerBody);
 playerBody.add(camera);
 scene.add(rig);
-let heightCalibrated = false;
+let heightCalibrated = false, standY = 0;
+function applyHeight() { playerBody.position.y = -Math.max(0, standY - settings.height); }
 function calibrateHeight() {
-  playerBody.position.y = -Math.max(0, camera.position.y - APE_HEAD_HEIGHT);
+  standY = camera.position.y;
   heightCalibrated = true;
+  applyHeight();
+}
+function trackStandingHeight() {
+  if (camera.position.y > standY + 0.01) { standY = camera.position.y; applyHeight(); }
 }
 
 const hemi = new THREE.HemisphereLight(0x9aa6b8, 0x1a1210, 0.9);
@@ -368,42 +375,73 @@ function blob(mat, x, y, z, sx, sy, sz, parent) {
   return m;
 }
 
-// Ape hand on the controller grip: palm, four curled knuckles, a thumb and a fur cuff.
-// The palm material is per hand so it can tint red while the hand holds a surface.
-function buildApeHand(side) {
+// Ape hand on the controller grip, built in WebXR grip space: the origin sits inside your closed
+// fist, -Z runs up the controller handle toward your thumb, +Y runs back along your forearm and the
+// back of the right hand faces +X (left hand: -X). Three fingers (thumb, index, one big grip finger)
+// start open and curl down as you press: trigger curls the index, grip curls the big finger, and
+// touching the stick or face buttons lowers the thumb. The palm material is per hand so it can tint
+// red while the hand holds a surface.
+const _basisX = new THREE.Vector3(), _basisY = new THREE.Vector3(), _basisZ = new THREE.Vector3();
+function buildFinger(parent, mat, base, dir, curlAxisHint, segs) {
+  // a chain of joints; each segment points along the joint's local -Y and curls about its local Z
+  const root = new THREE.Group();
+  root.position.copy(base);
+  _basisY.copy(dir).normalize().negate();
+  _basisZ.copy(curlAxisHint).addScaledVector(_basisY, -curlAxisHint.dot(_basisY)).normalize();
+  _basisX.crossVectors(_basisY, _basisZ);
+  root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(_basisX, _basisY, _basisZ));
+  parent.add(root);
+  const joints = [];
+  let at = root;
+  for (const [len, r, rz] of segs) {
+    const j = new THREE.Group();
+    at.add(j);
+    joints.push(j);
+    blob(mat, 0, -len * 0.5, 0, r, len * 0.62, rz ?? r, j);
+    const next = new THREE.Group();
+    next.position.y = -len;
+    j.add(next);
+    at = next;
+  }
+  const tip = new THREE.Object3D();
+  at.add(tip);
+  return { joints, tip };
+}
+function buildApeHand(handedness) {
+  const s = handedness === 'left' ? -1 : 1;   // the back of the hand faces s * +X
   const g = new THREE.Group();
   const palmMat = APE.skin.clone();
-  const palm = blob(palmMat, 0, -0.006, -0.01, 0.04, 0.018, 0.05, g);
-  blob(APE.fur, 0, 0.008, -0.004, 0.042, 0.014, 0.046, g);   // furry back of the hand
-  const idx = side > 0 ? 3 : 0;   // index finger sits next to the thumb
-  let curledIndex = null;
-  for (let k = 0; k < 4; k++) {
-    const x = (k - 1.5) * 0.019;
-    const finger = new THREE.Group();
-    blob(palmMat, x, -0.014, -0.071, 0.0095, 0.0095, 0.02, finger).rotation.x = 0.35;   // first joint
-    blob(palmMat, x, -0.031, -0.086, 0.0085, 0.0085, 0.016, finger).rotation.x = 1.0;   // curled tip
-    g.add(finger);
-    if (k === idx) curledIndex = finger;
-  }
-  // straight index finger, shown while the trigger is held (for pressing the watch)
-  const ix = (idx - 1.5) * 0.019;
-  const tipLocal = new THREE.Vector3(ix, -0.01, -0.13);
-  const pointer = new THREE.Group();
-  blob(palmMat, ix, -0.01, -0.076, 0.0095, 0.0095, 0.021, pointer);
-  blob(palmMat, ix, -0.01, -0.111, 0.0085, 0.0085, 0.018, pointer);
-  pointer.visible = false;
-  g.add(pointer);
-  const thumb = blob(palmMat, side * 0.042, -0.004, -0.03, 0.011, 0.011, 0.024, g);
-  thumb.rotation.y = side * 0.6;
-  blob(palmMat, side * 0.052, -0.01, -0.052, 0.009, 0.009, 0.016, g).rotation.y = side * 0.3;
-  blob(APE.fur, 0, 0.0, 0.045, 0.042, 0.032, 0.042, g);   // cuff (kept low so it clears the watch)
-  return { group: g, palm, curledIndex, pointer, tipLocal };
+  // the handle runs through the origin; the palm lies along its outer side, the knuckles just in front
+  const palm = blob(palmMat, s * 0.03, 0.022, 0.0, 0.016, 0.052, 0.036, g);       // palm, from the knuckles back to the wrist
+  blob(APE.fur, s * 0.039, 0.026, 0.0, 0.012, 0.054, 0.038, g);                   // furry back of the hand
+  blob(APE.fur, s * 0.03, 0.085, 0.0, 0.026, 0.026, 0.03, g);                     // fur cuff at the wrist
+  // fingers start at the knuckles and point forward (-Y); they curl toward the palm (-s * X)
+  const curlZ = new THREE.Vector3(0, 0, -s);   // rotating +angle about this curls the finger into the palm
+  const index = buildFinger(g, palmMat, new THREE.Vector3(s * 0.026, -0.026, -0.018), new THREE.Vector3(0, -1, 0), curlZ,
+    [[0.034, 0.0115], [0.026, 0.0105], [0.021, 0.0095]]);
+  const big = buildFinger(g, palmMat, new THREE.Vector3(s * 0.026, -0.026, 0.016), new THREE.Vector3(0, -1, 0.06), curlZ,
+    [[0.036, 0.0135, 0.0175], [0.028, 0.0125, 0.016], [0.022, 0.011, 0.014]]);
+  // thumb: from the base of the palm, up the handle toward the face buttons
+  const thumb = buildFinger(g, palmMat, new THREE.Vector3(s * 0.02, 0.035, -0.03), new THREE.Vector3(-s * 0.25, -0.4, -0.88),
+    new THREE.Vector3(0, s, 0),
+    [[0.032, 0.012], [0.026, 0.011], [0.02, 0.0095]]);
+  return { group: g, palm, index, big, thumb, curl: { index: 0, big: 0, thumb: 0 }, side: s };
 }
-
-function setPointing(hand, on) {
-  hand.pointing = on;
-  hand.apeHand.pointer.visible = on;
-  hand.apeHand.curledIndex.visible = !on;
+// curl targets (0 open .. 1 closed) come from the controller; joints ease toward them
+const CURL_ANGLES = { index: [1.45, 1.5, 0.9], big: [1.45, 1.5, 0.9], thumb: [0.6, 0.7, 0.5] };
+function stepHandPose(hand, dt) {
+  const gp = hand.source?.gamepad;
+  const b = gp?.buttons ?? [];
+  const thumbDown = [3, 4, 5, 6].some((k) => b[k]?.touched || b[k]?.pressed);
+  const target = { index: b[0]?.value ?? 0, big: b[1]?.value ?? 0, thumb: thumbDown ? 1 : 0 };
+  const ah = hand.apeHand;
+  const k = Math.min(1, dt * 22);
+  for (const f of ['index', 'big', 'thumb']) {
+    ah.curl[f] += (target[f] - ah.curl[f]) * k;
+    const angles = CURL_ANGLES[f];
+    ah[f].joints.forEach((j, n) => { j.rotation.z = angles[n] * ah.curl[f]; });
+  }
+  hand.pointing = ah.curl.index < 0.35;   // index straight: it can press the watch
 }
 
 // ---------- Hands ----------
@@ -412,23 +450,20 @@ const hands = [0, 1].map((i) => {
   const ctrl = renderer.xr.getController(i);
   playerBody.add(grip);
   playerBody.add(ctrl);
-  const apeHand = buildApeHand(i === 0 ? 1 : -1);
+  const apeHand = buildApeHand(i === 0 ? 'left' : 'right');
   grip.add(apeHand.group);
-  const hand = { i, grip, ctrl, apeHand, mesh: apeHand.palm, source: null, handedness: null, anchor: null, normal: null,
+  const hand = { i, grip, ctrl, apeHand, mesh: apeHand.palm, pointing: true, source: null, handedness: null, anchor: null, normal: null,
                  held: null, offset: new THREE.Matrix4(), pos: new THREE.Vector3(), prevPos: new THREE.Vector3(),
                  prevQuat: new THREE.Quaternion(), vel: new THREE.Vector3(), ang: new THREE.Vector3(), velHist: [], tensionT: 0 };
   ctrl.addEventListener('connected', (e) => {
     hand.source = e.data; hand.handedness = e.data.handedness;
     // rebuild the hand so the thumb is on the correct side
     hand.apeHand.group.removeFromParent();
-    hand.apeHand = buildApeHand(e.data.handedness === 'left' ? 1 : -1);
-    setPointing(hand, false);
+    hand.apeHand = buildApeHand(e.data.handedness);
     hand.mesh = hand.apeHand.palm;
     grip.add(hand.apeHand.group);
   });
   ctrl.addEventListener('disconnected', () => { release(hand); hand.source = null; hand.anchor = null; });
-  ctrl.addEventListener('selectstart', () => setPointing(hand, true));   // trigger: point a finger
-  ctrl.addEventListener('selectend', () => setPointing(hand, false));
   ctrl.addEventListener('squeezestart', () => grab(hand));
   ctrl.addEventListener('squeezeend', () => release(hand));
   return hand;
@@ -605,8 +640,9 @@ hudCanvas.width = HUD_W; hudCanvas.height = HUD_H;
 const hudCtx = hudCanvas.getContext('2d');
 const hudTex = new THREE.CanvasTexture(hudCanvas);
 const hud = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16 * HUD_H / HUD_W), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true }));
-hud.position.set(0, 0.08, 0.07);
-hud.rotation.x = -Math.PI / 3;
+// grip space (see buildApeHand): on the back of the left wrist, face out (-X), reading along the forearm
+hud.position.set(-0.075, 0.16, 0);
+hud.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0)));
 let hudAttached = false;
 
 let hudDirty = true;
@@ -1633,7 +1669,7 @@ renderer.domElement.addEventListener('click', (e) => {
   const b = dummies.find((d) => { let o = hit.object; while (o) { if (o === d.obj) return true; o = o.parent; } return false; });
   if (b) rip(b, null, null);
 });
-window.__proto = { get settings() { return settings; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, resetDummies, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { get settings() { return settings; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, resetDummies, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -1674,6 +1710,8 @@ apeBody.scale.z = 0.78;
 apeTorso.add(apeBody);
 blob(APE.skin, 0, -0.5, -0.085, 0.13, 0.19, 0.05, apeTorso); // belly patch
 const SHOULDERS = [-1, 1].map((x) => new THREE.Vector3(x * 0.19, -0.27, 0.07));
+// the body reaches from the neck to the floor whatever head height you pick on the watch
+function fitApeBody() { apeTorso.scale.y = settings.height / 0.8; }
 for (const x of [-1, 1]) {
   blob(APE.fur, x * 0.19, -0.27, 0.07, 0.085, 0.08, 0.08, apeTorso);    // shoulder
 }
@@ -1713,7 +1751,7 @@ function updateApe(headPos, headQuat) {
     const arm = apeArms[k];
     const side = h.source ? (h.handedness === 'left' ? 0 : 1) : k;
     _sh.copy(SHOULDERS[side]).applyMatrix4(apeTorso.matrixWorld);
-    if (h.source) _wr.set(0, 0.01, 0.05).applyMatrix4(h.grip.matrixWorld);   // wrist, just behind the palm
+    if (h.source) _wr.set(h.apeHand.side * 0.028, 0.1, 0).applyMatrix4(h.grip.matrixWorld);   // wrist, behind the palm (grip space)
     else _wr.copy(_restWrist.set(side ? 0.3 : -0.3, -0.9, -0.05)).applyMatrix4(apeTorso.matrixWorld);
     // two-bone IK: elbow bends down, back and out
     _dir.subVectors(_wr, _sh);
@@ -1736,6 +1774,15 @@ mirror.position.set(SPAWN.x + 2.2, 1.15, SPAWN.z);
 mirror.rotation.y = -Math.PI / 2;   // faces -x, toward spawn
 mirror.camera.layers.enable(HEAD_LAYER);
 scene.add(mirror);
+// In VR your own head is drawn only in the mirror: the head layer already keeps it out of your eyes,
+// and the head is also switched off for the main view and back on just for the mirror's render.
+const mirrorBeforeRender = mirror.onBeforeRender;
+mirror.onBeforeRender = function (...args) {
+  const was = apeHead.visible;
+  apeHead.visible = true;
+  mirrorBeforeRender.apply(this, args);
+  apeHead.visible = was;
+};
 addBox(SPAWN.x + 2.28, 1.15, SPAWN.z, 0.12, 2.4, 1.6, matMetal);   // frame (and a wall to push off)
 
 // ---------- Sound: small procedural effects (no audio files), positional, behind a master volume ----------
@@ -1827,6 +1874,9 @@ function stepVoice(dt) {
 function applySettings() {
   settings.volume = Math.round(Math.min(1, Math.max(0, settings.volume)) * 10) / 10;
   settings.brightness = Math.round(Math.min(2, Math.max(0.2, settings.brightness)) * 10) / 10;
+  settings.height = Math.round(Math.min(0.9, Math.max(0.5, Number(settings.height) || 0.68)) * 100) / 100;
+  applyHeight();
+  fitApeBody();
   listener.setMasterVolume(settings.volume);
   hemi.intensity = 0.9 * settings.brightness;
   lamp.intensity = 25 * settings.brightness;
@@ -1845,15 +1895,16 @@ watchCanvas.width = watchCanvas.height = 256;
 const watchCtx = watchCanvas.getContext('2d');
 const watchTex = new THREE.CanvasTexture(watchCanvas);
 const watch = new THREE.Group();
-watch.position.set(0, 0.075, 0.085);   // on top of the wrist, above the cuff and forearm
-watch.rotation.x = -Math.PI / 2 + 0.5;   // face up, tilted toward you
+// grip space (see buildApeHand): sits on the back of the right wrist, face out (+X), reading along the forearm
+watch.position.set(0.066, 0.115, 0);
+watch.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)));
 const watchCase = new THREE.Mesh(new THREE.CylinderGeometry(WATCH_R + 0.004, WATCH_R + 0.004, 0.012, 28), new THREE.MeshLambertMaterial({ color: 0x22262c }));
 watchCase.rotation.x = Math.PI / 2;
 watchCase.position.z = -0.006;
 const watchFace = new THREE.Mesh(new THREE.CircleGeometry(WATCH_R, 32), new THREE.MeshBasicMaterial({ map: watchTex }));
 watchFace.position.z = 0.0005;
 const strap = new THREE.Mesh(new THREE.TorusGeometry(0.047, 0.007, 6, 24), new THREE.MeshLambertMaterial({ color: 0x1a1c20 }));
-strap.position.set(0, 0, -0.045);
+strap.position.set(0, 0, -0.056);   // wraps the forearm under the case
 strap.rotation.y = Math.PI / 2;
 watch.add(watchCase, watchFace, strap);
 let watchAttached = false;
@@ -1862,9 +1913,10 @@ let watchDirty = true;
 // buttons in face-local coordinates (canvas u,v 0..256 maps onto the face)
 const uvToLocal = (u, v) => new THREE.Vector2((u / 256 - 0.5) * 2 * WATCH_R, (0.5 - v / 256) * 2 * WATCH_R);
 const WATCH_BUTTONS = [
-  { key: 'volume', dir: -1, u: 56, v: 118 }, { key: 'volume', dir: 1, u: 200, v: 118 },
-  { key: 'brightness', dir: -1, u: 56, v: 170 }, { key: 'brightness', dir: 1, u: 200, v: 170 },
-  { key: 'goreLow', toggle: true, u: 128, v: 218 },
+  { key: 'volume', dir: -1, u: 56, v: 96 }, { key: 'volume', dir: 1, u: 200, v: 96 },
+  { key: 'brightness', dir: -1, u: 56, v: 140 }, { key: 'brightness', dir: 1, u: 200, v: 140 },
+  { key: 'height', dir: -1, step: 0.05, u: 56, v: 184 }, { key: 'height', dir: 1, step: 0.05, u: 200, v: 184 },
+  { key: 'goreLow', toggle: true, u: 128, v: 221 },
 ].map((b) => ({ ...b, at: uvToLocal(b.u, b.v), down: false, hold: 0 }));
 const BUTTON_R = 0.012;   // m, how close a fingertip must be to a button
 
@@ -1874,8 +1926,8 @@ function drawWatch() {
   c.fillStyle = '#1b2230'; c.beginPath(); c.arc(128, 128, 126, 0, Math.PI * 2); c.fill();
   c.textAlign = 'center';
   const now = new Date();
-  c.fillStyle = '#ffffff'; c.font = 'bold 40px monospace';
-  c.fillText(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, 128, 66);
+  c.fillStyle = '#ffffff'; c.font = 'bold 34px monospace';
+  c.fillText(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, 128, 50);
   const row = (label, value, max, v) => {
     c.font = '18px monospace'; c.fillStyle = '#9aa6b8';
     c.fillText(label, 128, v - 18);
@@ -1889,38 +1941,47 @@ function drawWatch() {
       c.fillText(sym, u, v + 12);
     }
   };
-  row(`VOL ${Math.round(settings.volume * 100)}%`, settings.volume, 1, 118);
-  row(`LIGHT ${Math.round(settings.brightness * 100)}%`, settings.brightness, 2, 170);
+  row(`VOL ${Math.round(settings.volume * 100)}%`, settings.volume, 1, 96);
+  row(`LIGHT ${Math.round(settings.brightness * 100)}%`, settings.brightness, 2, 140);
+  row(`HEIGHT ${Math.round(settings.height * 100)}cm`, settings.height - 0.5, 0.4, 184);
   // reduced-gore toggle: a pill in the middle
   const gb = WATCH_BUTTONS.find((b) => b.toggle);
   c.fillStyle = gb.down ? '#ffa531' : settings.goreLow ? '#3a5a3a' : '#5a1a1e';
-  c.beginPath(); c.roundRect(70, 200, 116, 36, 18); c.fill();
-  c.fillStyle = gb.down ? '#000' : '#fff'; c.font = 'bold 18px monospace';
-  c.fillText(settings.goreLow ? 'GORE LOW' : 'GORE FULL', 128, 224);
+  c.beginPath(); c.roundRect(78, 206, 100, 30, 15); c.fill();
+  c.fillStyle = gb.down ? '#000' : '#fff'; c.font = 'bold 17px monospace';
+  c.fillText(settings.goreLow ? 'GORE LOW' : 'GORE FULL', 128, 227);
   watchTex.needsUpdate = true;
   watchDirty = false;
 }
 
 function pressWatch(b) {
   if (b.toggle) settings[b.key] = !settings[b.key];
-  else settings[b.key] += b.dir * 0.1;
+  else settings[b.key] += b.dir * (b.step ?? 0.1);
   applySettings();
   playSound('click', _wTip, 0.7);
 }
 
 const _wTip = new THREE.Vector3(), _wLocal = new THREE.Vector3();
 function stepWatch(dt, wearer) {
-  // fingertip of the other hand's pointing finger (hold its trigger to point)
+  // tip of the other hand's index finger, while it is straight (trigger not pressed)
   const poker = hands.find((h) => h !== wearer && h.source);
   if (!poker) return;
   if (!poker.pointing) { for (const b of WATCH_BUTTONS) if (b.down) { b.down = false; watchDirty = true; } return; }
-  _wTip.copy(poker.apeHand.tipLocal).applyMatrix4(poker.grip.matrixWorld);
+  poker.apeHand.index.tip.updateWorldMatrix(true, false);
+  poker.apeHand.index.tip.getWorldPosition(_wTip);
   watchFace.updateMatrixWorld();
   _wLocal.copy(_wTip);
   watchFace.worldToLocal(_wLocal);
-  const near = Math.abs(_wLocal.z) < 0.025;
+  // only the closest button under the fingertip counts, so neighbours never fire together
+  let nearest = null, nearestD = BUTTON_R;
+  if (Math.abs(_wLocal.z) < 0.025) {
+    for (const b of WATCH_BUTTONS) {
+      const d = Math.hypot(_wLocal.x - b.at.x, _wLocal.y - b.at.y);
+      if (d < nearestD) { nearest = b; nearestD = d; }
+    }
+  }
   for (const b of WATCH_BUTTONS) {
-    const on = near && Math.hypot(_wLocal.x - b.at.x, _wLocal.y - b.at.y) < BUTTON_R;
+    const on = b === nearest;
     if (on && !b.down) { b.down = true; b.hold = 0; pressWatch(b); pulse(poker, 0.3, 20); pulse(wearer, 0.15, 15); watchDirty = true; }
     else if (on) {
       b.hold += dt;
@@ -1944,16 +2005,17 @@ renderer.setAnimationLoop(() => {
 
   if (renderer.xr.isPresenting) {
     if (!heightCalibrated && camera.position.y > 0.3) calibrateHeight();
+    else if (heightCalibrated) trackStandingHeight();
     stepSnapTurn();
     pollButtons();
     lastSpeed = stepLocomotion(dt);
     pollTuningInput(dt);
     rig.updateMatrixWorld(true);
-    for (const h of hands) if (h.source) trackHand(h, dt);
+    for (const h of hands) if (h.source) { trackHand(h, dt); stepHandPose(h, dt); }
     checkRips();
     camera.updateMatrixWorld();
     updateApe(camera.getWorldPosition(_apePos), camera.getWorldQuaternion(_apeQuat));
-    apeJaw.rotation.x = 0.55 * stepVoice(dt);
+    apeJaw.rotation.x = -0.5 * stepVoice(dt);   // the face looks down -z, so a negative turn drops the chin
     const left = hands.find((h) => h.handedness === 'left');
     if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
     const right = hands.find((h) => h.handedness === 'right');
@@ -1979,7 +2041,7 @@ renderer.setAnimationLoop(() => {
       camera.lookAt(0, 1, -3);
     }
     // show the ape standing at spawn, looking into the mirror
-    updateApe(_apePos.set(SPAWN.x, APE_HEAD_HEIGHT, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2));
+    updateApe(_apePos.set(SPAWN.x, settings.height, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2));
   }
   for (const b of bodies.slice()) stepBody(b, dt);
   for (const b of bodies) stepBleeding(b, dt);
@@ -1998,10 +2060,11 @@ renderer.xr.addEventListener('sessionstart', () => {
   startMic();
   camera.rotation.set(0, 0, 0);
   camera.layers.disable(HEAD_LAYER);
+  apeHead.visible = false;
   respawn();
   for (const h of hands) { h.tracked = false; h.velHist.length = 0; }
 });
-renderer.xr.addEventListener('sessionend', () => { camera.layers.enable(HEAD_LAYER); playerBody.position.y = 0; });
+renderer.xr.addEventListener('sessionend', () => { camera.layers.enable(HEAD_LAYER); apeHead.visible = true; playerBody.position.y = 0; });
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
