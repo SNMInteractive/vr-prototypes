@@ -8,7 +8,7 @@
 // Its hooks: NET.onRip(dummyId, partA, partB) after a local tear, NET.onReset(seed) after Y,
 // NET.lookSeed (which coat each dummy gets), body.netHeld (another player moves this body).
 import * as THREE from 'three';
-import { createRemoteApes } from './remote-apes.js';
+import { createRemoteApes, BONES } from './remote-apes.js';
 import { createVoiceChat } from './voice-chat.js';
 import { createTerminal } from './terminal.js';
 
@@ -256,15 +256,24 @@ export async function startNet(G) {
 
   // ---------- Your ape, sent ~10-15 times a second ----------
   function myPose() {
-    G.camera.updateMatrixWorld();
-    const msg = { h: pose7(G.camera.matrixWorld), l: 0, r: 0, c: [0, 0, 0, 0, 0, 0], j: r3(voice.muted ? 0 : G.voice.level), ht: G.settings.height };
-    for (const h of G.hands) {
-      if (!h.source) continue;
-      const left = h.handedness === 'left';
-      h.grip.updateMatrixWorld();
-      msg[left ? 'l' : 'r'] = pose7(h.grip.matrixWorld);
-      const c = h.apeHand.curl, o = left ? 0 : 3;
+    G.apeHead.updateMatrixWorld();   // your ape's head: on the headset in VR
+    const msg = { h: pose7(G.apeHead.matrixWorld), c: [0, 0, 0, 0, 0, 0], j: r3(voice.muted ? 0 : G.voice.level) };
+    for (const h of G.hands) {   // which side: as updateApe picks it
+      const c = h.apeHand.curl, o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
       msg.c[o] = r3(c.index); msg.c[o + 1] = r3(c.big); msg.c[o + 2] = r3(c.thumb);
+    }
+    // your ape's body and arm bones as the game posed them this frame (local matrices, 3x4)
+    const PA = G.playerApe;
+    if (PA) {
+      const byName = { chest: PA.chest, belly: PA.belly };
+      for (const S of ['L', 'R']) Object.assign(byName, { [`upperarm_${S}`]: PA.sides[S].upper.bone, [`forearm_${S}`]: PA.sides[S].fore.bone, [`hand_${S}`]: PA.sides[S].hand });
+      msg.k = BONES.map((n) => {
+        const b = byName[n];
+        if (!b) return 0;
+        if (b.matrixAutoUpdate) b.updateMatrix();
+        const e = b.matrix.elements, r4 = (v) => Math.round(v * 1e4) / 1e4;
+        return [r4(e[0]), r4(e[1]), r4(e[2]), r4(e[4]), r4(e[5]), r4(e[6]), r4(e[8]), r4(e[9]), r4(e[10]), r4(e[12]), r4(e[13]), r4(e[14])];
+      });
     }
     return msg;
   }
@@ -281,7 +290,7 @@ export async function startNet(G) {
     if (sendTimer < interval || net.players < 2) return;
     sendTimer = 0;
     const bodies = ownedBodies();
-    if (G.renderer.xr.isPresenting) {
+    if (G.renderer.xr.isPresenting || window.__netSendAlways) {
       const msg = myPose();
       if (bodies.length) msg.b = bodies;
       send(EV.POSE, msg);

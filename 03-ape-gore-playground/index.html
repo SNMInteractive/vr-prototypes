@@ -2990,7 +2990,7 @@ window.addEventListener('resize', () => {
 if (URLQ.get('offline') !== '1') {
   import('./net/net.js').then((m) => m.startNet({
     NET, scene, camera, renderer, hands, bodies, colliders, settings, voice, listener, playSound, pulse, ripApe, resetDummies,
-    toneMat, splitTone, furLambert, SKIN_TEX, APE_MOUTH, CURL_ANGLES,
+    toneMat, splitTone, furLambert, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   })).catch((e) => console.warn('Online play is off:', e));
 }
 </script>

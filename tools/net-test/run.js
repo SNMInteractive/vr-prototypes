@@ -163,23 +163,35 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   console.log('  after release', bpos2);
   ok(!bpos2.held && bpos2.sleeping && Math.abs(bpos2.p[1] - 0.3) < 0.01, 'B puts it down where A dropped it');
 
-  // A's ape: send a pose as if A were in VR (B should show a posed ape)
-  await A.evaluate(() => {
-    window.__poseT = setInterval(() => {
-      const t = performance.now() / 1000;
-      window.__net.client.raiseEvent(1, { h: [0, 0.68, 0.6, 0, 0.0, 0, 1], l: [-0.3, 0.5 + 0.1 * Math.sin(t * 3), 0.35, 0.5, 0, 0, 0.866], r: [0.32, 0.75, 0.3, 0, 0, 0, 1], c: [1, 1, 1, 0, 0, 0], j: 0.5 + 0.5 * Math.sin(t * 8), ht: 0.68 });
-    }, 66);
-  });
-  await sleep(800);
-  const rv = await B.evaluate(() => { const p = [...window.__net.remotes.players.values()][0]; return { visible: p.group.visible, built: !!p.ape, head: p.head.position.toArray(), jaw: p.ape?.jaw.rotation.x }; });
+  // A's ape: A sends its pose as if it were in VR (its desktop ape stands at spawn facing the mirror)
+  await A.evaluate(() => { window.__netSendAlways = true; for (const h of window.__proto.hands) h.apeHand.curl.index = 0.8; });
+  await sleep(1000);
+  const rv = await B.evaluate(() => { const p = [...window.__net.remotes.players.values()][0]; return { visible: p.group.visible, built: !!p.ape, head: p.head.position.toArray().map((v) => +v.toFixed(3)) }; });
   console.log('  B sees A\'s ape', rv);
   ok(rv.visible && rv.built, 'remote ape built and visible');
+  // every bone of B's copy sits where A's own ape has it (fingers included)
+  const worlds = (p, remote) => p.evaluate((remote) => {
+    const { G, remotes } = window.__net;
+    let root;
+    if (remote) root = [...remotes.players.values()][0].ape.rig;
+    else { root = G.playerApe.chest; while (root.parent && root.parent.type === 'Bone') root = root.parent; root = root.parent; }
+    root.updateMatrixWorld(true);
+    const out = {};
+    root.traverse((o) => { if (o.isBone) out[o.name] = o.matrixWorld.elements.map((v) => +v.toFixed(3)); });
+    return out;
+  }, remote);
+  const wa = await worlds(A, false), wb = await worlds(B, true);
+  let worst = 0, worstName = '';
+  for (const n of Object.keys(wa)) { const d = Math.max(...wa[n].map((v, i) => Math.abs(v - (wb[n]?.[i] ?? 99)))); if (d > worst) { worst = d; worstName = n; } }
+  console.log(`  ${Object.keys(wa).length} bones, largest difference ${worst} (${worstName})`);
+  ok(worst < 0.02, 'remote ape bones match the sender\'s ape');
+  await B.evaluate(() => { let r = window.__net.G.playerApe.chest; while (r.parent && r.parent.parent) r = r.parent; r.visible = false; window.__net.G.apeHead.visible = false; });   // hide B's own ape for the picture
   // render B's view of A's ape from in front
   const shot = await B.evaluate(() => {
     const { G } = window.__net, THREE_ = G.camera.constructor;
     const cam = G.camera.clone();
-    cam.position.set(0, 0.65, -0.6);
-    cam.lookAt(0, 0.45, 0.6);
+    cam.position.set(1.3, 0.62, 2.0);   // in front of A's ape at spawn (it faces the mirror, +x)
+    cam.lookAt(0, 0.45, 2.0);
     cam.updateMatrixWorld();
     cam.layers.enableAll();
     G.renderer.render(G.scene, cam);
@@ -222,7 +234,7 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   ok((await st(B)).players === 2, 'B and C stay in public');
   const rb = await B.evaluate(() => window.__net.remotes.players.size);
   ok(rb === 1, 'B no longer has A\'s ape');
-  await A.evaluate(() => clearInterval(window.__poseT));
+  await A.evaluate(() => { window.__netSendAlways = false; });
   // B joins 42 too
   await B.evaluate(() => { const t = window.__net.terminal; t.press('4'); t.press('2'); t.press('JOIN'); });
   await sleep(500);

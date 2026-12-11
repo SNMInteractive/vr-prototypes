@@ -1,8 +1,9 @@
 // Other players' apes: the same rigged ape as yours (assets/ape-player.glb), one clone each in its own
-// coat colour, posed from their network updates the way your own ape is posed in index.html (head on
-// the headset, chest under it by yaw, two-bone IK arms, hand bones on the controller grips, finger
-// curls, jaw from their voice level, belly fit to their HEIGHT setting). Updates are played back
-// ~120 ms late and interpolated, so the apes move smoothly between packets.
+// coat colour. Each player's game solves its own arms (index.html updateApe / posePlayerArm) and sends
+// the result: the head pose, the local matrices of the body and arm bones (chest, belly, upper arms,
+// forearms, hands) and the finger curls, so a remote ape always matches what that player sees in the
+// mirror, whatever the arm solver does. The jaw follows their voice level. Updates play back ~120 ms
+// late and are interpolated, so the apes move smoothly between packets.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -11,6 +12,8 @@ const DELAY = 0.12;   // s, playback delay behind the newest packet
 const COATS = [0xd8643a, 0x48a858, 0xc8a832, 0x9a5ad0, 0x3aa8c8, 0xd05088, 0x8a6a4a, 0xe0e0e8];
 const UP = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
+// the bones each player sends (local matrices, 12 numbers each), in this order (net.js sends the same list)
+export const BONES = ['chest', 'belly', 'upperarm_L', 'forearm_L', 'hand_L', 'upperarm_R', 'forearm_R', 'hand_R'];
 
 export function createRemoteApes(G) {
   const players = new Map();   // actorNr -> player
@@ -101,12 +104,9 @@ export function createRemoteApes(G) {
     p.group.updateMatrixWorld(true);
     const bind = (name) => ({ pos: bones[name].getWorldPosition(new THREE.Vector3()), quat: bones[name].getWorldQuaternion(new THREE.Quaternion()) });
     const sides = {};
-    for (const S of ['L', 'R']) {
+    for (const S of ['L', 'R']) {   // finger joints curl like the local ape's (buildPlayerApe in index.html)
       const s = S === 'L' ? -1 : 1, g = info.grips[S];
-      const grip = new THREE.Matrix4().makeBasis(V(g.x), V(g.y), V(g.z)).setPosition(V(g.origin));
-      const gripQ = new THREE.Quaternion().setFromRotationMatrix(grip);
-      const handB = bones[`hand_${S}`];
-      const up = bind(`upperarm_${S}`), fo = bind(`forearm_${S}`);
+      const gripQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(g.x), V(g.y), V(g.z)));
       const tdir = new THREE.Vector3(-s * 0.25, -0.4, -0.88).normalize().negate();
       const thumbAxis = new THREE.Vector3(0, s, 0).addScaledVector(tdir, -s * tdir.y).normalize();
       const fingers = {};
@@ -117,77 +117,44 @@ export function createRemoteApes(G) {
           return { bone: b, rest: b.quaternion.clone(), axis: axisW.clone().applyQuaternion(bind(b.name).quat.invert()) };
         });
       }
-      sides[S] = {
-        s, hand: handB,
-        handInGrip: new THREE.Matrix4().copy(grip).invert().multiply(handB.matrixWorld),
-        restGrip: new THREE.Matrix4().makeTranslation(-eyesB.x, -eyesB.y, -eyesB.z).multiply(grip),
-        shoulder: V(info.shoulders[S]).sub(eyesB),
-        upper: { bone: bones[`upperarm_${S}`], quat: up.quat, dir: fo.pos.clone().sub(up.pos).normalize() },
-        fore: { bone: bones[`forearm_${S}`], quat: fo.quat, dir: new THREE.Vector3(s * 0.028, 0.1, 0).applyMatrix4(grip).sub(fo.pos).normalize() },
-        fingers,
-      };
+      sides[S] = { fingers };
     }
     const chest = bind('chest');
     return {
-      sides, jaw: jawG, upper: info.arm_upper, lower: info.arm_lower, eyeHeight: eyes.y,
-      chest: bones.chest, belly: bones.belly, bellyLen: 0.33,
+      sides, jaw: jawG, bones, rig,
       chestRel: new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, ONE),
     };
   }
 
-  // ---------- posing ----------
+  // ---------- posing: copy the sender's bone matrices, curl the fingers ----------
   const _yawQ = new THREE.Quaternion(), _fwd = new THREE.Vector3(), _torsoM = new THREE.Matrix4(), _tm2 = new THREE.Matrix4();
-  const _sh = new THREE.Vector3(), _wr = new THREE.Vector3(), _el = new THREE.Vector3(), _dir = new THREE.Vector3(), _pole = new THREE.Vector3();
-  const _bd = new THREE.Vector3(), _bd2 = new THREE.Vector3(), _bq = new THREE.Quaternion(), _bq2 = new THREE.Quaternion();
-  const _gm = new THREE.Matrix4(), _gp = new THREE.Vector3(), _gq = new THREE.Quaternion();
+  const _bd = new THREE.Vector3(), _bq = new THREE.Quaternion(), _bq2 = new THREE.Quaternion();
   function poseApe(A, st) {
-    _fwd.set(0, 0, -1).applyQuaternion(st.hq);
-    _yawQ.setFromAxisAngle(UP, Math.atan2(-_fwd.x, -_fwd.z));
-    _torsoM.compose(st.hp, _yawQ, ONE);
-    _tm2.multiplyMatrices(_torsoM, A.chestRel).decompose(_bd, _bq, _bs);
-    setBoneWorld(A.chest, _bd, _bq);
-    A.belly.scale.y = THREE.MathUtils.clamp(1 + (st.ht - A.eyeHeight) / A.bellyLen, 0.45, 1.6);
     A.jaw.rotation.x = -0.5 * st.j;
+    if (st.k) {
+      BONES.forEach((name, i) => {
+        const b = A.bones[name], m = st.k[i];
+        if (!b || !m) return;
+        b.matrixAutoUpdate = false;
+        const e = b.matrix.elements;
+        e[0] = m[0]; e[1] = m[1]; e[2] = m[2]; e[4] = m[3]; e[5] = m[4]; e[6] = m[5];
+        e[8] = m[6]; e[9] = m[7]; e[10] = m[8]; e[12] = m[9]; e[13] = m[10]; e[14] = m[11];
+      });
+    } else {   // no bones from them (their ape model did not load): body under the head, arms at rest
+      _fwd.set(0, 0, -1).applyQuaternion(st.hq);
+      _yawQ.setFromAxisAngle(UP, Math.atan2(-_fwd.x, -_fwd.z));
+      _torsoM.compose(st.hp, _yawQ, ONE);
+      _tm2.multiplyMatrices(_torsoM, A.chestRel).decompose(_bd, _bq, _bs);
+      setBoneWorld(A.bones.chest, _bd, _bq);
+    }
     for (const S of ['L', 'R']) {
-      const side = A.sides[S];
-      const g = S === 'L' ? st.l : st.r;
-      if (g) _gm.compose(g.p, g.q, ONE);
-      else _gm.multiplyMatrices(_torsoM, side.restGrip);
-      _sh.copy(side.shoulder).applyMatrix4(_torsoM);
-      _wr.set(side.s * 0.028, 0.1, 0).applyMatrix4(_gm);
-      _dir.subVectors(_wr, _sh);
-      let reach = _dir.length(), stretch = 1;
-      const UA = A.upper, LA = A.lower;
-      if (reach > UA + LA - 0.001) {
-        const slide = Math.min(0.07, reach - (UA + LA - 0.001));
-        _sh.addScaledVector(_dir, slide / reach);
-        reach -= slide;
-        stretch = Math.min(1.5, reach / (UA + LA - 0.001));
-        _dir.subVectors(_wr, _sh);
-      }
-      const ua = UA * stretch, la = LA * stretch;
-      const d = Math.min(Math.max(reach, 0.05), ua + la - 0.001);
-      _dir.normalize();
-      const cosA = (ua * ua + d * d - la * la) / (2 * ua * d);
-      const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-      _pole.set(side.s * 0.6, -1, 0.4).applyQuaternion(_yawQ);
-      _pole.addScaledVector(_dir, -_pole.dot(_dir)).normalize();
-      _el.copy(_sh).addScaledVector(_dir, ua * cosA).addScaledVector(_pole, ua * sinA);
-      for (const [seg, a, b] of [[side.upper, _sh, _el], [side.fore, _el, _wr]]) {
-        _bd.copy(seg.dir).applyQuaternion(_yawQ);
-        _bd2.subVectors(b, a).normalize();
-        _bq.setFromUnitVectors(_bd, _bd2).multiply(_bq2.copy(_yawQ).multiply(seg.quat));
-        setBoneWorld(seg.bone, a, _bq, stretch);
-      }
-      _tm2.multiplyMatrices(_gm, side.handInGrip).decompose(_gp, _gq, _bs);
-      setBoneWorld(side.hand, _gp, _gq);
       const o = S === 'L' ? 0 : 3;
       ['index', 'big', 'thumb'].forEach((f, n) => {
         const curl = st.c[o + n] ?? 0;
-        side.fingers[f].forEach((j, k) => { j.bone.quaternion.copy(j.rest).multiply(_bq2.setFromAxisAngle(j.axis, G.CURL_ANGLES[f][k] * curl)); });
+        A.sides[S].fingers[f].forEach((j, k) => { j.bone.quaternion.copy(j.rest).multiply(_bq2.setFromAxisAngle(j.axis, G.CURL_ANGLES[f][k] * curl)); });
       });
-      side.hand.updateMatrixWorld(true);
     }
+    A.rig.updateMatrixWorld(true);
   }
 
   // ---------- network snapshots -> interpolated state ----------
@@ -196,19 +163,20 @@ export function createRemoteApes(G) {
   function push(nr, d) {
     if (!d.h) return;   // a body-only update (desktop player)
     const p = players.get(nr) ?? add(nr);
-    p.snaps.push({ t: clockT, h: toPose(d.h), l: toPose(d.l), r: toPose(d.r), c: d.c || [], j: d.j || 0, ht: d.ht || 0.68 });
+    p.snaps.push({ t: clockT, h: toPose(d.h), k: d.k || null, c: d.c || [], j: d.j || 0 });
     if (p.snaps.length > 30) p.snaps.shift();
     p.seen = clockT;
   }
-  const lerpPose = (a, b, k) => (a && b ? { p: a.p.clone().lerp(b.p, k), q: a.q.clone().slerp(b.q, k) } : (k < 0.5 ? a : b));
+  const lerpPose = (a, b, k) => ({ p: a.p.clone().lerp(b.p, k), q: a.q.clone().slerp(b.q, k) });
+  // bone matrices blend element by element: fine for the small steps between two packets
+  const lerpBones = (a, b, k) => (a && b ? a.map((m, i) => (m && b[i] ? m.map((v, n) => v + (b[i][n] - v) * k) : m)) : a || b);
   function sample(p) {
     const t = clockT - DELAY, s = p.snaps;
     while (s.length > 2 && s[1].t <= t) s.shift();
     const a = s[0], b = s[1];
     if (!b || t <= a.t) return a;
     const k = Math.min(1, (t - a.t) / Math.max(1e-3, b.t - a.t));
-    return { hp: null, h: lerpPose(a.h, b.h, k), l: lerpPose(a.l, b.l, k), r: lerpPose(a.r, b.r, k),
-             c: a.c.map((v, i) => v + ((b.c[i] ?? v) - v) * k), j: a.j + (b.j - a.j) * k, ht: a.ht + (b.ht - a.ht) * k };
+    return { h: lerpPose(a.h, b.h, k), k: lerpBones(a.k, b.k, k), c: a.c.map((v, i) => v + ((b.c[i] ?? v) - v) * k), j: a.j + (b.j - a.j) * k };
   }
 
   function step(dt) {
@@ -221,7 +189,7 @@ export function createRemoteApes(G) {
       p.head.position.copy(st.h.p);
       p.head.quaternion.copy(st.h.q);
       p.tag.position.copy(st.h.p).y += 0.3;
-      if (p.ape) poseApe(p.ape, { hp: st.h.p, hq: st.h.q, l: st.l, r: st.r, c: st.c, j: st.j, ht: st.ht });
+      if (p.ape) poseApe(p.ape, { hp: st.h.p, hq: st.h.q, k: st.k, c: st.c, j: st.j });
     }
   }
 
