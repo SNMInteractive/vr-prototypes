@@ -36,7 +36,10 @@ const PRESETS = [
 let presetIndex = 0;
 let P = PRESETS[presetIndex];
 const HAND_RADIUS = 0.07;      // m, sphere around each controller grip
-const BODY_RADIUS = 0.22;      // m, sphere around the headset
+const BODY_RADIUS = 0.22;      // m, radius of the body capsule (feet to head)
+const GROUND_PROBE = 0.03;     // m, how far below the feet still counts as standing on something
+const GROUND_MIN_NY = 0.7;     // surface normal.y above this is walkable ground, below is wall
+const GROUND_FRICTION = 10;    // 1/s, how fast horizontal speed dies once you land
 const RELEASE_DIST = 0.012;    // m, how far the hand must pull away from a surface to let go
 const VEL_HISTORY = 6;         // frames averaged for the launch velocity
 const SPAWN = new THREE.Vector3(0, 0, 2);
@@ -198,8 +201,60 @@ function drawHud(fps, speed) {
   hudTex.needsUpdate = true;
 }
 
+// ---------- Body capsule ----------
+// The body is a vertical capsule from the feet (rig floor level under the headset) up to the head,
+// approximated by a column of spheres. It keeps you standing on whatever is under your feet and
+// stops any part of the body (not just the head) from entering geometry.
+const _feet = new THREE.Vector3();
+const _probe = new THREE.Vector3();
+
+const _spherePool = [];
+function bodySpheres(out) {
+  out.length = 0;
+  const head = camera.position;
+  const footY = rig.position.y + BODY_RADIUS;
+  const headY = Math.max(footY, rig.position.y + head.y);
+  const n = Math.max(1, Math.ceil((headY - footY) / BODY_RADIUS));
+  for (let k = 0; k <= n; k++) {
+    const v = _spherePool[k] ?? (_spherePool[k] = new THREE.Vector3());   // reused, no per-frame garbage
+    out.push(v.set(rig.position.x + head.x, footY + (headY - footY) * (k / n), rig.position.z + head.z));
+  }
+  return out;
+}
+const _spheres = [];
+
+// Push the body out of geometry and cancel the velocity going into it. Returns true if grounded.
+function resolveBody(snap) {
+  for (let iter = 0; iter < 2; iter++) {
+    let moved = false;
+    for (const c of bodySpheres(_spheres)) {
+      const hit = resolveSphere(c, BODY_RADIUS);
+      if (!hit) continue;
+      rig.position.add(hit.push);
+      for (const s2 of _spheres) s2.add(hit.push);
+      const into = velocity.dot(hit.normal);
+      if (into < 0) velocity.addScaledVector(hit.normal, -into);
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  // Ground probe: lower the feet sphere slightly and see if it touches a walkable surface
+  _feet.copy(camera.position).add(rig.position);
+  _feet.y = rig.position.y + BODY_RADIUS;
+  _probe.copy(_feet);
+  _probe.y -= GROUND_PROBE;
+  const g = resolveSphere(_probe, BODY_RADIUS);
+  if (!g || g.normal.y <= GROUND_MIN_NY) return false;
+  // snap the feet down onto the surface so you never hover in the probe gap
+  // (not while a hand holds a surface, or it would eat the start of a push-off)
+  const gap = GROUND_PROBE - g.push.y;
+  if (snap && gap > 0 && velocity.y <= 0) rig.position.y -= gap;
+  return true;
+}
+
 // ---------- Locomotion state ----------
 const velocity = new THREE.Vector3();
+let grounded = false;
 const moveHistory = [];          // recent per-frame body velocities while touching
 const prevRig = new THREE.Vector3();
 const _hw = new THREE.Vector3();
@@ -209,6 +264,7 @@ const _corr = new THREE.Vector3();
 function respawn() {
   rig.position.copy(SPAWN);
   velocity.set(0, 0, 0);
+  grounded = false;
   moveHistory.length = 0;
   for (const h of hands) h.anchor = null;
 }
@@ -219,8 +275,15 @@ function stepLocomotion(dt) {
 
   // 1) Free flight: gravity, damping, speed clamp (only when no hand holds a surface)
   if (!wasTouching) {
-    velocity.y -= P.gravity * dt;
-    velocity.multiplyScalar(Math.max(0, 1 - P.airDamping * dt));
+    if (grounded) {
+      // standing: no gravity build-up, and sliding dies out quickly
+      if (velocity.y < 0) velocity.y = 0;
+      const f = Math.max(0, 1 - GROUND_FRICTION * dt);
+      velocity.x *= f; velocity.z *= f;
+    } else {
+      velocity.y -= P.gravity * dt;
+      velocity.multiplyScalar(Math.max(0, 1 - P.airDamping * dt));
+    }
     if (velocity.length() > P.maxSpeed) velocity.setLength(P.maxSpeed);
     rig.position.addScaledVector(velocity, dt);
   }
@@ -259,14 +322,8 @@ function stepLocomotion(dt) {
     }
   }
 
-  // 3) Body sphere at the head must never enter geometry
-  const headWorld = _hw.copy(camera.position).add(rig.position);
-  const bodyHit = resolveSphere(headWorld, BODY_RADIUS);
-  if (bodyHit) {
-    rig.position.add(bodyHit.push);
-    const into = velocity.dot(bodyHit.normal);
-    if (into < 0) velocity.addScaledVector(bodyHit.normal, -into);
-  }
+  // 3) Body capsule (feet to head) must never enter geometry; feet stand on walkable surfaces
+  grounded = resolveBody(!hands.some((h) => h.anchor));
 
   // 4) Velocity bookkeeping: while touching, velocity comes from how the hands moved the body
   const touching = hands.some((h) => h.anchor);
