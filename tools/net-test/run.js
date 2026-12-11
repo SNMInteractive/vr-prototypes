@@ -4,9 +4,21 @@
 // room codes, shared reset, the baboon map (rooms, wheel, one baboon, kills, back). Screenshots go to OUT.
 // Run: npm pack three@0.170.0 && tar xzf three-0.170.0.tgz   (in some folder, then)
 //      THREE_DIR=<that folder>/package node tools/net-test/run.js
+// A bad connection: NET_LAT=<ms> one-way delay, NET_JIT=<ms> extra random delay, NET_STALL=<0..1> share of
+// packets held up 250 ms more (a resend). Messages between two players stay in order, as on a WebSocket.
+// SMOOTH_ONLY=1 runs only the smoothness check (A's head on a circle, B watches); APP_ROOT=<folder>
+// serves another copy of the game (to compare with an older version).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
-const ROOT = path.join(__dirname, '../../03-ape-gore-playground');
+const ROOT = process.env.APP_ROOT || path.join(__dirname, '../../03-ape-gore-playground');
+const NET_LAT = +(process.env.NET_LAT || 0), NET_JIT = +(process.env.NET_JIT || 0), NET_STALL = +(process.env.NET_STALL || 0);
+const chanAt = new Map();   // "room:from>to" -> when its last message arrives (ms): keeps each channel in order
+function overNet(key, fn) {
+  if (!NET_LAT && !NET_JIT && !NET_STALL) return fn();
+  const t = Date.now(), at = Math.max(chanAt.get(key) || 0, t + NET_LAT + Math.random() * NET_JIT + (Math.random() < NET_STALL ? 250 : 0));
+  chanAt.set(key, at);
+  setTimeout(fn, at - t);
+}
 const THREE_DIR = process.env.THREE_DIR || '/tmp/nettest/package';
 const OUT = process.env.OUT || '/tmp/nettest';
 const ORIGIN = 'https://ape.test';
@@ -45,6 +57,7 @@ const MOCK = `
   };
 })();`;
 
+const poseBytes = { n: 0, sum: 0 };   // size of the ape pose updates (JSON, as Photon sends them)
 const rooms = new Map();   // name -> { next, members: Map nr -> page }
 const where = new Map();   // page -> { name, nr }
 async function deliver(page, m) { try { await page.evaluate((x) => window.__mockDeliver(x), m); } catch (e) { /* closed */ } }
@@ -73,13 +86,14 @@ async function onSend(page, raw) {
     }, 10);
   } else if (m.op === 'leave') leave(page);
   else if (m.op === 'event') {
+    if (m.code === 1 && m.data?.h) { poseBytes.n++; poseBytes.sum += JSON.stringify(m.data).length; }
     const w = where.get(page);
     if (!w) return;
     const r = rooms.get(w.name);
     for (const [n, p] of r.members) {
       if (n === w.nr) continue;
       if (m.targets && !m.targets.includes(n)) continue;
-      deliver(p, { type: 'event', code: m.code, data: m.data, from: w.nr });
+      overNet(`${w.name}:${w.nr}>${n}`, () => deliver(p, { type: 'event', code: m.code, data: m.data, from: w.nr }));
     }
   }
 }
@@ -106,6 +120,40 @@ async function openClient(browser, name, query = '') {
   return page;
 }
 
+// A's head goes round a 1 m circle at 2 m/s; B records where it sees A's head every frame. A smooth
+// copy moves about 2 m/s every frame; a frame where it stands still or leaps (under half or over 1.6x
+// the speed) is a visible stutter.
+async function smoothness(A, B) {
+  for (const P of [A, B]) await P.evaluate(() => { window.__net.G.scene.visible = false; window.__net.G.renderer.setPixelRatio(0.25); });   // headless frames are slow: draw nothing, so frames come often
+  await A.evaluate(() => {
+    window.__netSendAlways = true;
+    const h = window.__net.G.apeHead;
+    h.__umw = h.updateMatrixWorld;
+    h.updateMatrixWorld = function (f) { this.__umw(f); const t = performance.now() / 1000; this.matrixWorld.makeRotationY(t * 2).setPosition(Math.cos(t * 2), 1.4, Math.sin(t * 2) + 3); };
+  });
+  await sleep(1500);
+  const rec = await B.evaluate(() => new Promise((done) => {
+    const p = [...window.__net.remotes.players.values()][0], out = [], t0 = performance.now();
+    const tick = () => {
+      out.push([performance.now(), p.head.position.x, p.head.position.z]);
+      if (performance.now() - t0 < 5000) requestAnimationFrame(tick); else done({ out, delay: p.tl ? p.tl.delay : null, jit: p.tl ? p.tl.jit : null });
+    };
+    requestAnimationFrame(tick);
+  }));
+  await A.evaluate(() => { const h = window.__net.G.apeHead; h.updateMatrixWorld = h.__umw; window.__netSendAlways = false; });
+  for (const P of [A, B]) await P.evaluate(() => { window.__net.G.scene.visible = true; window.__net.G.renderer.setPixelRatio(1); });
+  const v = [];
+  for (let i = 1; i < rec.out.length; i++) {
+    const [t0, x0, z0] = rec.out[i - 1], [t1, x1, z1] = rec.out[i];
+    if (t1 > t0) v.push(Math.hypot(x1 - x0, z1 - z0) / ((t1 - t0) / 1000));
+  }
+  const bad = v.filter((s) => s < 1 || s > 3.2).length / v.length;
+  const mean = v.reduce((a, b) => a + b, 0) / v.length, dev = Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / v.length);
+  console.log(`  smoothness (lat ${NET_LAT} ms, jitter ${NET_JIT} ms, stalls ${NET_STALL}): ${v.length} frames, speed ${mean.toFixed(2)} ± ${dev.toFixed(2)} m/s (2.00 is right), stutter frames ${(bad * 100).toFixed(1)}%, pose update ${Math.round(poseBytes.sum / (poseBytes.n || 1))} bytes` + (rec.delay != null ? `, playback delay ${(rec.delay * 1000).toFixed(0)} ms (jitter seen ${(rec.jit * 1000).toFixed(0)} ms)` : ''));
+  ok(bad < 0.1, 'B sees A\'s head move smoothly');
+  return bad;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (c, msg) => { console.log(`${c ? 'PASS' : 'FAIL'} ${msg}`); if (!c) process.exitCode = 1; };
 const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.bodies.filter((b) => b.ape).map((b) => [b.ape.id, b.pieces.map((p) => p.name).sort().join(',')]).sort()));
@@ -118,6 +166,7 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   const st = async (p) => p.evaluate(() => ({ room: window.__net.net.room, players: window.__net.net.players, nr: window.__net.net.myNr }));
   console.log('A', await st(A), 'B', await st(B));
   ok((await st(A)).players === 2 && (await st(B)).players === 2, 'both in the public room');
+  if (process.env.SMOOTH_ONLY) { await smoothness(A, B); await browser.close(); return; }
   ok(await A.evaluate(() => window.__proto.bodies[0].ape.look) !== undefined, 'dummies are apes');
   ok(await A.evaluate(() => window.__net.G.NET.lookSeed) === await B.evaluate(() => window.__net.G.NET.lookSeed), 'B took A\'s coats (look seed)');
 
@@ -174,14 +223,16 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
     for (const L of b.rag.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); }
     b.sleeping = true;
   });
-  await sleep(400);
+  await sleep(400);   // B plays A's updates a little late (net/smooth.js): with slow headless frames, give it up to 3 s
+  await B.waitForFunction(() => !window.__proto.bodies.find((x) => x.ape?.id === 2).netHeld, null, { timeout: 3000 }).catch(() => {});
   const bpos2 = await B.evaluate(() => { const b = window.__proto.bodies.find((x) => x.ape?.id === 2); return { held: !!b.netHeld, sleeping: b.sleeping, p: b.obj.position.toArray().map((v) => +v.toFixed(3)) }; });
   console.log('  after release', bpos2);
   ok(!bpos2.held && bpos2.sleeping && Math.abs(bpos2.p[1] - 0.3) < 0.01, 'B puts it down where A dropped it');
 
   // A's ape: A sends its pose as if it were in VR (its desktop ape stands at spawn facing the mirror)
   await A.evaluate(() => { window.__netSendAlways = true; for (const h of window.__proto.hands) h.apeHand.curl.index = 0.8; });
-  await sleep(1000);
+  await sleep(1000);   // (headless frames are slow: give the first updates up to 5 s more)
+  await B.waitForFunction(() => [...window.__net.remotes.players.values()][0]?.group.visible, null, { timeout: 5000 }).catch(() => {});
   const rv = await B.evaluate(() => { const p = [...window.__net.remotes.players.values()][0]; return { visible: p.group.visible, built: !!p.ape, head: p.head.position.toArray().map((v) => +v.toFixed(3)) }; });
   console.log('  B sees A\'s ape', rv);
   ok(rv.visible && rv.built, 'remote ape built and visible');
