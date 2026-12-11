@@ -1,7 +1,7 @@
 // Headless test of 03-ape-gore-playground/net/ with three browser clients and a mock Photon server in Node
 // (Photon's servers are not reachable from the cloud sessions). Checks: public room, shared coats, tears,
 // carried and dropped parts, the other player's ape, late joiner catch-up, WebRTC voice, the terminal's
-// room codes, shared reset. Screenshots go to OUT.
+// room codes, shared reset, the baboon map (rooms, wheel, one baboon, kills, back). Screenshots go to OUT.
 // Run: npm pack three@0.170.0 && tar xzf three-0.170.0.tgz   (in some folder, then)
 //      THREE_DIR=<that folder>/package node tools/net-test/run.js
 const { chromium } = require('playwright');
@@ -164,7 +164,8 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   const linkDiff = Math.max(...la.map((x, i) => dist(x, lb[i])));
   const swung = Math.max(...lb.map((x, i) => dist(x, restLinks[i], 3)));
   console.log(`  ragdoll links: A vs B differ by ${linkDiff.toFixed(3)} m at most; B's arms moved up to ${swung.toFixed(2)} m from where they stood`);
-  ok(linkDiff < 0.06 && swung > 0.05, 'B sees the carried dummy\'s arms and head hang the way A\'s do');
+  // (0.08 m: at the real gravity of 9.8 the parts swing faster than the 15 Hz updates follow exactly)
+  ok(linkDiff < 0.08 && swung > 0.05, 'B sees the carried dummy\'s arms and head hang the way A\'s do');
   await A.evaluate(() => {
     const P = window.__proto, h = P.hands[0], b = h.held;
     h.held = null; b.primary = null; b.heldLink = null;
@@ -201,10 +202,12 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   console.log(`  ${Object.keys(wa).length} bones, largest difference ${worst} (${worstName})`);
   ok(worst < 0.02, 'remote ape bones match the sender\'s ape');
   // A talks loudly: B's copy of A's ape opens its jaw and sticks its tongue out
-  await A.evaluate(() => { window.__net.G.voice.level = 1; });
-  await sleep(800);
+  // (A has no mic here, so its voice level is held at 1 for the check)
+  await A.evaluate(() => { const v = window.__net.G.voice; window.__talk = setInterval(() => { v.level = 1; }, 10); });
+  await sleep(1500);
   const talk = await B.evaluate(() => { const A_ = [...window.__net.remotes.players.values()][0].ape; return { jaw: +A_.jaw.rotation.x.toFixed(2), tongueZ: +A_.mouth.tongue.position.z.toFixed(3), neck: !!A_.rig.getObjectByName('neck_foot') }; });
   console.log('  B sees A talk', talk);
+  await A.evaluate(() => { clearInterval(window.__talk); });
   ok(talk.jaw < -0.4 && talk.tongueZ < -0.15 && talk.neck, 'remote ape opens its mouth and sticks its tongue out with A\'s voice');
   await B.evaluate(() => { let r = window.__net.G.playerApe.chest; while (r.parent && r.parent.parent) r = r.parent; r.visible = false; window.__net.G.apeHead.visible = false; });   // hide B's own ape for the picture
   // render B's view of A's ape from in front
@@ -265,6 +268,64 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   await A.evaluate(() => { const N = window.__net.G.NET; N.lookSeed = 4; window.__proto.resetDummies(); N.onReset(4); });
   await sleep(300);
   ok(await B.evaluate(() => window.__net.G.NET.lookSeed) === 4 && await jointState(B) === await jointState(A), 'reset shared');
+
+  // ---------- the baboon map: A and B (room 42) go there together, C goes alone ----------
+  for (const p of [A, B, C]) await p.evaluate(async () => { window.__netSendAlways = true; await window.__proto.setMap('baboon'); });
+  await sleep(1000);
+  const live = [...rooms].filter(([, r]) => r.members.size).map(([n, r]) => `${n}:${r.members.size}`).join(' ');
+  console.log('  rooms', live);
+  ok(rooms.get('baboon-code-42')?.members.size === 2 && rooms.get('baboon-public-1')?.members.size === 1 && !rooms.get('ape-code-42')?.members.size, 'baboon map rooms: A and B keep code 42, C alone in a public one');
+  const gs = (p) => p.evaluate(() => { const g = window.__proto.baboon; return { ph: g.game.ph, pick: g.game.pick, order: g.game.order, dead: [...g.game.dead], me: window.__net.net.myNr, baboon: g.iAmBaboon, iDied: g.dead, rip: window.__proto.HOOKS.canRip(), map: window.__proto.currentMap }; });
+  ok((await gs(C)).ph === 'solo' && await C.evaluate(() => window.__proto.baboon.ai.m.root.visible), 'C alone: the computer baboon hunts');
+  const w0 = await gs(A);
+  ok(['wait', 'spin'].includes(w0.ph) && !w0.rip && !(await gs(B)).rip, 'A and B: the game starts (wait, then the wheel), nobody can rip yet');
+  await A.waitForFunction(() => window.__proto.baboon.game.ph === 'spin', null, { timeout: 9000 });
+  await sleep(400);
+  const sA = await gs(A), sB = await gs(B);
+  console.log('  wheel', sA.order, 'pick', sA.pick);
+  ok(sB.ph === 'spin' && sB.pick === sA.pick && sA.order.length === 2 && sA.order.includes(sA.pick), 'the wheel spins on both and lands on the same ape');
+  const wheelShot = async (p, file) => {
+    const shot = await p.evaluate(() => {
+      const { G } = window.__net;
+      const cam = G.camera.clone();
+      cam.position.set(0.4, 2.1, 19.2);
+      cam.lookAt(0, 2.2, 15.2);
+      cam.updateMatrixWorld();
+      G.renderer.render(G.scene, cam);
+      return G.renderer.domElement.toDataURL('image/png');
+    });
+    fs.writeFileSync(path.join(OUT, file), Buffer.from(shot.split(',')[1], 'base64'));
+  };
+  await sleep(2500);
+  await wheelShot(B, 'baboon-wheel.png');
+  await A.waitForFunction(() => window.__proto.baboon.game.ph === 'round', null, { timeout: 10000 });
+  await sleep(600);
+  const bab = sA.pick === sA.me ? A : B, run = bab === A ? B : A;
+  const gb = await gs(bab), gr = await gs(run);
+  ok(gb.ph === 'round' && gr.ph === 'round' && gb.baboon && !gr.baboon, 'round on: the picked ape is the baboon');
+  ok(gb.rip && !gr.rip, 'only the baboon can rip');
+  ok(await bab.evaluate(() => window.__proto.playerBody.scale.x) > 1.5, 'the baboon player is baboon-sized');
+  const seen = await run.evaluate((nr) => { const m = window.__proto.baboon.debug.remoteMonsters.get(nr); const p = window.__net.remotes.players.get(nr); return { monster: !!m && m.root.visible, apeHidden: !p.rig?.visible || !p.group.visible || p.ape?.rig?.visible === false }; }, gb.me);
+  console.log('  runner sees the baboon', seen);
+  ok(seen.monster, 'the runner sees a baboon where the other player is');
+  // the baboon grabs the runner's head: the runner is ripped apart on both screens
+  const killed = await bab.evaluate((nr) => { const P = window.__proto, h = P.hands[1]; window.__net.remotes.players.get(nr).head.getWorldPosition(h.pos); return P.baboon.onGrab(h) !== false; }, gr.me);
+  await sleep(600);
+  const kb = await gs(bab), kr = await gs(run);
+  const corpses = (p) => p.evaluate(() => window.__proto.bodies.filter((b) => b.ape?.id >= 100000).length);
+  console.log('  after the grab', { killed, deadOnBaboon: kb.dead, deadOnRunner: kr.dead, runnerDied: kr.iDied, corpses: [await corpses(bab), await corpses(run)] });
+  ok(killed && kb.dead.includes(gr.me) && kr.dead.includes(gr.me) && kr.iDied, 'the baboon rips the runner apart, both agree the runner is dead');
+  ok(await corpses(bab) >= 2 && await corpses(run) >= 2, 'both see the torn body');
+  await A.waitForFunction(() => window.__proto.baboon.game.ph === 'end', null, { timeout: 8000 }).catch(() => {});
+  await sleep(400);
+  const eA = await A.evaluate(() => window.__proto.baboon.game), eB = await B.evaluate(() => window.__proto.baboon.game);
+  ok(eA.ph === 'end' && eA.win === 'baboon' && eB.ph === 'end' && eB.win === 'baboon', 'last ape dead: the baboon wins');
+  // back to the playground: normal ape again, dummies back, everyone can rip
+  for (const p of [A, B, C]) await p.evaluate(async () => { await window.__proto.setMap('playground'); });
+  await sleep(1000);
+  ok(rooms.get('ape-code-42')?.members.size === 2 && !rooms.get('baboon-code-42')?.members.size, 'back in the playground room 42');
+  const back = await bab.evaluate(() => ({ scale: window.__proto.playerBody.scale.x, rip: window.__proto.HOOKS.canRip(), apes: window.__proto.bodies.filter((b) => b.ape && b.ape.id < 100000).length }));
+  ok(back.scale === 1 && back.rip && back.apes >= 5, 'the baboon is an ape again, the dummies are back');
   await A.screenshot({ path: path.join(OUT, 'A-desktop.png') });
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

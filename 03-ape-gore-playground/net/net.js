@@ -9,6 +9,9 @@
 // NET.lookSeed (which coat each dummy gets), body.netHeld (another player moves this body).
 // Dummies are ragdolls: a moved body sends its root pose plus every part's pose (G.ragNetPose), and the
 // other players ease theirs to it (G.ragNetApply), so the arms and head they see swing the same way.
+// Each map has its own rooms: the playground's (up to 8 apes) and the baboon map's (up to 20, see
+// baboon/game.js); NET.setMap moves you to the same kind of room (same code, or public) on the other
+// map. The baboon game sends its own messages (EV.GAME) and reads who is here from NET.roster.
 import * as THREE from 'three';
 import { createRemoteApes, BONES } from './remote-apes.js';
 import { createVoiceChat } from './voice-chat.js';
@@ -18,9 +21,9 @@ const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app 
 const APP_VERSION = 'ape-playground-1';                   // only clients with the same version meet
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
-const MAX_PLAYERS = 8;
+const MAX_PLAYERS = { playground: 8, baboon: 20 };
 const PUBLIC_ROOMS = 20;                                    // public rooms 1..20: the next one when one is full
-const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6 };
+const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7 };
 const BODY_TIMEOUT = 2;      // s without updates before a body another player moved falls back to local physics
 const THROW_FOLLOW = 10;     // s a released body keeps being sent while it flies (until it lands and sleeps)
 
@@ -45,7 +48,7 @@ function pose7(m) {
 export async function startNet(G) {
   const NET = G.NET;
   const net = {
-    status: 'LOADING', region: REGION, room: '', code: null, players: 0, max: MAX_PLAYERS, myNr: 0,
+    status: 'LOADING', region: REGION, room: '', code: null, players: 0, max: MAX_PLAYERS.playground, myNr: 0, map: NET.map || 'playground',
     error: '', joined: false, get voice() { return voice; },
   };
   NET.state = net;
@@ -81,7 +84,8 @@ export async function startNet(G) {
   client = new LBC(Photon.ConnectionProtocol.Wss, APP_ID, APP_VERSION);
   client.setLogLevel?.(Photon.LogLevel.WARN);
 
-  function roomName() { return wantCode ? `ape-code-${wantCode}` : `ape-public-${pubIndex}`; }
+  const prefix = () => (net.map === 'baboon' ? 'baboon' : 'ape');
+  function roomName() { return wantCode ? `${prefix()}-code-${wantCode}` : `${prefix()}-public-${pubIndex}`; }
   function connect() {
     clearTimeout(retryTimer);
     net.status = 'CONNECTING';
@@ -99,12 +103,13 @@ export async function startNet(G) {
   function enterRoom() {
     net.status = 'JOINING';
     terminal.dirty();
-    client.joinRoom(roomName(), { createIfNotExists: true }, { maxPlayers: MAX_PLAYERS, isVisible: !wantCode, emptyRoomLiveTime: 5000 });
+    client.joinRoom(roomName(), { createIfNotExists: true }, { maxPlayers: net.max, isVisible: !wantCode, emptyRoomLiveTime: 5000 });
   }
   // the terminal: a code joins that room, null goes back to the public rooms
   function joinRoom(code) {
     wantCode = code || null;
     pubIndex = 1;
+    if (!client) return;
     if (client.isJoinedToRoom()) { leftRoom(); client.leaveRoom(); }   // the client returns to the lobby, then enterRoom
     else if (client.isInLobby?.() || client.state() === LBC.State.JoinedLobby) enterRoom();
     else if (client.state() === LBC.State.Disconnected || client.state() === LBC.State.Error) connect();
@@ -194,6 +199,20 @@ export async function startNet(G) {
   const linksOf = (e) => (e.length > 10 ? e.slice(10) : null);
   const ragPose = (b) => (b.rag ? G.ragNetPose(b) : []);
   NET.onRip = (d, a, b) => { ripLog.push([d, a, b]); send(EV.RIP, [d, a, b]); };
+  // the maps and the baboon game
+  net.max = MAX_PLAYERS[net.map] ?? 8;
+  NET.setMap = (m) => {
+    if (m === net.map) return;
+    net.map = m;
+    net.max = MAX_PLAYERS[m] ?? 8;
+    ripLog = [];
+    owned.clear();
+    joinRoom(wantCode);   // the same code (or the public rooms) on the other map
+  };
+  NET.sendGame = (data, targets) => send(EV.GAME, data, targets ? { targetActors: targets } : undefined);
+  NET.roster = () => (net.joined && client ? { me: net.myNr, master: client.myRoomMasterActorNr(), players: client.myRoomActorsArray().map((a) => a.actorNr) } : null);
+  NET.remote = (nr) => remotes.players.get(nr) ?? null;
+  NET.setRemoteLook = (nr, look) => remotes.setLook(nr, look);
   NET.onReset = (seed) => { ripLog = []; owned.clear(); send(EV.RESET, seed); };
 
   function onEvent(code, data, from) {
@@ -219,6 +238,8 @@ export async function startNet(G) {
       for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, e.slice(2), true, linksOf(e)); }
     } else if (code === EV.RTC) {
       voice.signal(from, data);
+    } else if (code === EV.GAME) {
+      NET.onGame?.(data, from);
     }
   }
   // another player holds or threw this body: follow their updates (the game skips its physics meanwhile)
@@ -265,7 +286,14 @@ export async function startNet(G) {
   // ---------- Your ape, sent ~10-15 times a second ----------
   function myPose() {
     G.apeHead.updateMatrixWorld();   // your ape's head: on the headset in VR
-    const msg = { h: pose7(G.apeHead.matrixWorld), c: [0, 0, 0, 0, 0, 0], j: r3(voice.muted ? 0 : G.voice.level) };
+    const headM = G.playerForm ? G.camera.matrixWorld : G.apeHead.matrixWorld;   // the baboon: its eyes are your eyes
+    const msg = { h: pose7(headM), c: [0, 0, 0, 0, 0, 0], j: r3(voice.muted ? 0 : G.voice.level), w: [0, 0, 0, 0, 0, 0] };
+    for (const h of G.hands) {   // hand positions (world): the baboon game poses a baboon from them and catches apes by them
+      const o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
+      h.grip.getWorldPosition(_p);
+      msg.w[o] = r3(_p.x); msg.w[o + 1] = r3(_p.y); msg.w[o + 2] = r3(_p.z);
+    }
+    if (G.flashlight?.on) { msg.f = 1; G.flashDir(_s); msg.fd = [r3(_s.x), r3(_s.y), r3(_s.z)]; }
     for (const h of G.hands) {   // which side: as updateApe picks it
       const c = h.apeHand.curl, o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
       msg.c[o] = r3(c.index); msg.c[o + 1] = r3(c.big); msg.c[o + 2] = r3(c.thumb);
@@ -294,7 +322,9 @@ export async function startNet(G) {
     terminal.step(dt);
     if (!net.joined) return;
     sendTimer += dt;
-    const interval = net.players <= 4 ? 1 / 15 : net.players <= 6 ? 1 / 10 : 1 / 8;   // Photon free plan: 500 messages a second per room
+    // Photon counts a message once per receiver and the free plan allows about 500 a second per room,
+    // so the more apes, the fewer updates each sends (20 apes: 4 a second; the apes are interpolated)
+    const n = net.players, interval = n <= 4 ? 1 / 15 : n <= 6 ? 1 / 10 : n <= 8 ? 1 / 8 : n <= 12 ? 1 / 6 : 1 / 4;
     if (sendTimer < interval || net.players < 2) return;
     sendTimer = 0;
     const bodies = ownedBodies();

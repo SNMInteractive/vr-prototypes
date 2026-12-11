@@ -5,20 +5,34 @@
 // mirror, whatever the arm solver does. The jaw and the tongue follow their voice level; the neck bends
 // and the mouth has a roof, a floor and a tongue as yours does (index.html). Updates play back ~120 ms
 // late and are interpolated, so the apes move smoothly between packets.
+// They also send where their hands are (the baboon game needs them, and poses a remote baboon from them)
+// and their flashlight: a faint beam for everyone, and real light from the two nearest.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const DELAY = 0.12;   // s, playback delay behind the newest packet
-const COATS = [0xd8643a, 0x48a858, 0xc8a832, 0x9a5ad0, 0x3aa8c8, 0xd05088, 0x8a6a4a, 0xe0e0e8];
+export const COATS = [0xd8643a, 0x48a858, 0xc8a832, 0x9a5ad0, 0x3aa8c8, 0xd05088, 0x8a6a4a, 0xe0e0e8];
 const UP = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
 // the bones each player sends (local matrices, 12 numbers each), in this order (net.js sends the same list)
 // The forearm twist bones (ftwist_*) come last: an older client sends 8 and the twist bones stay at rest.
 export const BONES = ['chest', 'belly', 'upperarm_L', 'forearm_L', 'hand_L', 'upperarm_R', 'forearm_R', 'hand_R', 'ftwist_L', 'ftwist_R'];
 
+// a flashlight beam: a long faint cone from the hand (the light itself comes from a small pool of spot lights)
+const BEAM_GEO = new THREE.ConeGeometry(0.9, 7, 18, 1, true).translate(0, -3.5, 0).rotateX(-Math.PI / 2);   // apex at 0, along -z
+const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff0d0, transparent: true, opacity: 0.05, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+const FLASH_LIGHTS = 2;
+
 export function createRemoteApes(G) {
   const players = new Map();   // actorNr -> player
+  // spot lights for the nearest remote flashlights; always in the scene (off = 0), so the light count never changes
+  const spots = [];
+  for (let i = 0; i < FLASH_LIGHTS; i++) {
+    const l = new THREE.SpotLight(0xfff0d8, 0, 24, 0.42, 0.55, 1.2);
+    G.scene.add(l, l.target);
+    spots.push(l);
+  }
   let kit = null;
   const kitReady = Promise.all([
     new GLTFLoader().loadAsync('assets/ape-player.glb'),
@@ -54,7 +68,10 @@ export function createRemoteApes(G) {
     group.add(head);
     const tag = label(nr, color);
     group.add(tag);
-    const p = { nr, color, group, head, tag, snaps: [], ape: null, lastT: -1, seen: 0 };
+    const beam = new THREE.Mesh(BEAM_GEO, beamMat);
+    beam.visible = false;
+    G.scene.add(beam);
+    const p = { nr, color, group, head, tag, beam, snaps: [], ape: null, lastT: -1, seen: 0, hands: null, flash: false, fdir: new THREE.Vector3(0, 0, -1), look: {} };
     players.set(nr, p);
     if (kit) p.ape = buildApe(p);
     return p;
@@ -64,6 +81,7 @@ export function createRemoteApes(G) {
     const p = players.get(nr);
     if (!p) return;
     p.group.removeFromParent();
+    p.beam.removeFromParent();
     p.group.traverse((o) => { if (o.material?.map) o.material.map.dispose(); });
     players.delete(nr);
   }
@@ -127,7 +145,7 @@ export function createRemoteApes(G) {
     const chest = bind('chest');
     const chestRel = new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, ONE);
     G.skinApeNeck(head, bones.chest, chestRel);   // the neck bends between the head and the body
-    return { sides, jaw: jawG, mouth: mouthParts, bones, rig, chestRel };
+    return { sides, jaw: jawG, mouth: mouthParts, bones, rig, chestRel, bodyMat: body };
   }
 
   // ---------- posing: copy the sender's bone matrices, curl the fingers ----------
@@ -168,7 +186,7 @@ export function createRemoteApes(G) {
   function push(nr, d) {
     if (!d.h) return;   // a body-only update (desktop player)
     const p = players.get(nr) ?? add(nr);
-    p.snaps.push({ t: clockT, h: toPose(d.h), k: d.k || null, c: d.c || [], j: d.j || 0 });
+    p.snaps.push({ t: clockT, h: toPose(d.h), k: d.k || null, c: d.c || [], j: d.j || 0, w: d.w || null, f: d.f || 0, fd: d.fd || null });
     if (p.snaps.length > 30) p.snaps.shift();
     p.seen = clockT;
   }
@@ -181,7 +199,8 @@ export function createRemoteApes(G) {
     const a = s[0], b = s[1];
     if (!b || t <= a.t) return a;
     const k = Math.min(1, (t - a.t) / Math.max(1e-3, b.t - a.t));
-    return { h: lerpPose(a.h, b.h, k), k: lerpBones(a.k, b.k, k), c: a.c.map((v, i) => v + ((b.c[i] ?? v) - v) * k), j: a.j + (b.j - a.j) * k };
+    const w = a.w && b.w ? a.w.map((v, i) => v + (b.w[i] - v) * k) : a.w || b.w;
+    return { h: lerpPose(a.h, b.h, k), k: lerpBones(a.k, b.k, k), c: a.c.map((v, i) => v + ((b.c[i] ?? v) - v) * k), j: a.j + (b.j - a.j) * k, w, f: b.f, fd: b.fd };
   }
 
   function step(dt) {
@@ -195,10 +214,57 @@ export function createRemoteApes(G) {
       p.head.quaternion.copy(st.h.q);
       p.tag.position.copy(st.h.p).y += 0.3;
       if (p.ape) poseApe(p.ape, { hp: st.h.p, hq: st.h.q, k: st.k, c: st.c, j: st.j });
+      if (st.w) {
+        p.hands = p.hands ?? { L: new THREE.Vector3(), R: new THREE.Vector3() };
+        p.hands.L.fromArray(st.w, 0);
+        p.hands.R.fromArray(st.w, 3);
+      } else p.hands = null;
+      p.flash = !!st.f && !!p.hands;
+      if (st.fd) p.fdir.fromArray(st.fd).normalize();
     }
+    stepFlashlights();
+  }
+  // beams for every lit flashlight, real light for the nearest few
+  const _cam = new THREE.Vector3(), _fq = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, -1);
+  function stepFlashlights() {
+    G.camera.getWorldPosition(_cam);
+    const lit = [];
+    for (const p of players.values()) {
+      const on = p.group.visible && p.flash && !p.look.hidden;
+      p.beam.visible = on;
+      if (!on) continue;
+      p.beam.position.copy(p.hands.R);
+      p.beam.quaternion.copy(_fq.setFromUnitVectors(_z, p.fdir));
+      lit.push(p);
+    }
+    lit.sort((a, b) => a.hands.R.distanceToSquared(_cam) - b.hands.R.distanceToSquared(_cam));
+    spots.forEach((l, i) => {
+      const p = lit[i];
+      l.intensity = p ? 40 : 0;
+      if (!p) return;
+      l.position.copy(p.hands.R);
+      l.target.position.copy(p.hands.R).add(p.fdir);
+      l.target.updateMatrixWorld();
+    });
+  }
+  // the baboon game: hide an ape (it is the baboon: a monster stands there instead) or make it a ghost
+  function setLook(nr, look = {}) {
+    const p = players.get(nr);
+    if (!p || (!!p.look.hidden === !!look.hidden && !!p.look.ghost === !!look.ghost)) return;
+    p.look = { hidden: !!look.hidden, ghost: !!look.ghost };
+    const apply = () => {
+      if (!p.ape) return;
+      p.ape.rig.visible = !p.look.hidden;
+      for (const c of p.head.children) c.visible = !p.look.hidden;   // (the voice hangs here too: hiding it doesn't mute it)
+      const m = p.ape.bodyMat;   // this ape's own coat: see-through for a ghost
+      m.transparent = p.look.ghost; m.opacity = p.look.ghost ? 0.28 : 1; m.depthWrite = !p.look.ghost; m.needsUpdate = true;
+      p.tag.visible = !p.look.hidden;
+    };
+    apply();
+    if (!p.ape) kitReady.then(apply);
   }
 
   function clear() { for (const nr of [...players.keys()]) remove(nr); }
 
-  return { add, remove, push, step, clear, players, kitReady, headOf: (nr) => (players.get(nr) ?? add(nr)).head };
+  return { add, remove, push, step, clear, players, kitReady, setLook, headOf: (nr) => (players.get(nr) ?? add(nr)).head };
 }
