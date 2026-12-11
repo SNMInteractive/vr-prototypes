@@ -2953,16 +2953,34 @@ function solveElbow(side, sh, wr, ua, la, gm, dt, keepout) {
   _el.copy(_ec).addScaledVector(_pole, rho);
 }
 // headPos/headQuat: world pose of the head. Without a controller, an arm hangs at the side.
+// Where the body goes under the headset. The body stands upright and turns with the head's yaw, taken from
+// the head's right-hand direction: a nod or a tilt to the side leaves that where it is, while the direction
+// you look swings round when you look down (and turned the whole body sideways). A little of the look
+// direction is mixed in for a head tilted right over. The body eases after the head, at most ~35 deg behind.
+// It hangs from a human-sized neck under the headset (HUMAN_NECK), so it stays put when you look down. The
+// big ape head turns on its own neck (NECK_PIVOT, on the body) and the neck skin bends (skinApeNeck), so the
+// head never swings off its neck. Both in the head frame: origin between the eyes, the face looks down -z.
+const HUMAN_NECK = new THREE.Vector3(0, -0.11, 0.08), NECK_PIVOT = new THREE.Vector3(0, -0.2, 0.16);
+const NECK_SKIN = { lo: -0.27, hi: -0.14 };   // the head mesh's neck fades from the body (lo) to the head (hi)
+const _hr = new THREE.Vector3(), _np = new THREE.Vector3();
+let apeYaw = null;
+function bodyYawFromHead(q) {
+  _hr.set(1, 0, 0).applyQuaternion(q);
+  _fwd.set(0, 0, -1).applyQuaternion(q);
+  return Math.atan2(-(_hr.z + 0.25 * _fwd.x), _hr.x - 0.25 * _fwd.z);   // forward along the floor = up x right
+}
 function updateApe(headPos, headQuat, dt = 1 / 72) {
-  apeHead.position.copy(headPos);
-  apeHead.quaternion.copy(headQuat);
-  // torso: under the head, turned by head yaw only
-  _fwd.set(0, 0, -1).applyQuaternion(apeHead.quaternion);
-  _yawQ.setFromAxisAngle(UP, Math.atan2(-_fwd.x, -_fwd.z));
+  const yaw = bodyYawFromHead(headQuat);
+  if (apeYaw === null) apeYaw = yaw;
+  const d = Math.atan2(Math.sin(yaw - apeYaw), Math.cos(yaw - apeYaw)), over = Math.sign(d) * Math.max(0, Math.abs(d) - 0.6);
+  apeYaw += over + (d - over) * Math.min(1, dt * 8);
+  _yawQ.setFromAxisAngle(UP, apeYaw);
   _yawQi.copy(_yawQ).invert();
-  apeTorso.position.copy(apeHead.position);
+  apeTorso.position.copy(HUMAN_NECK).applyQuaternion(headQuat).add(headPos).sub(_np.copy(HUMAN_NECK).applyQuaternion(_yawQ));
   apeTorso.quaternion.copy(_yawQ);
   apeTorso.updateMatrixWorld();
+  apeHead.quaternion.copy(headQuat);
+  apeHead.position.copy(NECK_PIVOT).applyQuaternion(_yawQ).add(apeTorso.position).sub(_np.copy(NECK_PIVOT).applyQuaternion(headQuat));
   const PA = PLAYER_APE;
   if (PA) { _torsoM.compose(apeTorso.position, apeTorso.quaternion, _one); posePlayerApe(_torsoM); }
   const UA = PA ? PA.upper : ARM_UPPER, LA = PA ? PA.lower : ARM_LOWER;
@@ -3011,6 +3029,105 @@ function setBoneWorld(bone, pos, quat, scale = 1) {
   _bm.decompose(bone.position, bone.quaternion, _bs);
   bone.updateMatrixWorld(true);
 }
+// ---------- The head's neck bends ----------
+// The head mesh carries the neck down into the body. Its skin fades from the head to the body between
+// NECK_SKIN.lo and .hi, so when the head nods or tilts the neck bends there and its foot stays in the body.
+// Two bones: the head (its group) and the neck's foot, which rides on the chest bone where the head frame
+// sits on the body (chestRel: the chest in that frame). Swaps the rigid head mesh for a skinned one and
+// returns it. net/remote-apes.js does the same for other players' apes.
+function skinApeNeck(head, chest, chestRel) {
+  const g = head.geometry, headG = head.parent;
+  if (!g.attributes.skinIndex) {
+    const n = g.attributes.position.count, si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const t = THREE.MathUtils.smoothstep(g.attributes.position.getY(i) + head.position.y, NECK_SKIN.lo, NECK_SKIN.hi);
+      si[i * 4 + 1] = 1; sw[i * 4] = t; sw[i * 4 + 1] = 1 - t;
+    }
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  }
+  const m = new THREE.SkinnedMesh(g, head.material);
+  m.name = head.name;
+  m.position.copy(head.position); m.quaternion.copy(head.quaternion); m.scale.copy(head.scale);
+  m.layers.mask = head.layers.mask;
+  m.frustumCulled = false;
+  for (const c of head.children.slice()) m.add(c);   // the eyes
+  headG.add(m);
+  head.removeFromParent();
+  const hb = new THREE.Bone(), nb = new THREE.Bone();
+  hb.name = 'neck_head'; nb.name = 'neck_foot';
+  headG.add(hb);
+  chest.add(nb);
+  chestRel.clone().invert().decompose(nb.position, nb.quaternion, nb.scale);
+  m.updateMatrix();
+  m.bind(new THREE.Skeleton([hb, nb], [new THREE.Matrix4(), new THREE.Matrix4()]), m.matrix);
+  return m;
+}
+
+// The body mesh's neck reaches up inside the head, into the mouth: flatten it at the top of the head's neck
+// skin blend, where the head's neck always covers it (model heights; the body's bind pose is the model's).
+function flattenBodyNeck(g) {
+  if (g.userData.neckFlat) return;
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) if (pos.getY(i) > 0.59) pos.setY(i, 0.59);
+  pos.needsUpdate = true;
+  g.userData.neckFlat = true;
+}
+
+// ---------- Inside the mouth: roof, floor, throat and a tongue ----------
+// Seen when the jaw drops as you talk. Built in the head frame for the player model, whose jaw is the muzzle
+// below the mouth slit (y -0.12), in front of the hinge, 13 cm to each side. The roof and the throat ride on
+// the head, the floor and the tongue on the jaw. (Inside faces of the head and jaw are already drawn dark
+// red, see toneMat, and flattenBodyNeck keeps the body's neck out of the mouth.) The louder you talk, the
+// further the tongue comes out and the bigger it gets. set(level): 0..1, the voice level that opens the jaw.
+const MOUTH_MATS = {
+  roof: new THREE.MeshStandardMaterial({ color: 0x9a3a48, roughness: 0.5, side: THREE.DoubleSide }),
+  floor: new THREE.MeshStandardMaterial({ color: 0x7a2230, roughness: 0.55, side: THREE.DoubleSide }),
+  throat: new THREE.MeshBasicMaterial({ color: 0x1c0407, side: THREE.DoubleSide }),
+  tongue: new THREE.MeshStandardMaterial({ color: 0xd8697a, roughness: 0.42 }),
+};
+function buildApeMouth(headG, jawG, hinge, jaw) {
+  const slitY = -0.12, w = 0.092, back = 0.03;
+  const half = (top) => new THREE.SphereGeometry(1, 28, 8, 0, Math.PI * 2, top ? 0 : Math.PI / 2, Math.PI / 2);
+  const roof = new THREE.Mesh(half(true), MOUTH_MATS.roof);   // a shallow dome over the slit
+  roof.position.set(0, slitY - 0.003, -0.006);
+  roof.scale.set(w, 0.03, 0.052);
+  // a dark wall at the back, just inside the jaw's outline across z = back, so it never pokes out of the
+  // closed jaw
+  const jp = jaw.geometry.attributes.position, jo = jaw.position.clone().add(hinge), rows = [];
+  for (let k = 0; k <= 10; k++) {
+    const y = slitY - 0.012 * k;
+    let hw = -1;
+    for (let i = 0; i < jp.count; i++) {
+      if (Math.abs(jp.getZ(i) + jo.z - back) < 0.015 && Math.abs(jp.getY(i) + jo.y - y) < 0.008) hw = Math.max(hw, Math.abs(jp.getX(i) + jo.x));
+    }
+    if (hw < 0.02) break;
+    rows.push([hw * 0.88, y]);
+  }
+  rows.pop();   // the lowest row lies on the jaw's underside
+  const outline = new THREE.Shape();
+  rows.forEach(([x, y], k) => (k ? outline.lineTo(x, y) : outline.moveTo(x, y)));
+  for (let k = rows.length - 1; k >= 0; k--) outline.lineTo(-rows[k][0], rows[k][1]);
+  const throat = new THREE.Mesh(new THREE.ShapeGeometry(outline), MOUTH_MATS.throat);
+  throat.position.z = back;
+  headG.add(roof, throat);
+  const floor = new THREE.Mesh(half(false), MOUTH_MATS.floor);   // a bowl under the slit, on the jaw
+  floor.position.set(0, slitY - 0.001, -0.006).sub(hinge);
+  floor.scale.set(w, 0.04, 0.052);
+  const tongue = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), MOUTH_MATS.tongue);
+  const rest = new THREE.Vector3(0, slitY - 0.02, -0.01).sub(hinge);
+  jawG.add(floor, tongue);
+  const parts = [roof, throat, floor, tongue];
+  function set(level) {
+    const t = THREE.MathUtils.clamp(level, 0, 1), out = t * t * (3 - 2 * t);
+    tongue.position.set(rest.x, rest.y + 0.022 * out, rest.z - 0.075 * out);
+    tongue.rotation.x = -0.25 * out;   // the tip dips a little over the lower lip
+    tongue.scale.set(0.044 * (1 + 0.5 * out), 0.015 * (1 + 0.35 * out), 0.045 * (1 + 0.5 * out));
+  }
+  set(0);
+  return { set, parts, tongue };
+}
+
 function buildPlayerApe(root, info) {
   root.updateMatrixWorld(true);
   const V = (a) => new THREE.Vector3(...a);
@@ -3024,6 +3141,7 @@ function buildPlayerApe(root, info) {
     if (o.isBone) bones[o.name] = o;
     if (!o.isMesh || o.name.startsWith('SM_ApeEye') || o.parent?.name?.startsWith('SM_ApeEye')) return;
     if (o.material.name === 'MAT_Ape_Mouth') { o.material = mouthMat; return; }
+    if (o.name === 'SM_ApePlayer_body') flattenBodyNeck(o.geometry);
     splitTone(o.geometry);
     let p = o; while (p && !/^SM_ApePlayer_hand_[LR]$/.test(p.name)) p = p.parent;
     if (p) {   // each hand has its own material: its palm and fingers tint while it holds a surface
@@ -3042,6 +3160,8 @@ function buildPlayerApe(root, info) {
   apeJaw.position.copy(hinge).sub(eyes);
   apeJaw.add(jaw);
   jaw.position.sub(hinge);
+  mouth.visible = false;   // the model's dark mouth blob: the mouth parts below fill the opening instead
+  const mouthParts = buildApeMouth(apeHead, apeJaw, apeJaw.position, jaw);
   apeHead.traverse((o) => o.layers.set(HEAD_LAYER));
   // body: hide the procedural torso and arms, show the skinned ones
   for (const c of apeTorso.children) c.visible = false;
@@ -3090,10 +3210,12 @@ function buildPlayerApe(root, info) {
     f.relH = hi.clone().multiply(fo.quat); f.dirH = f.dir.clone().applyQuaternion(hi);
   }
   const chest = bind('chest');
+  const chestRel = new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, _one);
+  skinApeNeck(head, bones.chest, chestRel);
   return {
     sides, upper: info.arm_upper, lower: info.arm_lower, eyeHeight: eyes.y,
-    chest: bones.chest, belly: bones.belly, bellyLen: 0.33,
-    chestRel: new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, _one),
+    chest: bones.chest, belly: bones.belly, bellyLen: 0.33, mouth: mouthParts,
+    chestRel,
     watch: info.watch, hud: info.hud,   // where the watch and the HUD sit on the furry wrists (grip space)
   };
 }
@@ -3437,6 +3559,7 @@ renderer.setAnimationLoop(() => {
     camera.updateMatrixWorld();
     updateApe(camera.getWorldPosition(_apePos), camera.getWorldQuaternion(_apeQuat), dt);
     apeJaw.rotation.x = -0.5 * stepVoice(dt);   // the face looks down -z, so a negative turn drops the chin
+    PLAYER_APE?.mouth.set(voice.level);           // and the tongue comes out the louder you talk
     const left = hands.find((h) => h.handedness === 'left');
     if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
     const right = hands.find((h) => h.handedness === 'right');
@@ -3499,6 +3622,7 @@ if (URLQ.get('offline') !== '1') {
   import('./net/net.js').then((m) => m.startNet({
     NET, scene, camera, renderer, hands, bodies, colliders, settings, voice, listener, playSound, pulse, ripApe, resetDummies, ragNetPose, ragNetApply,
     toneMat, splitTone, furLambert, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
+    skinApeNeck, buildApeMouth, flattenBodyNeck, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   })).catch((e) => console.warn('Online play is off:', e));
 }
 </script>
