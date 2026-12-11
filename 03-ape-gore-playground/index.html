@@ -27,7 +27,7 @@
   Grip: grab an ape dummy. Grab it with both grips and pull your hands apart to rip it in half. Halves and chunks can be thrown.<br>
   Watch on your right wrist: poke - / + with your left fingers for volume and brightness.<br>
   Look in the mirror next to spawn to see yourself.<br>
-  Left trigger: back to spawn. Right trigger: cycle tuning preset. Y button: reset dummies.<br>
+  You are ape-sized: your head sits low to the ground. Left trigger: back to spawn (also re-measures your height). Right trigger: cycle tuning preset. Y button: reset dummies.<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
   Left thumbstick: up/down picks a value on the wrist panel, left/right changes it.<br>
   X button: reset the picked value to the preset.<br>
@@ -92,8 +92,18 @@ camera.position.set(0, 1.4, 0);   // desktop preview only; XR overrides it
 // The rig is the player root. Locomotion translates the rig; snap turn rotates it about Y around the head.
 const rig = new THREE.Group();
 rig.position.copy(SPAWN);
-rig.add(camera);
+// playerBody lowers the headset and controllers so you are ape-sized: however tall you are, your
+// head ends up APE_HEAD_HEIGHT above the floor and the legless ape body sits on the ground.
+const APE_HEAD_HEIGHT = 0.85;  // m
+const playerBody = new THREE.Group();
+rig.add(playerBody);
+playerBody.add(camera);
 scene.add(rig);
+let heightCalibrated = false;
+function calibrateHeight() {
+  playerBody.position.y = -Math.max(0, camera.position.y - APE_HEAD_HEIGHT);
+  heightCalibrated = true;
+}
 
 const hemi = new THREE.HemisphereLight(0x9aa6b8, 0x1a1210, 0.9);
 scene.add(hemi);
@@ -206,8 +216,8 @@ function buildApeHand(side) {
 const hands = [0, 1].map((i) => {
   const grip = renderer.xr.getControllerGrip(i);
   const ctrl = renderer.xr.getController(i);
-  rig.add(grip);
-  rig.add(ctrl);
+  playerBody.add(grip);
+  playerBody.add(ctrl);
   const apeHand = buildApeHand(i === 0 ? 1 : -1);
   grip.add(apeHand.group);
   const hand = { i, grip, ctrl, apeHand, mesh: apeHand.palm, source: null, handedness: null, anchor: null, normal: null,
@@ -354,8 +364,9 @@ function nudge(hand, dir) {
 }
 
 // Rig-local point -> world. The rig only ever has a yaw rotation, so this stays cheap.
+// (local is relative to playerBody, the ape-height offset under the rig)
 function rigToWorld(local, out) {
-  return out.copy(local).applyQuaternion(rig.quaternion).add(rig.position);
+  return out.copy(local).add(playerBody.position).applyQuaternion(rig.quaternion).add(rig.position);
 }
 
 function handWorld(hand, out) {
@@ -507,6 +518,7 @@ function respawn() {
   grounded = false;
   moveHistory.length = 0;
   for (const h of hands) h.anchor = null;
+  heightCalibrated = false;   // re-measure your height on the next tracked frame
 }
 
 function stepLocomotion(dt) {
@@ -1404,6 +1416,7 @@ renderer.setAnimationLoop(() => {
   if (fpsTime >= 0.5) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }
 
   if (renderer.xr.isPresenting) {
+    if (!heightCalibrated && camera.position.y > 0.3) calibrateHeight();
     stepSnapTurn();
     lastSpeed = stepLocomotion(dt);
     pollTuningInput(dt);
@@ -1428,7 +1441,7 @@ renderer.setAnimationLoop(() => {
     rig.position.set(Math.sin(t) * 6, 0.6, Math.cos(t) * 6);
     camera.lookAt(0, 1, -3);
     // show the ape standing at spawn, looking into the mirror
-    updateApe(_apePos.set(SPAWN.x, 1.45, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2));
+    updateApe(_apePos.set(SPAWN.x, APE_HEAD_HEIGHT, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2));
   }
   for (const b of bodies.slice()) stepBody(b, dt);
   for (const b of bodies) stepBleeding(b, dt);
@@ -1448,7 +1461,7 @@ renderer.xr.addEventListener('sessionstart', () => {
   respawn();
   for (const h of hands) { h.tracked = false; h.velHist.length = 0; }
 });
-renderer.xr.addEventListener('sessionend', () => camera.layers.enable(HEAD_LAYER));
+renderer.xr.addEventListener('sessionend', () => { camera.layers.enable(HEAD_LAYER); playerBody.position.y = 0; });
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
