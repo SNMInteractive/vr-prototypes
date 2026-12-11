@@ -34,7 +34,7 @@ export function createTerminal(G, net, actions) {
   const root = new THREE.Group();
   root.position.copy(POS);
   root.rotation.y = Math.PI / 2;   // its front (+z) faces +x, toward spawn
-  G.scene.add(root);
+  (G.world || G.scene).add(root);   // part of the playground (hidden on the baboon map)
   const lam = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
   const box = (sx, sy, sz, mat, x, y, z, parent = root) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);

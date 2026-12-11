@@ -1,0 +1,291 @@
+// The baboon: Shady's monster model (assets/baboon.glb, made with Tripo; textures shrunk for Quest) posed
+// procedurally every frame. The model has a skeleton but no animations, and its legs are rigid (only the
+// thighs carry weight), so everything here is code:
+//   - the body stands on the ground under the head (a player) or where the AI walks, and leans at the waist
+//   - the head turns to the player's headset or to what the AI looks at
+//   - the arms reach their targets by two-bone IK: a player's controllers, or for the AI the hand plants of
+//     its gait: it runs on its knuckles, pushing itself along with its hands, and walks the same way slower
+//   - the legs swing from the hips to their foot plants
+//   - idle: it breathes, chest and shoulders heaving, hands on the ground
+// Every hand plant and footstep calls onPlant, which the game turns into blood prints and very loud steps.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+
+export const BABOON_SCALE = 4;                    // model units -> metres: about 1.6 m tall, 2.3x an ape
+const S = BABOON_SCALE;
+export const BABOON_EYE_HEIGHT = 0.273 * S;        // m, eyes above the feet when it stands in its rest crouch
+const EYES = new THREE.Vector3(0.002, 0.273, 0.15);   // model units (between L_Eye and R_Eye, a little in front)
+const WAIST = new THREE.Vector3(0.002, 0.12, -0.075);
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0);
+// where hands and feet rest on the ground (model units, the body faces +z)
+const HOME = { L: V(0.19, 0, 0.2), R: V(-0.19, 0, 0.2), l: V(0.09, 0, -0.05), r: V(-0.09, 0, -0.05) };
+// the legs are rigid from the hip: this is the point of each that stands on the ground
+const FOOT = { l: V(0.09, 0.0, -0.03), r: V(-0.09, 0.0, -0.03) };
+const WRIST_UP = 0.085;   // model units: wrist height above a planted hand (the long claws reach down to the ground)
+
+export async function loadBaboonKit(url) {
+  const gltf = await new GLTFLoader().loadAsync(url);
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;   // skinned: its bounds don't follow the bones
+    o.material.side = THREE.FrontSide;
+    o.material.roughness = 0.55;
+  });
+  return { scene: gltf.scene };
+}
+
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
+const _qi = new THREE.Quaternion(), _e = new THREE.Euler();
+
+export function createBaboon(kit, opts = {}) {
+  const model = SkeletonUtils.clone(kit.scene);
+  const root = new THREE.Group();          // on the ground under the body; turns about y only
+  const body = new THREE.Group();          // the model frame: scale only
+  body.scale.setScalar(S);
+  root.add(body);
+  body.add(model);
+  root.updateMatrixWorld(true);
+  const nodes = {};
+  model.traverse((o) => { if (o.name) nodes[o.name] = o; });
+  const B = (n) => nodes[n];
+  // rest pose, in the model frame (body local)
+  const rest = new Map();
+  const bodyQi = new THREE.Quaternion();
+  for (const o of Object.values(nodes)) {
+    const p = body.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+    const q = bodyQi.clone().multiply(o.getWorldQuaternion(new THREE.Quaternion()));
+    rest.set(o, { p, q, l: o.quaternion.clone(), lp: o.position.clone() });
+  }
+  const R = (o) => rest.get(o);
+
+  // ---------- helpers: orientation in the model frame (each keeps its own scratch objects) ----------
+  const _bq = new THREE.Quaternion(), _wq = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _dq = new THREE.Quaternion();
+  const _aq = new THREE.Quaternion(), _aq2 = new THREE.Quaternion(), _av = new THREE.Vector3(), _av2 = new THREE.Vector3();
+  function modelQ(o, out) {
+    o.updateWorldMatrix(true, false);
+    body.getWorldQuaternion(_bq).invert();
+    return out.copy(_bq).multiply(o.getWorldQuaternion(_wq));
+  }
+  function modelP(o, out) {
+    o.updateWorldMatrix(true, false);
+    return body.worldToLocal(o.getWorldPosition(out));
+  }
+  // set a bone's orientation in the model frame
+  function setModelQ(o, qm) {
+    modelQ(o.parent, _pq).invert();
+    o.quaternion.copy(_pq).multiply(qm);
+    o.updateWorldMatrix(false, true);
+  }
+  // turn a bone by dq (model axes) from its rest pose, relative to its parent (forward kinematics)
+  function setDelta(o, dq) {
+    const r = R(o);
+    o.quaternion.copy(r.l).multiply(_dq.copy(r.q).invert().multiply(dq).multiply(r.q));
+  }
+  // swing bone o so that its rest direction toward point `toward` (model rest positions) points along dir
+  function aim(o, towardRest, dir) {
+    const r = R(o);
+    modelQ(o.parent, _aq).multiply(r.l);   // how it sits now with its rest local rotation
+    _av.copy(towardRest).sub(r.p).applyQuaternion(_aq2.copy(r.q).invert()).applyQuaternion(_aq).normalize();
+    _aq2.setFromUnitVectors(_av, _av2.copy(dir).normalize());
+    setModelQ(o, _aq2.multiply(_aq));
+  }
+
+  // ---------- the arms: two-bone IK ----------
+  const arms = {};
+  for (const s of ['L', 'R']) {
+    const up = B(`${s}_Upperarm`), fo = B(`${s}_Forearm`), ha = B(`${s}_Hand`), mid = B(`${s}_Mid1`), cl = B(`${s}_Clavicle`);
+    arms[s] = { s, sign: s === 'L' ? 1 : -1, up, fo, ha, mid, cl, a: R(fo).p.distanceTo(R(up).p), b: R(ha).p.distanceTo(R(fo).p) };
+  }
+  const _sh = new THREE.Vector3(), _el = new THREE.Vector3(), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _pole = new THREE.Vector3();
+  // target and handDir in the model frame; pole: which way the elbow points
+  function poseArm(A, target, handDir, pole) {
+    modelP(A.up, _sh);
+    _d.subVectors(target, _sh);
+    let dist = _d.length();
+    const max = (A.a + A.b) * 0.999, min = Math.abs(A.a - A.b) + 1e-3;
+    _d.divideScalar(Math.max(1e-6, dist));
+    dist = Math.min(max, Math.max(min, dist));
+    _t.copy(_sh).addScaledVector(_d, dist);
+    const along = (A.a * A.a - A.b * A.b + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, A.a * A.a - along * along));
+    _pole.copy(pole).addScaledVector(_d, -pole.dot(_d)).normalize();
+    _el.copy(_sh).addScaledVector(_d, along).addScaledVector(_pole, h);
+    aim(A.up, R(A.fo).p, _v3.subVectors(_el, _sh));
+    aim(A.fo, R(A.ha).p, _v3.subVectors(_t, _el));
+    if (handDir) aim(A.ha, R(A.mid).p, handDir);
+  }
+
+  // ---------- the legs: rigid, swung from the hip ----------
+  const legs = { l: { th: B('L_Thigh'), foot: FOOT.l }, r: { th: B('R_Thigh'), foot: FOOT.r } };
+  function poseLeg(L, target) {
+    modelP(L.th, _sh);
+    aim(L.th, L.foot, _v3.subVectors(target, _sh));
+  }
+
+  // ---------- gait: where hands and feet stand, and when they step ----------
+  // world positions; a limb steps when its plant falls too far from home; groups step together
+  const limbs = ['L', 'R', 'l', 'r'].map((k) => ({ k, hand: k === 'L' || k === 'R', plant: null, cur: new THREE.Vector3(), sw: null }));
+  const byK = Object.fromEntries(limbs.map((l) => [l.k, l]));
+  const groundAt = opts.groundAt || ((x, z, y) => 0);
+  const _home = new THREE.Vector3();
+  function homeOf(l, vel, lead) {
+    _home.copy(HOME[l.k]).multiplyScalar(S).applyQuaternion(root.quaternion).add(root.position).addScaledVector(vel, lead);
+    _home.y = groundAt(_home.x, _home.z, root.position.y + 0.8);
+    return _home;
+  }
+  let gaitT = 0;
+  function stepGait(dt, vel, gait) {
+    gaitT += dt;
+    const speed = Math.hypot(vel.x, vel.z);
+    const dur = gait.dur, lead = gait.lead ?? dur * 1.5;
+    for (const l of limbs) {
+      if (!gait.use.includes(l.k)) { l.plant = null; l.sw = null; continue; }
+      if (!l.plant) { l.plant = homeOf(l, vel, 0).clone(); l.cur.copy(l.plant); }
+      if (l.sw) {
+        l.sw.t = Math.min(1, l.sw.t + dt / l.sw.dur);
+        const k = l.sw.t, e = k * k * (3 - 2 * k);
+        l.cur.lerpVectors(l.sw.from, l.sw.to, e);
+        l.cur.y += Math.sin(Math.PI * k) * l.sw.lift;
+        if (k >= 1) { l.plant.copy(l.sw.to); l.cur.copy(l.plant); l.sw = null; opts.onPlant?.(l.hand ? 'hand' : 'foot', l.plant, speed, l.k); }
+      } else l.cur.copy(l.plant);
+    }
+    const busy = (g) => g.some((k) => byK[k].sw);
+    for (const g of gait.groups) {
+      if (busy(g) || gait.groups.some((o) => o !== g && busy(o))) continue;
+      let need = 0;
+      for (const k of g) { const l = byK[k]; homeOf(l, vel, lead); need = Math.max(need, Math.hypot(l.plant.x - _home.x, l.plant.z - _home.z)); }
+      const trigger = Math.max(gait.min ?? 0.12, 0.45 * speed * dur);
+      if (need > trigger || (speed < 0.2 && need > 0.08 && (gaitT % 0.5) < dt)) {
+        for (const k of g) {
+          const l = byK[k];
+          l.sw = { from: l.plant.clone(), to: homeOf(l, vel, speed < 0.2 ? 0 : lead).clone(), t: 0, dur, lift: (l.hand ? gait.handLift : gait.footLift) ?? 0.15 };
+        }
+        break;   // one group a frame
+      }
+    }
+  }
+  // hand and foot positions for a body that floats (a jumping player): under the hips
+  function hangLimbs(vel) {
+    for (const l of limbs) {
+      l.sw = null;
+      _home.copy(HOME[l.k]).multiplyScalar(S).applyQuaternion(root.quaternion).add(root.position).addScaledVector(vel, 0.05);
+      _home.y = root.position.y - 0.05;
+      l.cur.copy(_home);
+      l.plant = null;
+    }
+  }
+
+  // ---------- posing ----------
+  let firstPerson = false, breathT = Math.random() * 10, lean = 0.2, bob = 0;
+  const headNode = B('Head');
+  function setFirstPerson(on) { firstPerson = on; headNode.scale.setScalar(on ? 0.02 : 1); }
+  const RY_PI = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
+  const _hq = new THREE.Quaternion(), _rq = new THREE.Quaternion(), _look = new THREE.Vector3(), _tm = new THREE.Vector3();
+  const _poleL = V(1, -0.5, -0.9), _poleR = V(-1, -0.5, -0.9), _handDown = V(0, -0.55, 0.8), _handFwd = V(0, -0.35, 1);
+  const _hd = new THREE.Vector3();
+  const vel = new THREE.Vector3(), prevPos = new THREE.Vector3();
+  let hasPrev = false;
+
+  // in.mode 'player': in.eye (world), in.headQ (world), in.hands {L, R} (world or null), in.yaw (radians)
+  // in.mode 'ai':     root already placed (root.position, root.rotation.y); in.state: idle|walk|run|attack|feast,
+  //                   in.look (world point or null), in.attack {side, t 0..1, at (world)}
+  function pose(inp, dt) {
+    breathT += dt;
+    if (hasPrev && dt > 0) vel.subVectors(root.position, prevPos).divideScalar(dt);
+    // rest local rotations everywhere we pose, so nothing accumulates
+    for (const n of ['BoneRoot', 'Waist', 'Spine01', 'Spine02', 'L_Clavicle', 'R_Clavicle', 'Head']) { const o = B(n); o.quaternion.copy(R(o).l); }
+    B('BoneRoot').position.copy(R(B('BoneRoot')).lp);
+    const breathe = Math.sin(breathT * 2.2);   // about one heavy breath every 3 s
+    let state = inp.state || 'idle', speed = Math.hypot(vel.x, vel.z);
+
+    if (inp.mode === 'player') {
+      // stand on the ground under the headset, lean at the waist so the eyes reach the headset
+      root.rotation.set(0, inp.yaw, 0);
+      const g = groundAt(inp.eye.x, inp.eye.z, inp.eye.y);
+      const vy = EYES.y - WAIST.y, vz = EYES.z - WAIST.z, Rr = Math.hypot(vy, vz), phi = Math.atan2(vz, vy);
+      const ht = (inp.eye.y - g) / S - WAIST.y;
+      let th = Math.acos(THREE.MathUtils.clamp(ht / Rr, -1, 1)) - phi;
+      th = THREE.MathUtils.clamp(th, -0.55, 1.05);
+      const ey = Rr * Math.cos(th + phi), ez = Rr * Math.sin(th + phi);
+      const lift = Math.max(0, ht - ey) * S;   // head higher than the body reaches: it's off the ground
+      lean = th;
+      _v.set(0, 0, WAIST.z + ez).multiplyScalar(S).applyQuaternion(root.quaternion);
+      root.position.set(inp.eye.x - _v.x, g + lift, inp.eye.z - _v.z);
+      state = lift > 0.25 ? 'air' : speed > 0.4 ? 'walk' : 'idle';
+    } else {
+      const target = state === 'run' ? 0.62 : state === 'walk' ? 0.32 : state === 'attack' ? 0.45 : state === 'feast' ? 0.8 : 0.22;
+      lean += (target - lean) * Math.min(1, dt * 6);
+    }
+    root.updateMatrixWorld(true);
+
+    // body: bob with the gait, lean at the waist, breathe in the chest
+    const runK = state === 'run' ? 1 : 0;
+    const handsUp = byK.L.sw ? Math.sin(Math.PI * byK.L.sw.t) : 0;
+    bob += ((runK ? 0.035 * handsUp : 0) - bob) * Math.min(1, dt * 20);
+    const rootOff = _v.set(0, bob - (state === 'feast' ? 0.03 : 0), 0);
+    if (!inp.skip?.includes('root')) B('BoneRoot').position.copy(R(B('BoneRoot')).lp).add(rootOff.applyQuaternion(modelQ(B('BoneRoot').parent, _q).invert()));
+    const idleK = state === 'idle' || state === 'feast' ? 1 : 0.35;
+    if (!inp.skip?.includes('spine')) {
+      setDelta(B('Waist'), _q.setFromEuler(_e.set(lean + 0.04 * breathe * idleK, 0, 0)));
+      setDelta(B('Spine02'), _q.setFromEuler(_e.set(-0.05 * breathe * idleK, 0, 0)));
+      for (const s of ['L', 'R']) setDelta(B(`${s}_Clavicle`), _q.setFromEuler(_e.set(0, 0, (s === 'L' ? 1 : -1) * 0.06 * breathe * idleK)));
+    }
+    model.updateMatrixWorld(true);
+
+    // head: to the headset, or toward what the AI looks at (with a breathing nod)
+    if (inp.mode === 'player') {
+      _hq.copy(root.quaternion).invert().multiply(inp.headQ).multiply(RY_PI);
+    } else {
+      if (inp.look) { _look.copy(inp.look); root.worldToLocal(_look); } else _look.set(0, EYES.y * S - 0.2, 3);
+      _look.sub(_tm.copy(EYES).multiplyScalar(S)).normalize();
+      _hq.setFromUnitVectors(_v.set(0, 0, 1), _look);
+      _e.setFromQuaternion(_hq, 'YXZ');
+      _hq.setFromEuler(_e.set(THREE.MathUtils.clamp(_e.x, -0.7, 0.6) + 0.05 * breathe * idleK, THREE.MathUtils.clamp(_e.y, -1.1, 1.1), 0, 'YXZ'));
+    }
+    if (!inp.skip?.includes('head')) setModelQ(headNode, _rq.copy(_hq).multiply(R(headNode).q));
+
+    // hands and feet
+    if (inp.mode === 'player') {
+      if (state === 'air') hangLimbs(vel);
+      else stepGait(dt, vel, { use: ['l', 'r'], groups: [['l'], ['r']], dur: 0.28, footLift: 0.12, min: 0.18 });
+    } else if (state === 'run') {
+      // bounding on its knuckles: both hands reach and push, then both feet land
+      stepGait(dt, vel, { use: ['L', 'R', 'l', 'r'], groups: [['L', 'R'], ['l', 'r']], dur: 0.17, handLift: 0.32, footLift: 0.12, min: 0.2 });
+    } else if (state !== 'attack' || true) {
+      stepGait(dt, vel, { use: ['L', 'R', 'l', 'r'], groups: [['L', 'r'], ['R', 'l']], dur: 0.32, handLift: 0.18, footLift: 0.1, min: 0.16 });
+    }
+    for (const s of ['L', 'R']) {
+      const A = arms[s], pole = s === 'L' ? _poleL : _poleR;
+      let world = null, dir = _handDown;
+      if (inp.mode === 'player') { world = inp.hands?.[s] ?? null; dir = _handFwd; }
+      else if (state === 'attack' && inp.attack?.side === s) {
+        // swipe: claws up and back, then down across what it hits
+        const k = inp.attack.t, up = Math.sin(Math.min(1, k / 0.45) * Math.PI / 2), down = Math.max(0, (k - 0.45) / 0.55);
+        _v.set(A.sign * 0.24, 0.42 - 0.38 * down, 0.05 + 0.4 * down).multiplyScalar(S);
+        _v.y += -0.1 * S * (1 - up);
+        world = root.localToWorld(_v.clone());
+        dir = _hd.set(0, -0.2 - 0.8 * down, 1);
+      } else if (byK[s].plant || byK[s].sw) {
+        world = _v3.copy(byK[s].cur);
+        world.y += WRIST_UP * S;
+        dir = byK[s].sw ? _handFwd : _handDown;
+      }
+      if (!world) { world = _v3.copy(HOME[s]).multiplyScalar(S); world.y = 0.15 * S; root.localToWorld(world); }
+      if (!inp.skip?.includes('arms')) poseArm(A, body.worldToLocal(_v2.copy(world)), dir, pole);
+    }
+    for (const k of ['l', 'r']) {
+      const l = byK[k];
+      _v2.copy(l.plant || l.sw ? l.cur : _v.copy(HOME[k]).multiplyScalar(S).add(V(0, -0.05, 0)).applyQuaternion(root.quaternion).add(root.position));
+      if (!inp.skip?.includes('legs')) poseLeg(legs[k], body.worldToLocal(_v2));
+    }
+    model.updateMatrixWorld(true);
+    prevPos.copy(root.position);
+    hasPrev = true;
+  }
+  function eyeWorld(out) { return body.localToWorld(out.copy(EYES)); }
+  function clawWorld(s, out) { return modelP(arms[s].mid, out).applyMatrix4(body.matrixWorld); }
+  function teleport() { for (const l of limbs) { l.plant = null; l.sw = null; } hasPrev = false; }
+  function dispose() { root.removeFromParent(); model.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.dispose(); }); }
+  return { root, model, pose, setFirstPerson, eyeWorld, clawWorld, teleport, dispose, vel, limbs, get firstPerson() { return firstPerson; } };
+}

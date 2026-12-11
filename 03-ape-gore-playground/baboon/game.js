@@ -1,0 +1,625 @@
+// The baboon game, on the baboon map (map.js) with the baboon monster (monster.js).
+//
+// Alone in the map (offline, or the only ape in your room): the baboon is the computer. It breathes in
+// the dark, wanders, and when it finds you it runs at you on its knuckles, leaving bloody hand prints,
+// and rips you apart. You come back at the spawn a few seconds later.
+//
+// Two to twenty apes in the room: a game runs by itself. A wheel at the spawn spins and picks one ape to
+// be the baboon. That ape becomes the monster (bigger, longer arms, a giant's eyes) in its den at the far
+// end, and everyone else runs. Only the baboon can rip anything apart: grab an ape and it is torn apart
+// there (grab the head: off it comes; a hand: the arm; the body: in half). Torn apes come back as
+// see-through ghosts until the next round. The baboon wins when every ape is torn apart; the apes win
+// if anyone is still whole after three minutes. Then the wheel spins again.
+//
+// The room's master client keeps the clock and the rules and sends the state to everyone; the baboon's
+// own game decides when its grab catches someone and tells everyone (net/net.js carries the messages).
+import * as THREE from 'three';
+import { loadBaboonKit, createBaboon, BABOON_EYE_HEIGHT } from './monster.js';
+import { buildBaboonMap } from './map.js';
+import { COATS } from '../net/remote-apes.js';
+
+const ROUND_TIME = 180, SPIN_TIME = 7, WAIT_TIME = 5, END_TIME = 7;   // s
+const BABOON_SCALE_PLAYER = 1.6;   // the baboon player's hands and eyes are this much bigger (long arms, a giant)
+const KILL_REACH = 0.3;            // m from the baboon's hand to a part of an ape
+const AI = { seeRange: 18, chaseSpeed: 4.6, walkSpeed: 1.5, reach: 1.5, hitReach: 2.0, attackTime: 0.65, radius: 0.5 };
+const PLAYER_COLOR_FALLBACK = 0x5a7ec0;
+
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+const ease = (k) => 1 - (1 - k) ** 3;
+
+export async function createBaboonGame(G) {
+  const kit = await loadBaboonKit('assets/baboon.glb');
+  const map = buildBaboonMap(G.scene);
+  const coatOf = (nr) => COATS[(nr - 1) % COATS.length];
+  const myNr = () => G.NET.roster?.()?.me ?? 0;
+
+  // ---------- sound: loud, far-reaching, made from noise (no files) ----------
+  const ctx = G.listener.context;
+  const buf = (sec, fn) => {
+    const b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * sec), ctx.sampleRate), d = b.getChannelData(0);
+    let lp = 0, lp2 = 0;
+    for (let i = 0; i < d.length; i++) { const t = i / ctx.sampleRate, n = Math.random() * 2 - 1; lp += (n - lp) * 0.05; lp2 += (n - lp2) * 0.3; d[i] = fn(t, n, lp, lp2); }
+    return b;
+  };
+  const SND = {
+    // a heavy stomp: a low boom that drops in pitch, a crunch on top
+    stomp: buf(0.7, (t, n, lp, lp2) => Math.sin(2 * Math.PI * (48 - 20 * t) * t) * Math.exp(-t * 6) * 1.0 + lp * 3 * Math.exp(-t * 18) + lp2 * 0.5 * Math.exp(-t * 40)),
+    knuckle: buf(0.35, (t, n, lp, lp2) => Math.sin(2 * Math.PI * 70 * t) * Math.exp(-t * 14) * 0.8 + lp2 * 0.9 * Math.exp(-t * 26) + lp * 1.5 * Math.exp(-t * 10) * (Math.sin(t * 90) > 0 ? 1 : 0.4)),
+    roar: buf(2.2, (t, n, lp, lp2) => { const env = Math.min(1, t * 4) * Math.exp(-Math.max(0, t - 0.6) * 2.2); const f = 85 + 25 * Math.sin(t * 7) - 20 * t;
+      return env * (0.6 * Math.sign(Math.sin(2 * Math.PI * f * t)) * 0.4 + 0.5 * Math.sin(2 * Math.PI * f * 2.01 * t) + lp2 * 1.4 + lp * 2); }),
+    breath: buf(1.6, (t, n, lp, lp2) => { const env = Math.sin(Math.PI * Math.min(1, t / 1.5)) ** 2; return env * (lp * 3.5 + lp2 * 0.35 + 0.25 * Math.sin(2 * Math.PI * 55 * t) * (0.5 + 0.5 * Math.sin(t * 30))); }),
+    tick: buf(0.05, (t) => Math.sin(2 * Math.PI * 1600 * t) * Math.exp(-t * 90) * 0.6),
+    sting: buf(1.6, (t, n, lp) => (Math.sin(2 * Math.PI * 110 * t) + Math.sin(2 * Math.PI * 116.5 * t) + 0.6 * Math.sin(2 * Math.PI * 55 * t)) * Math.exp(-t * 1.6) * 0.35 + lp * Math.exp(-t * 3)),
+  };
+  const pool = [];
+  for (let i = 0; i < 8; i++) {
+    const a = new THREE.PositionalAudio(G.listener);
+    a.setRefDistance(5);   // very loud: full volume within 5 m, still heard across the map
+    a.setRolloffFactor(0.9);
+    a.setMaxDistance(90);
+    G.scene.add(a);
+    pool.push(a);
+  }
+  let poolNext = 0;
+  function sound(name, pos, vol = 1, rate = 1) {
+    if (ctx.state !== 'running') return;
+    const a = pool[poolNext];
+    poolNext = (poolNext + 1) % pool.length;
+    if (a.isPlaying) a.stop();
+    a.position.copy(pos);
+    a.updateMatrixWorld();
+    a.setBuffer(SND[name]);
+    a.setPlaybackRate(rate * (0.9 + Math.random() * 0.2));
+    a.setVolume(vol);
+    a.play();
+  }
+
+  // ---------- the monster: footsteps, hand prints, a trail of blood ----------
+  function onPlant(kind, pos, speed, limb, m) {
+    if (kind === 'foot') { sound('stomp', pos, 3.2, 0.9); return; }
+    sound('knuckle', pos, 2.2);
+    if (speed > 0.6 || m?.bloody) {
+      G.addDecal(pos.x, pos.y, pos.z, 0.13 + Math.random() * 0.06, { angle: Math.random() * 6 });   // a bloody hand print
+      if (speed > 2.5) G.addDecal(pos.x - Math.random() * 0.3, pos.y, pos.z - Math.random() * 0.3, 0.2, { stretch: 2.2, angle: Math.atan2(m?.vel?.x ?? 0, m?.vel?.z ?? 1), grow: 0.4 });
+      G.emitBlood(_v.copy(pos).setY(pos.y + 0.15), _v2.set(0, 1, 0), 3, 0.8, 0.6);
+    }
+  }
+  function makeMonster() {
+    const m = createBaboon(kit, { groundAt: map.groundAt, onPlant: (k, p, s, l) => onPlant(k, p, s, l, m) });
+    m.bloody = true;
+    m.dripT = 0;
+    map.group.add(m.root);
+    return m;
+  }
+  // blood drips off its claws and mouth while it moves
+  function drip(m, dt) {
+    const sp = Math.hypot(m.vel.x, m.vel.z);
+    m.dripT -= dt * (0.6 + sp);
+    if (m.dripT > 0) return;
+    m.dripT = 0.35 + Math.random() * 0.4;
+    m.clawWorld(Math.random() < 0.5 ? 'L' : 'R', _v);
+    G.emitBlood(_v, _v2.set(0, -1, 0), 2, 0.3, 0.3);
+    if (Math.random() < 0.5) { const g = map.groundAt(_v.x, _v.z, _v.y); G.addDecal(_v.x, g, _v.z, 0.05 + Math.random() * 0.05); }
+  }
+
+  // ---------- the wheel ----------
+  const wheel = new THREE.Group();
+  wheel.position.copy(map.wheel);
+  map.group.add(wheel);
+  const wm = map.MAT;
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.3, 0.18), wm.metal);
+  post.position.set(0, 1.15, -0.1);
+  wheel.add(post);
+  const wheelCanvas = document.createElement('canvas');
+  wheelCanvas.width = wheelCanvas.height = 512;
+  const wheelTex = new THREE.CanvasTexture(wheelCanvas);
+  wheelTex.colorSpace = THREE.SRGBColorSpace;
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(1.25, 48), new THREE.MeshBasicMaterial({ map: wheelTex }));
+  disc.position.set(0, 2.4, 0);
+  wheel.add(disc);
+  const pointer = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.3, 3), new THREE.MeshBasicMaterial({ color: 0xffe0a0 }));
+  pointer.position.set(0, 3.75, 0.02);
+  pointer.rotation.z = Math.PI;
+  wheel.add(pointer);
+  const wheelLabel = (nr) => (nr === myNr() ? 'YOU' : `APE ${nr}`);
+  function drawWheel(order) {
+    const c = wheelCanvas.getContext('2d'), n = Math.max(1, order.length);
+    c.clearRect(0, 0, 512, 512);
+    c.fillStyle = '#111'; c.beginPath(); c.arc(256, 256, 255, 0, Math.PI * 2); c.fill();
+    if (!order.length) {
+      c.fillStyle = '#c8b090'; c.font = 'bold 44px monospace'; c.textAlign = 'center';
+      c.fillText('BABOON', 256, 240); c.fillText('WHEEL', 256, 300);
+    }
+    order.forEach((nr, i) => {
+      // segment i is centred at (i + 0.5) / n of a turn clockwise from the top
+      const a0 = -Math.PI / 2 + (i / n) * Math.PI * 2, a1 = a0 + Math.PI * 2 / n, am = (a0 + a1) / 2;
+      c.fillStyle = '#' + new THREE.Color(coatOf(nr)).multiplyScalar(i % 2 ? 0.75 : 1).getHexString();
+      c.beginPath(); c.moveTo(256, 256); c.arc(256, 256, 250, a0, a1); c.closePath(); c.fill();
+      c.save(); c.translate(256, 256); c.rotate(am);
+      c.fillStyle = '#fff'; c.font = `bold ${n > 10 ? 22 : 30}px monospace`; c.textAlign = 'right';
+      c.fillText(wheelLabel(nr), 236, 10);
+      c.restore();
+    });
+    c.fillStyle = '#2a1a10'; c.beginPath(); c.arc(256, 256, 28, 0, Math.PI * 2); c.fill();
+    wheelTex.needsUpdate = true;
+  }
+  drawWheel([]);
+  let wheelTicks = -1;
+  function spinWheel(order, pick, t) {   // t: seconds since the spin started
+    const n = Math.max(1, order.length), i = Math.max(0, order.indexOf(pick));
+    const final = ((i + 0.5) / n) * Math.PI * 2 + Math.PI * 2 * 6;
+    const k = Math.min(1, t / (SPIN_TIME - 1.5));
+    disc.rotation.z = final * ease(k);
+    const ticks = Math.floor((disc.rotation.z / (Math.PI * 2)) * n);
+    if (ticks !== wheelTicks && k < 1) { wheelTicks = ticks; sound('tick', disc.getWorldPosition(_v), 1.2); }
+  }
+
+  // ---------- the score board ----------
+  const boardCanvas = document.createElement('canvas');
+  boardCanvas.width = 512; boardCanvas.height = 320;
+  const boardTex = new THREE.CanvasTexture(boardCanvas);
+  boardTex.colorSpace = THREE.SRGBColorSpace;
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.0), new THREE.MeshBasicMaterial({ map: boardTex }));
+  board.position.copy(map.board).add(_v.set(0, 1.6, 0));
+  board.rotation.y = -0.5;
+  map.group.add(board);
+  const boardPost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.2, 0.12), wm.metal);
+  boardPost.position.copy(map.board).add(_v.set(0, 0.6, 0));
+  map.group.add(boardPost);
+  function drawBoard() {
+    const c = boardCanvas.getContext('2d');
+    c.fillStyle = '#0b0606'; c.fillRect(0, 0, 512, 320);
+    c.strokeStyle = '#5a1010'; c.lineWidth = 8; c.strokeRect(4, 4, 504, 312);
+    c.fillStyle = '#ff5030'; c.font = 'bold 44px monospace'; c.textAlign = 'center';
+    c.fillText('BABOON', 256, 58);
+    c.font = 'bold 28px monospace'; c.fillStyle = '#e8d0b0';
+    const r = roster(), n = r ? r.players.length : 1;
+    const lines = [];
+    if (game.ph === 'solo') lines.push('ALONE. IT IS HUNTING YOU', `NEED 2-20 APES FOR A GAME`);
+    else if (game.ph === 'wait') lines.push(`${n} APES HERE`, `WHEEL SPINS IN ${Math.ceil(game.tLeft)}`);
+    else if (game.ph === 'spin') lines.push('SPINNING THE WHEEL...');
+    else if (game.ph === 'round') {
+      const alive = game.order.filter((nr) => nr !== game.pick && !game.dead.has(nr) && r?.players.includes(nr)).length;
+      lines.push(`BABOON: ${wheelLabel(game.pick)}`, `${alive} APES STILL WHOLE`, `TIME ${Math.floor(game.tLeft / 60)}:${String(Math.floor(game.tLeft % 60)).padStart(2, '0')}`);
+    } else if (game.ph === 'end') lines.push(game.win === 'baboon' ? 'THE BABOON WINS' : 'THE APES SURVIVED', `NEXT SPIN IN ${Math.ceil(game.tLeft)}`);
+    lines.forEach((l, i) => c.fillText(l, 256, 130 + i * 52));
+    c.font = '18px monospace'; c.fillStyle = '#8a7060';
+    c.fillText('A: FLASHLIGHT   ONLY THE BABOON CAN RIP', 256, 296);
+    boardTex.needsUpdate = true;
+  }
+
+  // ---------- a message in front of your eyes ----------
+  const bannerCanvas = document.createElement('canvas');
+  bannerCanvas.width = 1024; bannerCanvas.height = 192;
+  const bannerTex = new THREE.CanvasTexture(bannerCanvas);
+  bannerTex.colorSpace = THREE.SRGBColorSpace;
+  const banner = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.169), new THREE.MeshBasicMaterial({ map: bannerTex, transparent: true, depthTest: false, depthWrite: false }));
+  banner.position.set(0, -0.08, -1.1);
+  banner.renderOrder = 999;
+  banner.visible = false;
+  G.camera.add(banner);
+  let bannerT = 0;
+  function say(text, sub = '', secs = 3.5, color = '#ff4a30') {
+    const c = bannerCanvas.getContext('2d');
+    c.clearRect(0, 0, 1024, 192);
+    c.fillStyle = 'rgba(8,4,4,0.72)'; c.beginPath(); c.roundRect(8, 8, 1008, 176, 40); c.fill();
+    c.textAlign = 'center'; c.fillStyle = color; c.font = 'bold 64px monospace';
+    c.fillText(text, 512, sub ? 92 : 118);
+    if (sub) { c.fillStyle = '#e8d8c8'; c.font = 'bold 36px monospace'; c.fillText(sub, 512, 150); }
+    bannerTex.needsUpdate = true;
+    banner.visible = true;
+    banner.material.opacity = 1;
+    bannerT = secs;
+  }
+  // a red flash when you are torn apart
+  const redOut = new THREE.Mesh(new THREE.SphereGeometry(0.25, 12, 8), new THREE.MeshBasicMaterial({ color: 0x8a0000, transparent: true, opacity: 0, side: THREE.BackSide, depthTest: false, depthWrite: false }));
+  redOut.renderOrder = 998;
+  redOut.visible = false;
+  G.camera.add(redOut);
+
+  // ---------- game state ----------
+  const game = { ph: 'solo', tLeft: 0, order: [], pick: 0, dead: new Set(), win: null, seq: 0, spinT: 0 };
+  let active = false, iAmBaboon = false, myDead = false, deadT = 0, killN = 0, boardT = 0, syncT = 0;
+  const roster = () => G.NET.roster?.() ?? null;
+  const online = () => { const r = roster(); return !!r && r.players.length >= 2; };
+  const isMaster = () => { const r = roster(); return !!r && r.master === r.me; };
+
+  function stateMsg() { return { k: 'st', ph: game.ph, t: Math.round(game.tLeft * 10) / 10, o: game.order, p: game.pick, d: [...game.dead], w: game.win, s: game.seq }; }
+  function broadcast() { G.NET.sendGame?.(stateMsg()); }
+  function setPhase(ph, t, extra = {}) {
+    const was = game.ph;
+    Object.assign(game, { ph, tLeft: t, seq: game.seq + 1 }, extra);
+    onPhase(was);
+    if (isMaster()) broadcast();
+  }
+  // what changes for you when the phase changes
+  function onPhase(was) {
+    boardT = 0;
+    const me = myNr();
+    if (game.ph === 'spin') { game.spinT = SPIN_TIME - game.tLeft; wheelTicks = -1; drawWheel(game.order); if (was !== 'spin') say('SPINNING THE WHEEL', 'WHO WILL BE THE BABOON?', 3, '#ffd080'); }
+    if (game.ph === 'round' && was !== 'round') {
+      G.clearBodies();
+      myDead = false;
+      setGhost(false);
+      if (game.pick === me) {
+        becomeBaboon(true);
+        G.teleport(map.den, map.denYaw);
+        say('YOU ARE THE BABOON', 'GRAB THE APES AND RIP THEM APART', 5);
+      } else {
+        becomeBaboon(false);
+        G.teleport(_v.copy(map.spawn).add(_v2.set(((me * 7) % 9 - 4) * 0.5, 0, ((me * 3) % 5 - 2) * 0.5)), map.spawnYaw);
+        say(`${wheelLabel(game.pick)} IS THE BABOON`, 'RUN. HIDE. DON\'T GET GRABBED', 5);
+      }
+      sound('sting', G.camera.getWorldPosition(_v), 1.5);
+    }
+    if (game.ph === 'end' && was === 'round') {
+      const won = (game.win === 'baboon') === iAmBaboon;
+      say(game.win === 'baboon' ? 'THE BABOON WINS' : 'THE APES SURVIVED', won ? 'YOU WIN' : 'YOU LOSE', 5, won ? '#80ff90' : '#ff4a30');
+      becomeBaboon(false);
+      if (!myDead || deadT > 3) { myDead = false; setGhost(false); }   // just killed: the death plays out first (stepDeath)
+    }
+    if ((game.ph === 'wait' || game.ph === 'solo') && iAmBaboon) becomeBaboon(false);
+    if (game.ph === 'solo' && was !== 'solo') { myDead = false; setGhost(false); say('YOU ARE ALONE', 'IT IS HUNTING YOU. PRESS A FOR LIGHT', 5); }
+    if (game.ph !== 'round') for (const nr of lookedAt) G.NET.setRemoteLook?.(nr, {});
+  }
+  function onMessage(d, from) {
+    if (!active) return;
+    if (d.k === 'st') {
+      const r = roster();
+      if (r && from !== r.master && from !== undefined) return;   // only the master's word counts
+      const was = game.ph;
+      const changed = was !== d.ph || game.pick !== d.p;
+      Object.assign(game, { ph: d.ph, tLeft: d.t, order: d.o || [], pick: d.p, dead: new Set(d.d || []), win: d.w, seq: d.s });
+      if (changed) onPhase(changed && was === d.ph ? 'x' : was);
+      if (game.dead.has(myNr()) && !myDead && game.ph === 'round') die(null);
+      boardT = 0;
+    } else if (d.k === 'kill') {
+      applyKill(d, from);
+    }
+  }
+
+  // ---------- the rules, on the master ----------
+  let lastKillT = 0;
+  function stepRules(dt) {
+    const r = roster();
+    if (!r || r.players.length < 2) {
+      if (game.ph !== 'solo') setPhase('solo', 0, { order: [], pick: 0, dead: new Set(), win: null });
+      return;
+    }
+    if (game.ph === 'solo') { setPhase('wait', WAIT_TIME, { order: [], pick: 0, dead: new Set(), win: null }); return; }
+    if (!isMaster()) return;
+    game.tLeft -= dt;
+    syncT += dt;
+    if (syncT > 3) { syncT = 0; broadcast(); }
+    if (game.ph === 'wait' && game.tLeft <= 0) {
+      const order = r.players.slice(0, 20).sort((a, b) => a - b);
+      setPhase('spin', SPIN_TIME, { order, pick: order[(Math.random() * order.length) | 0], dead: new Set(), win: null });
+    } else if (game.ph === 'spin' && game.tLeft <= 0) {
+      setPhase('round', ROUND_TIME, { dead: new Set(), win: null });
+    } else if (game.ph === 'round') {
+      const runners = r.players.filter((nr) => nr !== game.pick && game.order.includes(nr));
+      const lateJoiners = r.players.filter((nr) => !game.order.includes(nr));
+      if (lateJoiners.length) { game.order.push(...lateJoiners); broadcast(); }
+      const alive = r.players.filter((nr) => nr !== game.pick && !game.dead.has(nr));
+      if (alive.length) lastKillT = 0;
+      if (!r.players.includes(game.pick)) setPhase('end', END_TIME, { win: 'apes' });            // the baboon left
+      else if (!alive.length && runners.length + lateJoiners.length) {   // a moment to see the last kill first
+        lastKillT += dt;
+        if (lastKillT > 2.5) setPhase('end', END_TIME, { win: 'baboon' });
+      }
+      else if (game.tLeft <= 0) setPhase('end', END_TIME, { win: 'apes' });
+    } else if (game.ph === 'end' && game.tLeft <= 0) {
+      setPhase('wait', 2, { order: [], pick: 0, dead: new Set(), win: null });
+    }
+  }
+
+  // ---------- becoming the baboon ----------
+  let myMonster = null, myYaw = 0;
+  function becomeBaboon(on) {
+    if (on === iAmBaboon) return;
+    iAmBaboon = on;
+    if (on) {
+      myMonster = myMonster ?? makeMonster();
+      myMonster.root.visible = true;
+      myMonster.setFirstPerson(true);
+      myMonster.teleport();
+      G.setPlayerForm({ scale: BABOON_SCALE_PLAYER, height: BABOON_EYE_HEIGHT });
+      G.setPlayerLook({ visible: false });
+    } else {
+      if (myMonster) myMonster.root.visible = false;
+      G.setPlayerForm(null);
+      G.setPlayerLook({ visible: true });
+    }
+  }
+  const _eye = new THREE.Vector3(), _hq = new THREE.Quaternion(), _fw = new THREE.Vector3();
+  const handPos = { L: new THREE.Vector3(), R: new THREE.Vector3() };
+  function poseMyMonster(dt) {
+    G.camera.getWorldPosition(_eye);
+    G.camera.getWorldQuaternion(_hq);
+    _fw.set(0, 0, -1).applyQuaternion(_hq);
+    const yaw = Math.atan2(_fw.x, _fw.z);
+    const d = Math.atan2(Math.sin(yaw - myYaw), Math.cos(yaw - myYaw));
+    myYaw += Math.abs(d) > 0.7 ? d - Math.sign(d) * 0.7 : d * Math.min(1, dt * 6);
+    const hands = {};
+    for (const h of G.hands) {
+      if (!h.source) continue;
+      const s = h.handedness === 'left' ? 'L' : 'R';
+      hands[s] = handPos[s].copy(h.pos);
+    }
+    myMonster.pose({ mode: 'player', eye: _eye, headQ: _hq, yaw: myYaw, hands }, dt);
+    drip(myMonster, dt);
+  }
+  // your hands leave bloody prints where they push off, while you are the baboon
+  const anchored = new WeakMap();
+  function stepPrints() {
+    for (const h of G.hands) {
+      const was = anchored.get(h);
+      if (h.anchor && !was && h.normal?.y > 0.7) {
+        G.addDecal(h.anchor.x, h.anchor.y - 0.07, h.anchor.z, 0.16, { angle: Math.random() * 6 });
+        sound('knuckle', h.anchor, 2.5);
+      }
+      anchored.set(h, !!h.anchor);
+    }
+  }
+
+  // ---------- other players: the baboon among them, ghosts ----------
+  const remoteMonsters = new Map();   // nr -> monster
+  const lookedAt = new Set();
+  const _rh = new THREE.Vector3(), _rq = new THREE.Quaternion();
+  function stepRemotes(dt) {
+    const r = roster();
+    const want = game.ph === 'round' && game.pick && game.pick !== myNr() && r?.players.includes(game.pick) ? game.pick : 0;
+    for (const [nr, m] of remoteMonsters) if (nr !== want) { m.dispose(); remoteMonsters.delete(nr); }
+    if (r) for (const nr of r.players) {
+      if (nr === myNr()) continue;
+      const look = nr === want ? { hidden: true } : game.ph === 'round' && game.dead.has(nr) ? { ghost: true } : {};
+      G.NET.setRemoteLook?.(nr, look);
+      lookedAt.add(nr);
+    }
+    if (!want) return;
+    const p = G.NET.remote?.(want);
+    if (!p || !p.group.visible) return;
+    let m = remoteMonsters.get(want);
+    if (!m) { m = makeMonster(); remoteMonsters.set(want, m); m.yaw = 0; }
+    p.head.getWorldPosition(_rh);
+    p.head.getWorldQuaternion(_rq);
+    _fw.set(0, 0, -1).applyQuaternion(_rq);
+    const yaw = Math.atan2(_fw.x, _fw.z), d = Math.atan2(Math.sin(yaw - m.yaw), Math.cos(yaw - m.yaw));
+    m.yaw += Math.abs(d) > 0.7 ? d - Math.sign(d) * 0.7 : d * Math.min(1, dt * 6);
+    m.pose({ mode: 'player', eye: _rh, headQ: _rq, yaw: m.yaw, hands: p.hands || {} }, dt);
+    drip(m, dt);
+  }
+
+  // ---------- tearing apes apart ----------
+  // the parts of the dummy ape that come apart for what was grabbed
+  const TEARS = { head: ['head_L', 'torso_L'], L: ['upperarm_L', 'torso_L'], R: ['upperarm_R', 'torso_R'], body: ['torso_L', 'torso_R'] };
+  function makeCorpse(id, pos, yaw, color, tear) {
+    const g = map.groundAt(pos.x, pos.z, pos.y);
+    const b = G.spawnApe(pos.x, g, pos.z, id, { yaw, color });
+    b.pinned = false;
+    b.sleeping = false;
+    const [a, c] = TEARS[tear] || TEARS.body;
+    const pA = b.pieces.find((p) => p.name === a), pB = b.pieces.find((p) => p.name === c);
+    G.ripApe(b, null, null, pA, pB, { remote: true });
+    // a big spray: it was alive a moment ago
+    pA.node.getWorldPosition(_v);
+    G.emitBlood(_v, _v2.set(0, 1, 0), 40, 3.2, 1.2);
+    G.addDecal(pos.x, g, pos.z, 0.6, { grow: 1.5 });
+    sound('roar', _v, 2.4, 1.1);
+    return { part: G.bodies.find((x) => x.pieces?.includes(pA)), pA };
+  }
+  // you are the baboon and you grabbed: is there an ape in your hand?
+  function onGrab(h) {
+    if (!active || !iAmBaboon || game.ph !== 'round') return false;
+    const r = roster();
+    if (!r) return false;
+    let best = null, bestD = KILL_REACH;
+    for (const nr of r.players) {
+      if (nr === myNr() || game.dead.has(nr)) continue;
+      const p = G.NET.remote?.(nr);
+      if (!p || !p.group.visible) continue;
+      p.head.getWorldPosition(_rh);
+      const parts = [['head', _rh.clone()], ['body', _rh.clone().add(_v.set(0, -0.35, 0))], ['body', _rh.clone().add(_v.set(0, -0.6, 0))]];
+      if (p.hands?.L) parts.push(['L', p.hands.L]);
+      if (p.hands?.R) parts.push(['R', p.hands.R]);
+      for (const [tear, at] of parts) { const d = at.distanceTo(h.pos) - (tear === 'body' ? 0.18 : 0); if (d < bestD) { bestD = d; best = { nr, tear, p }; } }
+    }
+    if (!best) return false;
+    const p = best.p;
+    p.head.getWorldPosition(_rh);
+    p.head.getWorldQuaternion(_rq);
+    _fw.set(0, 0, -1).applyQuaternion(_rq);
+    const yaw = Math.atan2(_fw.x, _fw.z);   // the dummy ape faces +z, turned to where the player faced
+    const id = 100000 + myNr() * 1000 + (killN++ % 1000);
+    const msg = { k: 'kill', v: best.nr, id, tear: best.tear, x: _rh.x, y: _rh.y, z: _rh.z, yaw };
+    const { part, pA } = makeCorpse(id, _rh, yaw, coatOf(best.nr), best.tear);
+    if (part) { h.piece = pA; G.attachHand(part, h); }
+    G.pulse(h, 1, 200);
+    game.dead.add(best.nr);
+    G.NET.sendGame?.(msg);
+    if (isMaster()) broadcast();
+    say(`YOU RIPPED ${wheelLabel(best.nr)} APART`, '', 2.5, '#ff8060');
+    return true;
+  }
+  function applyKill(d, from) {
+    if (d.v === myNr()) {
+      makeCorpse(d.id, _v.set(d.x, d.y, d.z), d.yaw, G.myColor, d.tear);
+      game.dead.add(d.v);
+      die(from);
+    } else {
+      makeCorpse(d.id, _v.set(d.x, d.y, d.z), d.yaw, coatOf(d.v), d.tear);
+      game.dead.add(d.v);
+      say(`${wheelLabel(d.v)} GOT RIPPED APART`, '', 2.5, '#ff8060');
+    }
+    if (isMaster()) broadcast();
+  }
+  function setGhost(on) { G.setPlayerLook({ visible: !iAmBaboon, ghost: on }); }
+  function die(by) {
+    myDead = true;
+    deadT = 0;
+    G.setPlayerLook({ visible: false });
+    redOut.visible = true;
+    redOut.material.opacity = 0.85;
+    for (const h of G.hands) G.pulse(h, 1, 400);
+    say('YOU GOT RIPPED APART', game.ph === 'round' ? 'YOU ARE A GHOST TILL THE NEXT ROUND' : 'IT WILL COME BACK FOR YOU', 4);
+  }
+  function stepDeath(dt) {
+    if (!myDead && !redOut.visible) return;
+    deadT += dt;
+    redOut.material.opacity = Math.max(0, 0.85 - deadT * 0.3);
+    if (redOut.material.opacity <= 0) redOut.visible = false;
+    if (myDead && deadT > 3 && deadT - dt <= 3) {
+      G.teleport(map.spawn, map.spawnYaw);
+      if (game.ph === 'round') setGhost(true);
+      else { myDead = false; setGhost(false); }
+    }
+  }
+
+  // ---------- the baboon on its own: hunts you when you are alone ----------
+  const ai = { m: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, state: 'idle', t: 0, attack: null, to: new THREE.Vector3(), stuck: 0, side: 1, roarT: 0, breathT: 0, last: new THREE.Vector3() };
+  function aiReset() {
+    ai.m = ai.m ?? makeMonster();
+    ai.m.root.visible = true;
+    ai.pos.copy(map.den);
+    ai.vel.set(0, 0, 0);
+    ai.yaw = map.denYaw;
+    ai.state = 'idle';
+    ai.t = 0;
+    ai.m.teleport();
+  }
+  function aiHide() { if (ai.m) ai.m.root.visible = false; }
+  function aiPick() {   // somewhere to wander to
+    for (let i = 0; i < 20; i++) {
+      ai.to.set((Math.random() - 0.5) * map.half * 1.6, 0, (Math.random() - 0.5) * map.half * 1.6);
+      if (map.groundAt(ai.to.x, ai.to.z, 0.7) <= 0.05) return;
+    }
+  }
+  function aiMove(dir, speed, dt) {
+    _v.copy(dir).setY(0);
+    if (_v.lengthSq() > 1e-6) _v.normalize().multiplyScalar(speed);
+    ai.vel.x += (_v.x - ai.vel.x) * Math.min(1, dt * 5);
+    ai.vel.z += (_v.z - ai.vel.z) * Math.min(1, dt * 5);
+    ai.pos.x += ai.vel.x * dt;
+    ai.pos.z += ai.vel.z * dt;
+    // walls: anything taller than a step pushes it out, round its body
+    for (const c of map.colliders) {
+      if (c.max.y <= ai.pos.y + 0.7 || c.min.y > ai.pos.y + 1.5) continue;
+      const nx = Math.max(c.min.x, Math.min(ai.pos.x, c.max.x)), nz = Math.max(c.min.z, Math.min(ai.pos.z, c.max.z));
+      const dx = ai.pos.x - nx, dz = ai.pos.z - nz, d = Math.hypot(dx, dz);
+      if (d >= AI.radius) continue;
+      if (d < 1e-4) { ai.pos.x += AI.radius; continue; }
+      ai.pos.x += (dx / d) * (AI.radius - d);
+      ai.pos.z += (dz / d) * (AI.radius - d);
+    }
+    const g = map.groundAt(ai.pos.x, ai.pos.z, ai.pos.y + 0.7);
+    if (g > ai.pos.y) ai.pos.y = Math.min(g, ai.pos.y + dt * 4);
+    else { ai.vel.y -= 14 * dt; ai.pos.y = Math.max(g, ai.pos.y + ai.vel.y * dt); if (ai.pos.y === g) ai.vel.y = 0; }
+    if (Math.hypot(ai.vel.x, ai.vel.z) > 0.3) {
+      const yaw = Math.atan2(ai.vel.x, ai.vel.z), d = Math.atan2(Math.sin(yaw - ai.yaw), Math.cos(yaw - ai.yaw));
+      ai.yaw += d * Math.min(1, dt * 7);
+    }
+  }
+  const _me = new THREE.Vector3();
+  function stepAI(dt) {
+    if (!ai.m || !ai.m.root.visible) aiReset();
+    ai.t += dt;
+    G.camera.getWorldPosition(_me);
+    const dx = _me.x - ai.pos.x, dz = _me.z - ai.pos.z, dist = Math.hypot(dx, dz), dy = _me.y - ai.pos.y;
+    const canSee = !myDead && dist < AI.seeRange;
+    ai.roarT -= dt;
+    if (ai.state === 'idle') {
+      aiMove(_v2.set(0, 0, 0), 0, dt);
+      ai.breathT -= dt;
+      if (ai.breathT <= 0) { ai.breathT = 3; sound('breath', ai.m.eyeWorld(_v), 1.6, 0.8); }
+      if (canSee) { ai.state = 'run'; ai.t = 0; }
+      else if (ai.t > 3 + Math.random()) { ai.state = 'walk'; ai.t = 0; aiPick(); }
+    } else if (ai.state === 'walk') {
+      aiMove(_v2.subVectors(ai.to, ai.pos), AI.walkSpeed, dt);
+      if (canSee) { ai.state = 'run'; ai.t = 0; }
+      else if (ai.pos.distanceTo(_v2.copy(ai.to).setY(ai.pos.y)) < 1 || ai.t > 15) { ai.state = 'idle'; ai.t = 0; }
+    } else if (ai.state === 'run') {
+      if (ai.roarT <= 0) { ai.roarT = 7; sound('roar', ai.m.eyeWorld(_v), 3); }
+      // stuck behind something: go round it for a moment
+      if (ai.t > 1) { if (ai.last.distanceTo(ai.pos) < 0.8) { ai.stuck = 1; ai.side = -ai.side; } ai.last.copy(ai.pos); ai.t = 0; }
+      _v2.set(dx, 0, dz);
+      if (ai.stuck > 0) { ai.stuck -= dt; _v2.set(-dz * ai.side, 0, dx * ai.side); }
+      aiMove(_v2, dist < 3 ? AI.chaseSpeed * 0.7 : AI.chaseSpeed, dt);
+      if (myDead || dist > AI.seeRange * 1.4) { ai.state = 'walk'; ai.t = 0; aiPick(); }
+      else if (dist < AI.reach && dy > -0.8 && dy < 1.9) { ai.state = 'attack'; ai.attack = { side: Math.random() < 0.5 ? 'L' : 'R', t: 0 }; sound('roar', ai.m.eyeWorld(_v), 3, 1.2); }
+    } else if (ai.state === 'attack') {
+      aiMove(_v2.set(dx, 0, dz), 1.2, dt);
+      const k0 = ai.attack.t;
+      ai.attack.t = Math.min(1, ai.attack.t + dt / AI.attackTime);
+      if (k0 < 0.6 && ai.attack.t >= 0.6 && !myDead && dist < AI.hitReach && dy > -0.8 && dy < 2.1) aiKill();
+      if (ai.attack.t >= 1) { ai.state = myDead ? 'feast' : 'run'; ai.t = 0; }
+    } else if (ai.state === 'feast') {
+      aiMove(_v2.set(0, 0, 0), 0, dt);
+      ai.breathT -= dt;
+      if (ai.breathT <= 0) { ai.breathT = 2; sound('breath', ai.m.eyeWorld(_v), 2, 0.7); }
+      if (ai.t > 5) { ai.state = 'walk'; ai.t = 0; aiPick(); }
+    }
+    ai.m.root.position.copy(ai.pos);
+    ai.m.root.rotation.set(0, ai.yaw, 0);
+    ai.m.pose({ mode: 'ai', state: ai.state === 'feast' ? 'feast' : ai.state, look: ai.state === 'idle' || ai.state === 'walk' ? null : _me, attack: ai.attack }, dt);
+    if (ai.state !== 'idle') drip(ai.m, dt);
+  }
+  function aiKill() {
+    G.camera.getWorldPosition(_me);
+    const toMe = Math.atan2(_me.x - ai.pos.x, _me.z - ai.pos.z);
+    const tear = ['head', 'L', 'R', 'body'][(Math.random() * 4) | 0];
+    makeCorpse(200000 + (killN++ % 1000), _me, toMe, G.myColor, tear);
+    die(null);
+  }
+
+  // ---------- enter, leave, every frame ----------
+  function enter() {
+    active = true;
+    lastWall = 0;
+    map.group.visible = true;
+    game.ph = 'solo'; game.seq = 0; game.dead.clear(); game.order = []; game.pick = 0;
+    myDead = false;
+    iAmBaboon = false;
+    aiReset();
+    say('THE BABOON MAP', 'IT HUNTS IN THE DARK. PRESS A FOR LIGHT', 5);
+    drawBoard();
+  }
+  function leave() {
+    active = false;
+    becomeBaboon(false);
+    setGhost(false);
+    map.group.visible = false;
+    aiHide();
+    for (const m of remoteMonsters.values()) m.dispose();
+    remoteMonsters.clear();
+    for (const nr of lookedAt) G.NET.setRemoteLook?.(nr, {});
+    lookedAt.clear();
+    banner.visible = false;
+    redOut.visible = false;
+  }
+  // The game's clocks (wait, wheel, round, death) run on wall time, so a client whose frame rate drops
+  // (the frame dt is capped at 0.05 s) stays in step with the master; movement and poses use the frame dt.
+  let lastWall = 0;
+  function step(frameDt) {
+    if (!active) return;
+    const wall = performance.now() / 1000;
+    const dt = lastWall ? Math.min(1, wall - lastWall) : frameDt;
+    lastWall = wall;
+    stepRules(dt);
+    if (!isMaster() && game.ph !== 'solo') game.tLeft = Math.max(0, game.tLeft - dt);
+    if (game.ph === 'solo') stepAI(frameDt);
+    else aiHide();
+    if (game.ph === 'spin') { game.spinT += dt; spinWheel(game.order, game.pick, game.spinT); }
+    if (iAmBaboon && myMonster) { poseMyMonster(frameDt); stepPrints(); }
+    stepRemotes(frameDt);
+    stepDeath(dt);
+    if (bannerT > 0) { bannerT -= dt; if (bannerT < 1) banner.material.opacity = Math.max(0, bannerT); if (bannerT <= 0) banner.visible = false; }
+    boardT -= dt;
+    if (boardT <= 0) { boardT = 0.5; drawBoard(); }
+  }
+  return {
+    map, enter, leave, step, onMessage, onGrab,
+    canRip: () => !active || (iAmBaboon && game.ph === 'round'),
+    get game() { return game; }, get iAmBaboon() { return iAmBaboon; }, get ai() { return ai; }, get dead() { return myDead; },
+    debug: { becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
+  };
+}

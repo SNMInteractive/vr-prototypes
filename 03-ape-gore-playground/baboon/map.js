@@ -1,0 +1,239 @@
+// The baboon map: a dead forest at night, walled in by cliffs. Bare trees with branches to climb, broken
+// walls, a shack with a flat roof, a watch tower, crates and rocks. It is dark on purpose: a dim lamp
+// at the spawn clearing (with the wheel, the score board and the way back), a red lamp in the baboon's
+// den at the far end, a little moonlight, thick black fog. Bring a flashlight (A).
+// Every collider is an axis-aligned box like the playground's, and the layout comes from a fixed seed,
+// so every player gets the same map.
+import * as THREE from 'three';
+
+export const MAP_SIZE = 60;   // m, inside the cliffs
+
+function seeded(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function noiseTexture(size, base, spots, repeat, seed) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const x = c.getContext('2d'), r = seeded(seed);
+  x.fillStyle = base; x.fillRect(0, 0, size, size);
+  for (const [color, n, rmin, rmax, alpha] of spots) {
+    x.fillStyle = color;
+    for (let i = 0; i < n; i++) {
+      x.globalAlpha = alpha * (0.4 + 0.6 * r());
+      const px = r() * size, py = r() * size, rr = rmin + r() * (rmax - rmin);
+      for (const [dx, dy] of [[0, 0], [size, 0], [-size, 0], [0, size], [0, -size]]) { x.beginPath(); x.arc(px + dx, py + dy, rr, 0, Math.PI * 2); x.fill(); }
+    }
+  }
+  x.globalAlpha = 1;
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+function streakTexture(size, base, line, seed) {   // bark / planks: vertical streaks
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const x = c.getContext('2d'), r = seeded(seed);
+  x.fillStyle = base; x.fillRect(0, 0, size, size);
+  for (let i = 0; i < 60; i++) {
+    x.strokeStyle = line; x.globalAlpha = 0.2 + 0.5 * r(); x.lineWidth = 1 + r() * 4;
+    const px = r() * size;
+    x.beginPath(); x.moveTo(px, 0); x.bezierCurveTo(px + (r() - 0.5) * 20, size / 3, px + (r() - 0.5) * 20, size * 2 / 3, px, size); x.stroke();
+  }
+  x.globalAlpha = 1;
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export function buildBaboonMap(scene) {
+  const group = new THREE.Group();
+  group.name = 'BaboonMap';
+  group.visible = false;
+  scene.add(group);
+  const colliders = [];
+  const rand = seeded(20261211);
+  const lam = (o) => new THREE.MeshLambertMaterial(o);
+  const MAT = {
+    mud: lam({ map: noiseTexture(256, '#2a241e', [['#3a3026', 220, 2, 10, 0.5], ['#15110d', 160, 3, 14, 0.6], ['#4a1a14', 12, 4, 16, 0.35]], 24, 1) }),
+    rock: lam({ map: noiseTexture(256, '#3a3a3c', [['#2a2a2c', 200, 3, 18, 0.6], ['#4c4c4e', 120, 2, 9, 0.5]], 1, 2) }),
+    bark: lam({ map: streakTexture(128, '#2e241c', '#120d09', 3) }),
+    wood: lam({ map: streakTexture(128, '#4a3624', '#241810', 4) }),
+    stone: lam({ map: noiseTexture(128, '#4a4844', [['#34322f', 120, 2, 8, 0.6], ['#5a5852', 60, 1, 4, 0.5], ['#3a1612', 6, 3, 10, 0.4]], 1, 5) }),
+    metal: lam({ color: 0x2c2c30 }),
+    bone: lam({ color: 0xcfc6b0 }),
+    blood: new THREE.MeshBasicMaterial({ color: 0x2a0203, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+  };
+  MAT.mud.map.repeat.set(24, 24);
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  // a box that you can stand on and push off (collide), or just look at
+  function box(cx, cy, cz, sx, sy, sz, mat, collide = true, uvScale = 1) {
+    const geo = uvScale === 1 ? unitBox : unitBox.clone();
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(cx, cy, cz);
+    m.scale.set(sx, sy, sz);
+    group.add(m);
+    if (collide) colliders.push({ min: new THREE.Vector3(cx - sx / 2, cy - sy / 2, cz - sz / 2), max: new THREE.Vector3(cx + sx / 2, cy + sy / 2, cz + sz / 2) });
+    return m;
+  }
+
+  const SPAWN = new THREE.Vector3(0, 0, 22), DEN = new THREE.Vector3(0, 0, -24);
+  const half = MAP_SIZE / 2;
+  // ground and cliffs
+  box(0, -0.5, 0, MAP_SIZE + 10, 1, MAP_SIZE + 10, MAT.mud);
+  for (const [x, z, sx, sz] of [[0, -half - 1, MAP_SIZE + 4, 2], [0, half + 1, MAP_SIZE + 4, 2], [-half - 1, 0, 2, MAP_SIZE + 4], [half + 1, 0, 2, MAP_SIZE + 4]]) {
+    box(x, 5, z, sx, 10, sz, MAT.rock);
+    for (let i = 0; i < 10; i++) {   // boulders along the foot of the cliffs
+      const t = (i + rand()) / 10 - 0.5, along = sx > sz;
+      const s = 1.2 + rand() * 1.8;
+      box(along ? t * MAP_SIZE : x - Math.sign(x) * 1.2, s / 2 - 0.2, along ? z - Math.sign(z) * 1.2 : t * MAP_SIZE, s, s, s, MAT.rock);
+    }
+  }
+  const clear = (x, z) => Math.hypot(x - SPAWN.x, z - SPAWN.z) > 7 && Math.hypot(x - DEN.x, z - DEN.z) > 6 && Math.abs(x) < half - 3 && Math.abs(z) < half - 3;
+  const taken = [];
+  const free = (x, z, r) => clear(x, z) && taken.every(([tx, tz, tr]) => Math.hypot(x - tx, z - tz) > r + tr);
+
+  // buildings first, then trees and clutter around them
+  // the shack: walls with a door on the +z side, a flat roof you can climb onto
+  {
+    const cx = 11, cz = -5, w = 6, d = 5, h = 2.6, t = 0.3;
+    box(cx, h / 2, cz - d / 2, w, h, t, MAT.wood);
+    box(cx - w / 2, h / 2, cz, t, h, d, MAT.wood);
+    box(cx + w / 2, h / 2, cz, t, h, d, MAT.wood);
+    box(cx - 1.9, h / 2, cz + d / 2, 2.2, h, t, MAT.wood);
+    box(cx + 1.9, h / 2, cz + d / 2, 2.2, h, t, MAT.wood);
+    box(cx, h - 0.35, cz + d / 2, 1.6, 0.7, t, MAT.wood);
+    box(cx, h + 0.12, cz, w + 0.6, 0.24, d + 0.6, MAT.wood);
+    box(cx + w / 2 + 0.6, 0.45, cz + 1, 1, 0.9, 1, MAT.wood);   // crates to climb up
+    box(cx + w / 2 + 0.6, 1.25, cz - 0.2, 1, 0.7, 1, MAT.wood);
+    taken.push([cx, cz, 5.5]);
+  }
+  // the watch tower: four posts, a deck at 3.2 m, blocks like steps up one side
+  {
+    const cx = -13, cz = 3;
+    for (const [dx, dz] of [[-1.4, -1.4], [1.4, -1.4], [-1.4, 1.4], [1.4, 1.4]]) box(cx + dx, 1.6, cz + dz, 0.3, 3.2, 0.3, MAT.wood);
+    box(cx, 3.3, cz, 3.4, 0.25, 3.4, MAT.wood);
+    for (let i = 0; i < 3; i++) box(cx + 1.4 - i * 1.1, 3.6, cz - 1.6, 0.9, 0.5, 0.15, MAT.wood, false);   // rail
+    box(cx + 2.6, 0.5, cz, 1, 1, 1.2, MAT.stone);
+    box(cx + 2.6, 1.3, cz - 1.3, 1, 0.6, 1.2, MAT.stone);
+    box(cx + 2.6, 2.0, cz - 2.6, 1, 0.8, 1.2, MAT.stone);
+    taken.push([cx, cz, 5]);
+  }
+  // broken walls of an old compound
+  for (const [cx, cz, len, alongX, h] of [[-4, -8, 7, true, 2.4], [-8, -11, 5, false, 2.0], [4, 6, 6, true, 2.8], [17, 9, 8, false, 2.2],
+    [-18, -14, 6, true, 2.6], [-20, 14, 7, false, 2.4], [6, -16, 5, false, 3.0], [21, -15, 6, true, 2.0]]) {
+    // a gap in the middle so it's a ruin, not a wall
+    const gap = 1.2 + rand() * 0.8, seg = (len - gap) / 2;
+    for (const s of [-1, 1]) {
+      const off = s * (gap / 2 + seg / 2), hh = h * (0.7 + rand() * 0.3);
+      box(cx + (alongX ? off : 0), hh / 2, cz + (alongX ? 0 : off), alongX ? seg : 0.45, hh, alongX ? 0.45 : seg, MAT.stone);
+    }
+    taken.push([cx, cz, len / 2 + 1]);
+  }
+  // dead trees: a trunk, a few branches you can stand on, bare twigs on top
+  const twigMat = MAT.bark, twigGeo = new THREE.CylinderGeometry(0.03, 0.07, 1, 5);
+  const trunkGeo = new THREE.CylinderGeometry(0.2, 0.32, 1, 7);
+  for (let i = 0, tries = 0; i < 38 && tries < 2000; tries++) {
+    const x = (rand() - 0.5) * (MAP_SIZE - 6), z = (rand() - 0.5) * (MAP_SIZE - 6);
+    if (!free(x, z, 2.2)) continue;
+    taken.push([x, z, 1.6]);
+    i++;
+    const h = 5 + rand() * 4;
+    const trunk = new THREE.Mesh(trunkGeo, MAT.bark);
+    trunk.position.set(x, h / 2, z);
+    trunk.scale.set(1, h, 1);
+    trunk.rotation.y = rand() * 6;
+    group.add(trunk);
+    colliders.push({ min: new THREE.Vector3(x - 0.24, 0, z - 0.24), max: new THREE.Vector3(x + 0.24, h, z + 0.24) });
+    const nb = 2 + ((rand() * 2) | 0);
+    for (let k = 0; k < nb; k++) {
+      const y = 1.4 + k * 1.3 + rand() * 0.6, along = rand() < 0.5, s = rand() < 0.5 ? -1 : 1, len = 1.2 + rand() * 0.8;
+      const bx = x + (along ? s * (len / 2 + 0.15) : 0), bz = z + (along ? 0 : s * (len / 2 + 0.15));
+      box(bx, y, bz, along ? len : 0.28, 0.22, along ? 0.28 : len, MAT.bark);
+    }
+    for (let k = 0; k < 5; k++) {   // twigs: silhouette only
+      const t = new THREE.Mesh(twigGeo, twigMat), l = 1 + rand() * 1.6;
+      t.scale.set(1, l, 1);
+      const a = rand() * Math.PI * 2, tilt = 0.5 + rand() * 0.6;
+      t.position.set(x + Math.cos(a) * Math.sin(tilt) * l / 2, h - 0.3 - rand() * 1.2 + Math.cos(tilt) * l / 2, z + Math.sin(a) * Math.sin(tilt) * l / 2);
+      t.rotation.set(0, 0, 0);
+      t.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.cos(a) * Math.sin(tilt), Math.cos(tilt), Math.sin(a) * Math.sin(tilt)));
+      group.add(t);
+    }
+  }
+  // crates and rocks to hide behind and jump off
+  for (let i = 0, tries = 0; i < 22 && tries < 2000; tries++) {
+    const x = (rand() - 0.5) * (MAP_SIZE - 8), z = (rand() - 0.5) * (MAP_SIZE - 8);
+    if (!free(x, z, 1.4)) continue;
+    taken.push([x, z, 1]);
+    i++;
+    const rock = rand() < 0.5, s = rock ? 0.9 + rand() * 1.3 : 0.8 + rand() * 0.5;
+    box(x, s / 2, z, s * (rock ? 1.3 : 1), s, s, rock ? MAT.rock : MAT.wood);
+    if (!rock && rand() < 0.5) box(x + 0.1, s + s * 0.4, z - 0.05, s * 0.8, s * 0.8, s * 0.8, MAT.wood);
+  }
+  // old bones and dried blood
+  const boneGeo = new THREE.CylinderGeometry(0.025, 0.03, 0.4, 5), skullGeo = new THREE.SphereGeometry(0.09, 8, 6);
+  const stainGeo = new THREE.CircleGeometry(1, 14);
+  for (let i = 0; i < 40; i++) {
+    const x = (rand() - 0.5) * (MAP_SIZE - 6), z = (rand() - 0.5) * (MAP_SIZE - 6);
+    if (Math.hypot(x - SPAWN.x, z - SPAWN.z) < 4) continue;
+    const st = new THREE.Mesh(stainGeo, MAT.blood);
+    st.rotation.x = -Math.PI / 2;
+    st.position.set(x, 0.004 + i * 0.0001, z);
+    st.scale.set(0.4 + rand() * 0.9, 0.3 + rand() * 0.7, 1);
+    group.add(st);
+    for (let k = 0; k < 3; k++) {
+      const b = new THREE.Mesh(k === 0 && rand() < 0.4 ? skullGeo : boneGeo, MAT.bone);
+      b.position.set(x + (rand() - 0.5) * 0.8, 0.04, z + (rand() - 0.5) * 0.8);
+      b.rotation.set(Math.PI / 2, rand() * 6, 0, 'YXZ');
+      group.add(b);
+    }
+  }
+  // the den: a cage of bars, open at the front, a red lamp
+  for (let i = 0; i < 14; i++) {
+    const a = Math.PI * 0.15 + (i / 13) * Math.PI * 1.7, r = 3.2;
+    box(DEN.x + Math.sin(a) * r, 1.7, DEN.z - Math.cos(a) * r, 0.12, 3.4, 0.12, MAT.metal, false);
+  }
+  box(DEN.x, 3.45, DEN.z, 6.6, 0.15, 6.6, MAT.metal);
+  // the spawn clearing: a lamp post
+  box(0, 1.6, 18.6, 0.14, 3.2, 0.14, MAT.metal, false);
+  box(0, 3.2, 18.9, 0.12, 0.12, 0.7, MAT.metal, false);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffc070 }));
+  bulb.position.set(0, 3.1, 19.2);
+  group.add(bulb);
+  const denBulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff2a10 }));
+  denBulb.position.set(DEN.x, 3.2, DEN.z);
+  group.add(denBulb);
+
+  // lights: these join the scene only while you're on this map
+  const lights = [];
+  const spawnLamp = new THREE.PointLight(0xffa860, 9, 12, 1.6);
+  spawnLamp.position.set(0, 3.0, 19.2);
+  const denLamp = new THREE.PointLight(0xff2a10, 7, 10, 1.6);
+  denLamp.position.set(DEN.x, 3.0, DEN.z);
+  const moon = new THREE.DirectionalLight(0x5a6a99, 0.22);
+  moon.position.set(-20, 30, 10);
+  lights.push(spawnLamp, denLamp, moon);
+  for (const l of lights) group.add(l);
+
+  // the floor (and tops of things) under a point
+  function groundAt(x, z, yTop = 100) {
+    let best = -5;
+    for (const c of colliders) {
+      if (x < c.min.x || x > c.max.x || z < c.min.z || z > c.max.z) continue;
+      if (c.max.y <= yTop + 0.01 && c.max.y > best) best = c.max.y;
+    }
+    return best;
+  }
+  return {
+    group, colliders, groundAt, lights, MAT,
+    spawn: SPAWN, spawnYaw: 0, den: DEN, denYaw: Math.PI,
+    wheel: new THREE.Vector3(0, 0, 15.2), board: new THREE.Vector3(3.2, 0, 18.6), button: new THREE.Vector3(-2.6, 0, 20.2),
+    env: { background: 0x030405, fog: 0.062, hemi: [0x1c2433, 0x060504, 0.22] },
+    half,
+  };
+}
