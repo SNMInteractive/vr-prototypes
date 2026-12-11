@@ -136,27 +136,42 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   ok(jA === jB, 'B has the same tears as A');
   console.log('  parts of dummy 1:', JSON.parse(jA).filter((x) => x[0] === 1).map((x) => x[1]).join(' | '));
 
-  // A carries a part: fake a held hand, move it, then let go asleep
+  // A carries a dummy by its chest: fake a held hand, lift it, then let go asleep. The dummy is a ragdoll,
+  // so its arms and head swing below the hand while A carries it.
+  // each link's position, and where it sits from the body's chest link
+  const links = (p) => p.evaluate(() => { const R = window.__proto.bodies.find((x) => x.ape?.id === 2).rag; return R.links.map((L) => [...L.x.toArray(), ...L.x.clone().sub(R.root.x).toArray()]); });
+  const restLinks = await links(B);
   await A.evaluate(() => {
     const P = window.__proto, h = P.hands[0];
     const b = P.bodies.find((x) => x.ape?.id === 2);
-    h.held = b; b.primary = h; b.pinned = false;
     b.obj.position.set(0.5, 1.2, 1.0);
-    b.obj.updateMatrixWorld();
+    b.obj.updateMatrixWorld(true);
+    b.pinned = true;   // attachHand reads the parts' poses from the moved body
     window.__net.G.scene.attach(h.grip);   // off the orbiting desktop rig, so the fake hand stays still
     h.grip.updateMatrixWorld();
-    h.offset.copy(h.grip.matrixWorld).invert().multiply(b.obj.matrixWorld);   // the hand holds it right there
-    window.__fakeHold = 0;
+    h.piece = b.pieces.find((p) => p.name === 'torso_L');
+    h.pos.copy(b.obj.position);
+    P.attachHand(b, h);   // the hand holds the chest right there
   });
   await sleep(1500);
   const bpos = await B.evaluate(() => { const b = window.__proto.bodies.find((x) => x.ape?.id === 2); return { held: !!b.netHeld, p: b.obj.position.toArray().map((v) => +v.toFixed(3)) }; });
-  console.log('  B sees dummy 2', bpos);
-  ok(bpos.held && Math.abs(bpos.p[0] - 0.5) < 0.05 && Math.abs(bpos.p[1] - 1.2) < 0.05, 'B follows the part A carries');
+  // the body's root follows its chest link, a few cm from where the test put the body
+  const apos = await A.evaluate(() => window.__proto.bodies.find((x) => x.ape?.id === 2).obj.position.toArray().map((v) => +v.toFixed(3)));
+  console.log('  B sees dummy 2', bpos, 'A has it at', apos);
+  ok(bpos.held && Math.abs(apos[1] - 1.2) < 0.15 && Math.hypot(bpos.p[0] - apos[0], bpos.p[1] - apos[1], bpos.p[2] - apos[2]) < 0.05, 'B follows the part A carries');
+  const la = await links(A), lb = await links(B);
+  const dist = (u, v, o = 0) => Math.hypot(u[o] - v[o], u[o + 1] - v[o + 1], u[o + 2] - v[o + 2]);
+  const linkDiff = Math.max(...la.map((x, i) => dist(x, lb[i])));
+  const swung = Math.max(...lb.map((x, i) => dist(x, restLinks[i], 3)));
+  console.log(`  ragdoll links: A vs B differ by ${linkDiff.toFixed(3)} m at most; B's arms moved up to ${swung.toFixed(2)} m from where they stood`);
+  ok(linkDiff < 0.06 && swung > 0.05, 'B sees the carried dummy\'s arms and head hang the way A\'s do');
   await A.evaluate(() => {
-    clearInterval(window.__fakeHold);
     const P = window.__proto, h = P.hands[0], b = h.held;
-    h.held = null; b.primary = null;
-    b.obj.position.set(0.5, 0.3, 1.0); b.obj.updateMatrixWorld(); b.vel.set(0, 0, 0); b.ang.set(0, 0, 0); b.sleeping = true;
+    h.held = null; b.primary = null; b.heldLink = null;
+    b.obj.position.set(0.5, 0.3, 1.0); b.obj.updateMatrixWorld(true);
+    P.ragFromNodes(b);
+    for (const L of b.rag.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); }
+    b.sleeping = true;
   });
   await sleep(400);
   const bpos2 = await B.evaluate(() => { const b = window.__proto.bodies.find((x) => x.ape?.id === 2); return { held: !!b.netHeld, sleeping: b.sleeping, p: b.obj.position.toArray().map((v) => +v.toFixed(3)) }; });

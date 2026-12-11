@@ -134,9 +134,15 @@ class Ape:
                 d = np.array([s * np.sin(np.radians(60)), 0, -np.cos(np.radians(60))])
                 El = S + 0.36 * d
                 W = El + 0.34 * d
-            else:                  # dummy: arms hang beside the body, fists by the floor
-                El = np.array([s * 0.445, 0.07, Z(0.34)])
-                W = np.array([s * 0.475, 0.11, 0.12])
+            else:                  # dummy: arms hang out beside the round body, fists near the floor. Seen from the
+                # front the arm is one straight line, 36 degrees out (clear of the belly); the elbow bends only a
+                # little and only forward, like a resting arm (a sideways kink at the elbow looked broken)
+                al, be, bd = np.radians([36, 12, 18])
+                du = np.array([s * np.sin(al) * np.cos(be), np.sin(be), -np.cos(al) * np.cos(be)])
+                ax = np.cross(du, [0.0, 1.0, 0.0]); ax /= np.linalg.norm(ax)
+                df = du * np.cos(bd) + np.cross(ax, du) * np.sin(bd)   # du turned toward the front
+                El = S + 0.338 * du
+                W = El + 0.226 * df
             C(f'upper{s}', 'fur', S, El, 0.072, 0.058, 0.05)
             C(f'fore{s}', 'fur', El, W, 0.058, WRIST_R - 0.006, 0.035)
             self.arms[s] = dict(shoulder=S, elbow=El, wrist=W)

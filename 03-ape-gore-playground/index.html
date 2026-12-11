@@ -872,6 +872,11 @@ const M = {
   // skin/muscle edge band seen in cross-section, slightly wet
   fat: new THREE.MeshStandardMaterial({ color: 0xffffff, map: FAT_TEX, roughness: 0.35, metalness: 0, side: DS }),
   boneRim: new THREE.MeshLambertMaterial({ color: 0xf0e6d0, side: DS }),
+  // meat packed round the organs inside a cut body (a little darker than the cut face: it sits deeper)
+  cavity: new THREE.MeshStandardMaterial({ color: 0xa88c8c, map: FLESH.map, normalMap: FLESH.normal, normalScale: new THREE.Vector2(1.4, 1.4),
+                                           roughness: 0.25, metalness: 0, emissive: 0x140103, side: DS }),
+  meninges: new THREE.MeshStandardMaterial({ color: 0x7a1820, roughness: 0.3, metalness: 0, emissive: 0x120103, side: DS }),
+  whiteMatter: new THREE.MeshStandardMaterial({ color: 0xc08a90, roughness: 0.35, metalness: 0, emissive: 0x1a0808, side: DS }),
   boneCut: new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.55, side: DS }),        // pale bone / marrow
   boneEdge: new THREE.MeshStandardMaterial({ color: 0xfff7ea, roughness: 0.5, side: DS }),        // its lighter rim
   // blood soaked into skin around a wound: soft-edged, fades out
@@ -904,6 +909,9 @@ function applyGore() {
   M.flesh.map = settings.goreLow ? FLESH.mapLow : FLESH.map;
   M.flesh.color.setHex(settings.goreLow ? 0x6a6a6a : 0xffffff);
   M.flesh.needsUpdate = true;
+  M.cavity.map = M.flesh.map;
+  M.cavity.color.setHex(settings.goreLow ? 0x5a5050 : 0xa88c8c);
+  M.cavity.needsUpdate = true;
   for (const o of GORE_DETAIL) o.visible = !settings.goreLow;
 }
 
@@ -1429,18 +1437,23 @@ const strands = [];
 function addStrand(a, pa, b, pb, opts = {}) {
   const mesh = new THREE.Mesh(strandGeo, opts.mat ?? (Math.random() < 0.7 ? M.gut : M.flesh));
   scene.add(mesh);
-  strands.push({ mesh, a, pa, b, pb, r: opts.r ?? 0.008 + Math.random() * 0.01, breakLen: opts.breakLen ?? 0.5 + Math.random() * 0.8 });
+  strands.push({ mesh, a, pa, b, pb, na: opts.na ?? a.obj, nb: opts.nb ?? b.obj, r: opts.r ?? 0.008 + Math.random() * 0.01, breakLen: opts.breakLen ?? 0.5 + Math.random() * 0.8 });
 }
 const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sd = new THREE.Vector3();
+// Still part of a live body? (a part keeps its node when its body is torn into new bodies)
+function inPlay(node) {
+  let o = node;
+  while (o.parent && o.parent !== scene) o = o.parent;
+  return o.parent === scene && bodies.some((b) => b.obj === o);
+}
 function stepStrands() {
   for (let i = strands.length - 1; i >= 0; i--) {
     const st = strands[i];
-    st.a.obj.updateMatrixWorld(); st.b.obj.updateMatrixWorld();
-    _sa.copy(st.pa).applyMatrix4(st.a.obj.matrixWorld);
-    _sb.copy(st.pb).applyMatrix4(st.b.obj.matrixWorld);
+    _sa.copy(st.pa).applyMatrix4(st.na.matrixWorld);
+    _sb.copy(st.pb).applyMatrix4(st.nb.matrixWorld);
     _sd.subVectors(_sb, _sa);
     const len = _sd.length();
-    const gone = !bodies.includes(st.a) || !bodies.includes(st.b);
+    const gone = !inPlay(st.na) || !inPlay(st.nb);
     if (gone || len > st.breakLen) {
       if (!gone) {
         emitBlood(_sa, _sd.clone().normalize(), 30, 1.2, 0.8);
@@ -1485,9 +1498,15 @@ function attachHand(b, h) {
   b.obj.updateMatrixWorld();
   h.held = b;
   b.primary = h;
+  if (b.rag) {   // the hand holds the part it grabbed; the rest hangs off it
+    if (b.pinned) ragFromNodes(b);
+    const L = ragHold(b, h);
+    b.heldLink = L;
+    _m.compose(L.x, L.q, _s.set(1, 1, 1));
+    h.offset.copy(h.grip.matrixWorld).invert().multiply(_m);
+  } else h.offset.copy(h.grip.matrixWorld).invert().multiply(b.obj.matrixWorld);
   b.pinned = false;
   b.sleeping = false;
-  h.offset.copy(h.grip.matrixWorld).invert().multiply(b.obj.matrixWorld);
 }
 
 function grab(h) {
@@ -1517,6 +1536,7 @@ function grab(h) {
     best.secondary = h;
     best.ripStart = h.pos.distanceTo(other.pos);
     h.held = best;
+    ragHold(best, h);   // this hand pulls its part on a spring
     pulse(h, 0.4, 40);
     return;
   }
@@ -1546,6 +1566,13 @@ function release(h) {
     const o = b.secondary;
     b.secondary = null;
     attachHand(b, o);
+    return;
+  }
+  if (b.rag) {   // the part in the hand flies off with the hand's motion; the rest trails after it
+    const L = b.heldLink;
+    b.heldLink = null;
+    if (L) { L.v.copy(h.vel).multiplyScalar(THROW_MULT); L.w.copy(h.ang); }
+    b.sleeping = false;
     return;
   }
   b.vel.copy(h.vel).multiplyScalar(THROW_MULT);
@@ -1628,6 +1655,7 @@ const _c = new THREE.Vector3(), _r = new THREE.Vector3(), _t = new THREE.Vector3
 
 function stepBody(b, dt) {
   if (b.pinned || b.netHeld) return;   // netHeld: another player carries or threw it (net/net.js moves it)
+  if (b.rag) return stepRagdoll(b, dt);
   if (b.primary) {   // follow the hand
     _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
     _m.decompose(b.obj.position, b.obj.quaternion, _s);
@@ -1858,6 +1886,65 @@ function splitTone(geo) {
   geo.setAttribute('tone', new THREE.BufferAttribute(tone, 2));
   return geo;
 }
+// The dummy is one smooth body cut into parts. So that a ragdoll joint bends like a body and doesn't open
+// a gap, each part's skin near an intact joint is shared with the part across it: at the cut both sides
+// take half of each part's move, fading to all of its own over a few cm (linear blend skinning, the two
+// parts' nodes as bones). Slot 0 is the part itself; slot k is its k-th joint (see bindSeams, cutSeam).
+const SEAM_BLEND = { neck: 0.06, shoulder: 0.07, elbow: 0.06, wrist: 0.04 };
+function seamWeights(p) {
+  p.slots = p.caps.filter((c) => c.joint !== 'mid').map((c) => c.joint);
+  const v = new THREE.Vector3(), r = new THREE.Vector3();
+  const caps = p.caps.filter((c) => c.joint !== 'mid').map((c) => ({ c, slot: p.slots.indexOf(c.joint) + 1, R: SEAM_BLEND[c.joint],
+    rad: Math.max(...c.outline.map((q) => q.length())) * 1.35 }));
+  for (const m of p.meshes) {
+    const pos = m.geo.attributes.position, n = pos.count;
+    const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(pos, i);
+      let best = 0, slot = 0;
+      for (const { c, slot: k, R, rad } of caps) {
+        r.subVectors(v, c.origin);
+        const d = r.dot(c.n);   // 0 on the cut, negative into the part
+        if (d > 0.01 || -d > R || r.addScaledVector(c.n, -d).length() > rad) continue;
+        const w = 0.5 * (1 - THREE.MathUtils.smoothstep(Math.max(0, -d), 0, R));
+        if (w > best) { best = w; slot = k; }
+      }
+      si[i * 4 + 1] = slot;
+      sw[i * 4] = 1 - best; sw[i * 4 + 1] = best;
+    }
+    m.geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+    m.geo.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    m.geo.computeBoundingSphere();
+  }
+}
+// Bones for each part's skin: itself, then the parts across its joints (after the parts are placed).
+function bindSeams(pieces) {
+  const byName = Object.fromEntries(pieces.map((p) => [p.name, p]));
+  pieces[0].node.parent.updateMatrixWorld(true);
+  for (const p of pieces) {
+    const bones = [p.node, ...p.kit.slots.map((kind) => {
+      const j = APE_JOINTS.find(([, k, a, b]) => k === kind && (a === p.name || b === p.name));
+      return byName[j[2] === p.name ? j[3] : j[2]]?.node ?? p.node;
+    })];
+    for (const mesh of p.node.children) {
+      if (!mesh.isSkinnedMesh) continue;
+      mesh.bind(new THREE.Skeleton(bones), mesh.matrixWorld);
+      mesh.boundingSphere = mesh.geometry.boundingSphere.clone();
+      mesh.boundingSphere.radius += 0.06;   // the skin near a joint moves a little with the next part
+    }
+  }
+}
+// A torn joint: the part's skin there stops following the part across it.
+function cutSeam(p, kind) {
+  const k = p.kit.slots.indexOf(kind) + 1;
+  if (!k) return;
+  for (const mesh of p.node.children) {
+    if (!mesh.isSkinnedMesh) continue;
+    const sk = mesh.skeleton;
+    sk.bones[k] = p.node;
+    sk.boneInverses[k].copy(sk.boneInverses[0]);
+  }
+}
 function prepareApeKit(bodyScene, organScene, info) {
   bodyScene.updateMatrixWorld(true);
   organScene.updateMatrixWorld(true);
@@ -1887,6 +1974,7 @@ function prepareApeKit(bodyScene, organScene, info) {
     splitTone(geo);
     pieces[pname].meshes.push({ geo, key: 'body' });
   });
+  for (const p of Object.values(pieces)) seamWeights(p);
   for (const p of Object.values(pieces)) {
     if (p.eyes.length) {
       p.eyeGeo = mergeGeometries(p.eyes.map((g) => { const x = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(x.attributes)) if (!['position', 'normal', 'color'].includes(k)) x.deleteAttribute(k); return x; }));
@@ -1953,7 +2041,7 @@ const APE_KIT = await loadApeKit();
 function buildApePiece(kit, look) {
   const node = new THREE.Group();
   for (const m of kit.meshes) {
-    const mesh = new THREE.Mesh(m.geo, look[m.key]);
+    const mesh = m.geo.attributes.skinIndex ? new THREE.SkinnedMesh(m.geo, look[m.key]) : new THREE.Mesh(m.geo, look[m.key]);
     mesh.position.copy(kit.center).negate();
     node.add(mesh);
   }
@@ -1967,7 +2055,7 @@ function buildApePiece(kit, look) {
   return piece;
 }
 
-function makeApeBody(root, pieces, ape, extra = {}) {
+function makeApeBody(root, pieces, ape, extra = {}, prevRag = null) {
   const samples = [], box = new THREE.Box3();
   root.updateMatrixWorld(true);
   const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
@@ -1978,6 +2066,7 @@ function makeApeBody(root, pieces, ape, extra = {}) {
   }
   const b = makeBody(root, samples, 'ape', { box, pieces, ape, angK: pieces.length > 4 ? 1.5 : 2.5, phase: Math.random() * 6, ...extra });
   b.wounds = pieces.flatMap((p) => p.wounds);
+  b.rag = buildRag(b, prevRag);
   return b;
 }
 
@@ -1994,7 +2083,396 @@ function spawnApe(x, y, z, id = 0) {
   root.position.set(x, y + APE_KIT.com.y - APE_KIT.floorY, z);
   root.lookAt(SPAWN.x, root.position.y, SPAWN.z);   // face the spawn point
   scene.add(root);
+  bindSeams(pieces);
   return makeApeBody(root, pieces, ape, { pinned: true });
+}
+
+// ---------- Ragdoll: the ape dummies' parts swing on their joints ----------
+// Parts still joined rigidly (the two torso halves, the two head halves) make one link; links hang
+// together at the neck, shoulders, elbows and wrists. Solved with XPBD (Müller et al. 2020, "Detailed
+// Rigid Body Simulation with Extended Position Based Dynamics"): small substeps, positional joint
+// constraints, swing and twist limits, a one-way elbow hinge, and the parts' contact samples against the
+// box colliders. The part a hand holds follows the hand; a second hand on the same dummy pulls its part
+// on a stiff spring (pull far enough and it tears, see checkRips). A link's frame is always the model
+// frame turned by link.q (link-local = model space minus link.cm), so anchors and limits are constants
+// and a torn-off piece keeps its own joints.
+// To sync (multiplayer): ragState(b) / setRagState(b, a): 13 floats per link (x, q, v, w), links in a
+// fixed order (by their first part's name), so every client lays them out the same way.
+const RAG = { sub: 8, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, holdK: 4000, holdDamp: 12, density: 450 };
+const RAG_LIMITS = {   // radians
+  neck: { swing: 0.45, twist: 0.6 },
+  shoulder: { swing: 1.8, twist: 1.0 },
+  elbow: { lo: -0.1, hi: 2.4 },
+  wrist: { swing: 1.1, twist: 0.7 },
+};
+const _ra = new THREE.Vector3(), _rb = new THREE.Vector3(), _rn = new THREE.Vector3(), _ri = new THREE.Vector3(), _rp = new THREE.Vector3(),
+  _rd = new THREE.Vector3(), _re = new THREE.Vector3(), _rf = new THREE.Vector3(), _rg = new THREE.Vector3(), _rh = new THREE.Vector3(),
+  _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion(), _kx = new THREE.Vector3(), _kx0 = new THREE.Vector3(),
+  _kq = new THREE.Quaternion(), _kq0 = new THREE.Quaternion(), _rs = new THREE.Vector3(), _rt = new THREE.Vector3(), _rtq = new THREE.Quaternion();
+
+// I^-1 v in world space (diagonal inertia in the link's frame)
+function ragInvI(L, v, out) {
+  if (L.kin) return out.set(0, 0, 0);
+  _rq.copy(L.q).conjugate();
+  return out.copy(v).applyQuaternion(_rq).multiply(L.invI).applyQuaternion(L.q);
+}
+// generalized inverse mass for a push along unit n at offset r
+function ragW(L, r, n) {
+  if (!L || L.kin) return 0;
+  _rn.crossVectors(r, n);
+  return L.invM + _rn.dot(ragInvI(L, _rn, _ri));
+}
+function ragRotate(L, w) {   // q += 1/2 [w, 0] q
+  const q = L.q;
+  _rq2.set(w.x, w.y, w.z, 0).multiply(q);
+  q.set(q.x + 0.5 * _rq2.x, q.y + 0.5 * _rq2.y, q.z + 0.5 * _rq2.z, q.w + 0.5 * _rq2.w).normalize();
+}
+function ragPush(L, r, p, sign) {   // apply position-level impulse p at offset r
+  if (!L || L.kin) return;
+  L.x.addScaledVector(p, sign * L.invM);
+  _rn.crossVectors(r, p);
+  ragInvI(L, _rn, _ri);
+  ragRotate(L, _ri.multiplyScalar(sign));
+}
+// Close the gap d = pB - pA between a point on A (offset rA) and one on B (offset rB): A moves along +d,
+// B along -d. A may be null (the world, or a hand). Returns the Lagrange multiplier.
+function ragPositional(A, rA, B, rB, d, compliance, h) {
+  const c = d.length();
+  if (c < 1e-9) return 0;
+  _rd.copy(d).divideScalar(c);
+  const wA = ragW(A, rA, _rd), wB = ragW(B, rB, _rd), den = wA + wB + compliance / (h * h);
+  if (den < 1e-12) return 0;
+  const lam = c / den;
+  _rp.copy(_rd).multiplyScalar(lam);
+  ragPush(A, rA, _rp, 1);
+  ragPush(B, rB, _rp, -1);
+  return lam;
+}
+// Turn A by + and B by - about unit n, theta in all, shared by their inertia.
+function ragAngular(A, B, n, theta) {
+  const wA = A.kin ? 0 : n.dot(ragInvI(A, n, _ri)), wB = B.kin ? 0 : n.dot(ragInvI(B, n, _ri)), den = wA + wB;
+  if (den < 1e-12) return;
+  _rp.copy(n).multiplyScalar(theta / den);
+  if (!A.kin) ragRotate(A, ragInvI(A, _rp, _ri));
+  if (!B.kin) ragRotate(B, ragInvI(B, _rp, _ri).negate());
+}
+// Signed angle from b1 to b2 about unit n (both projected onto the plane across n).
+function ragAngle(b1, b2, n) {
+  _re.copy(b1).addScaledVector(n, -n.dot(b1));
+  _rf.copy(b2).addScaledVector(n, -n.dot(b2));
+  return Math.atan2(_rg.crossVectors(_re, _rf).dot(n), _re.dot(_rf));
+}
+// Keep the angle about n between lo and hi.
+function ragLimit(A, B, b1, b2, n, lo, hi) {
+  const phi = ragAngle(b1, b2, n);
+  if (phi > hi) ragAngular(A, B, n, phi - hi);
+  else if (phi < lo) ragAngular(A, B, n, phi - lo);
+}
+
+function ragJoint(J, h) {
+  const A = J.A, B = J.B;
+  _ra.copy(J.rA).applyQuaternion(A.q);
+  _rb.copy(J.rB).applyQuaternion(B.q);
+  _rs.copy(B.x).add(_rb).sub(A.x).sub(_ra);
+  ragPositional(A, _ra, B, _rb, _rs, 0, h);
+  const L = J.lim;
+  if (J.kind === 'elbow') {
+    // hinge: line the axes up, then keep the bend between lo and hi
+    const a1 = _ra.copy(J.axis).applyQuaternion(A.q), a2 = _rb.copy(J.axis).applyQuaternion(B.q);
+    _rh.crossVectors(a1, a2);
+    const s = _rh.length();
+    if (s > 1e-6) ragAngular(A, B, _rh.divideScalar(s), Math.asin(Math.min(1, s)));
+    _rh.copy(J.axis).applyQuaternion(A.q);
+    ragLimit(A, B, _ra.copy(J.ref).applyQuaternion(A.q), _rb.copy(J.ref).applyQuaternion(B.q), _rh, L.lo - J.rest, L.hi - J.rest);
+    return;
+  }
+  // swing: the part's axis stays inside a cone round the parent's cone axis
+  const aw = _rb.copy(J.axis).applyQuaternion(B.q), cw = _ra.copy(J.cone).applyQuaternion(A.q);
+  const ang = Math.acos(Math.max(-1, Math.min(1, cw.dot(aw))));
+  if (ang > L.swing) {
+    _rh.crossVectors(cw, aw);
+    const s = _rh.length();
+    if (s > 1e-6) ragAngular(A, B, _rh.divideScalar(s), ang - L.swing);
+  }
+  // twist about the part's axis
+  _rh.copy(J.axis).applyQuaternion(A.q).add(_rb.copy(J.axis).applyQuaternion(B.q));
+  const len = _rh.length();
+  if (len < 0.2) return;
+  _rh.divideScalar(len);
+  ragLimit(A, B, _ra.copy(J.perp).applyQuaternion(A.q), _rb.copy(J.perp).applyQuaternion(B.q), _rh, -L.twist, L.twist);
+}
+
+// Build the ragdoll of an ape body from its parts as they are now (world poses of the part nodes).
+function buildRag(b, prev = null) {
+  const pieces = b.pieces;
+  // links: parts joined by intact middle joints
+  const linkOf = new Map();
+  for (const p of pieces) linkOf.set(p, [p]);
+  for (const j of b.ape.joints) {
+    if (!j.intact || j.kind !== 'mid' || !pieces.includes(j.a) || !pieces.includes(j.b)) continue;
+    const la = linkOf.get(j.a), lb = linkOf.get(j.b);
+    if (la === lb) continue;
+    la.push(...lb);
+    for (const p of lb) linkOf.set(p, la);
+  }
+  const groups = [...new Set(linkOf.values())].map((g) => g.sort((x, y) => (x.name < y.name ? -1 : 1)))
+    .sort((x, y) => (x[0].name < y[0].name ? -1 : 1));
+  const links = groups.map((parts) => {
+    // mass and inertia from the parts' boxes
+    let mass = 0;
+    const cm = new THREE.Vector3(), size = new THREE.Vector3();
+    const pm = parts.map((p) => { p.kit.box.getSize(size); const m = size.x * size.y * size.z * RAG.density * 0.55; mass += m; cm.addScaledVector(p.kit.center, m); return m; });
+    cm.divideScalar(mass);
+    const I = new THREE.Vector3();
+    parts.forEach((p, i) => {
+      p.kit.box.getSize(size);
+      const m = pm[i], d = p.kit.center.clone().sub(cm);
+      I.x += m * (size.y * size.y + size.z * size.z) / 12 + m * (d.y * d.y + d.z * d.z);
+      I.y += m * (size.x * size.x + size.z * size.z) / 12 + m * (d.x * d.x + d.z * d.z);
+      I.z += m * (size.x * size.x + size.y * size.y) / 12 + m * (d.x * d.x + d.y * d.y);
+    });
+    const L = { parts: parts.map((p) => ({ piece: p, off: p.kit.center.clone().sub(cm) })), cm, mass, invM: 1 / mass,
+      invI: new THREE.Vector3(1 / I.x, 1 / I.y, 1 / I.z), kind: parts[0].kind,
+      x: new THREE.Vector3(), q: new THREE.Quaternion(), v: new THREE.Vector3(), w: new THREE.Vector3(),
+      xp: new THREE.Vector3(), qp: new THREE.Quaternion(), kin: false, samples: [] };
+    for (const pc of L.parts) for (const s of pc.piece.kit.samples) L.samples.push(s.clone().add(pc.off));
+    return L;
+  });
+  const linkByPiece = new Map();
+  for (const L of links) for (const pc of L.parts) linkByPiece.set(pc.piece, L);
+  // joints between links (both necks join the same two links: one joint between them)
+  const joints = [];
+  const capAt = (p, kind) => p.kit.caps.find((c) => c.joint === kind)?.origin;
+  for (const j of b.ape.joints) {
+    if (!j.intact || j.kind === 'mid' || !pieces.includes(j.a) || !pieces.includes(j.b)) continue;
+    const A = linkByPiece.get(j.a), B = linkByPiece.get(j.b);
+    if (A === B) continue;
+    const at = capAt(j.a, j.kind).clone().add(capAt(j.b, j.kind)).multiplyScalar(0.5);
+    const same = joints.find((J) => J.A === A && J.B === B);
+    if (same) { same.anchor.add(at).multiplyScalar(0.5); same.rA.copy(same.anchor).sub(A.cm); same.rB.copy(same.anchor).sub(B.cm); continue; }
+    const J = { kind: j.kind, A, B, anchor: at, rA: at.clone().sub(A.cm), rB: at.clone().sub(B.cm), lim: RAG_LIMITS[j.kind] };
+    const fwd = new THREE.Vector3(0, 0, 1);   // the dummies face +z
+    if (j.kind === 'neck') J.axis = new THREE.Vector3(0, 1, 0);
+    else if (j.kind === 'shoulder') J.axis = capAt(j.b, 'elbow').clone().sub(at).normalize();
+    else if (j.kind === 'elbow') J.axis = capAt(j.b, 'wrist').clone().sub(at).normalize();
+    else J.axis = j.b.kit.center.clone().sub(at).normalize();
+    if (j.kind === 'shoulder') J.cone = new THREE.Vector3(Math.sign(at.x) * 0.75, -0.5, 0.45).normalize();   // out, down and forward
+    else if (j.kind === 'wrist') J.cone = at.clone().sub(capAt(j.a, 'elbow')).normalize();                 // along the forearm
+    else J.cone = J.axis.clone();
+    if (j.kind === 'elbow') {
+      // the elbow bends forward: hinge across the upper arm and the facing direction
+      const u = at.clone().sub(capAt(j.a, 'shoulder')).normalize();
+      J.axis = u.clone().cross(fwd).normalize();
+      J.ref = u.clone().addScaledVector(J.axis, -u.dot(J.axis)).normalize();
+      const f = capAt(j.b, 'wrist').clone().sub(at).normalize();
+      J.rest = ragAngle(J.ref, f, J.axis);
+    } else {
+      J.perp = new THREE.Vector3().crossVectors(J.axis, Math.abs(J.axis.y) < 0.9 ? UP : fwd).normalize();
+    }
+    joints.push(J);
+  }
+  // arms bump off the torso and head (ellipsoids inside their boxes), except the bits that sit inside
+  // them in the rest pose (round the shoulder)
+  const cols = [];
+  for (const T of links) {
+    if (T.kind !== 'torso' && T.kind !== 'head') continue;
+    const box = new THREE.Box3();
+    for (const pc of T.parts) box.union(pc.piece.kit.box.clone().translate(pc.off));
+    const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).multiplyScalar(0.5 * 0.92);
+    for (const L of links) {
+      if (L.kind === 'torso' || L.kind === 'head') continue;
+      const samples = L.samples.filter((s) => {
+        const u = s.clone().add(L.cm).sub(T.cm).sub(c).divide(r);
+        return u.length() > 1.15;
+      });
+      if (samples.length) cols.push({ T, L, c, r, samples });
+    }
+  }
+  const R = { links, joints, cols, linkByPiece, still: 0, root: links.reduce((a, L) => (L.mass > a.mass ? L : a)) };
+  ragFromNodes(b, R);
+  if (prev) {   // a torn body keeps moving the way its parts were moving
+    for (const L of links) {
+      const O = prev.linkByPiece.get(L.parts[0].piece);
+      if (!O) continue;
+      L.w.copy(O.w);
+      L.v.copy(O.v).add(_rs.crossVectors(O.w, _rd.subVectors(L.x, O.x)));
+    }
+  }
+  return R;
+}
+
+// Link poses from the part nodes (after the body was placed or re-parented).
+function ragFromNodes(b, R = b.rag) {
+  b.obj.updateMatrixWorld(true);
+  for (const L of R.links) {
+    const pc = L.parts[0];
+    pc.piece.node.matrixWorld.decompose(L.x, L.q, _rs);
+    L.x.sub(_rd.copy(pc.off).applyQuaternion(L.q));
+  }
+}
+
+// Part nodes from the link poses (the body's root follows its heaviest link).
+function ragToNodes(b) {
+  const R = b.rag, L0 = R.root;
+  b.obj.position.copy(L0.x);
+  b.obj.quaternion.copy(L0.q);
+  _kq0.copy(L0.q).conjugate();
+  for (const L of R.links) {
+    for (const pc of L.parts) {
+      pc.piece.node.position.copy(pc.off).applyQuaternion(L.q).add(L.x).sub(L0.x).applyQuaternion(_kq0);
+      pc.piece.node.quaternion.copy(_kq0).multiply(L.q);
+    }
+  }
+  b.obj.updateMatrixWorld(true);
+}
+
+function ragSetVel(b, v, w) {
+  const R = b.rag;
+  for (const L of R.links) { L.w.copy(w); L.v.copy(v).add(_rs.crossVectors(w, _rd.subVectors(L.x, R.root.x))); }
+  b.sleeping = false;
+}
+
+// Where a hand grabbed: its part's link, and the grab point in that link's frame.
+function ragHold(b, h) {
+  const L = b.rag.linkByPiece.get(h.piece) ?? b.rag.links[0];
+  h.ragLink = L;
+  h.ragPt = (h.ragPt ?? new THREE.Vector3()).copy(h.pos).sub(L.x).applyQuaternion(_rq.copy(L.q).conjugate());
+  return L;
+}
+
+function stepRagdoll(b, dt) {
+  if (b.pinned) return;
+  const R = b.rag, held = b.primary ? b.heldLink : null;
+  if (b.sleeping && !held) return;
+  for (const L of R.links) L.kin = L === held;
+  if (held) {
+    _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
+    _m.decompose(_kx, _kq, _rs);
+    _kx0.copy(held.x); _kq0.copy(held.q);
+  }
+  const sec = b.secondary, soft = sec && sec.ragLink && sec.ragLink !== held && R.links.includes(sec.ragLink) ? sec : null;
+  const N = RAG.sub, h = dt / N, g = P.gravity;
+  let impact = 0, touched = false;
+  for (let s = 0; s < N; s++) {
+    for (const L of R.links) {
+      L.xp.copy(L.x); L.qp.copy(L.q);
+      if (L.kin) { const t = (s + 1) / N; L.x.lerpVectors(_kx0, _kx, t); L.q.slerpQuaternions(_kq0, _kq, t); continue; }
+      L.v.y -= g * h;
+      L.x.addScaledVector(L.v, h);
+      ragRotate(L, _rs.copy(L.w).multiplyScalar(h));
+    }
+    for (const J of R.joints) ragJoint(J, h);
+    if (soft) {   // second hand: a stiff spring from its grab point to the hand
+      const L = soft.ragLink;
+      _ra.copy(soft.ragPt).applyQuaternion(L.q);
+      _rs.copy(L.x).add(_ra).sub(soft.pos);
+      ragPositional(null, null, L, _ra, _rs, 1 / RAG.holdK, h);
+    }
+    for (const C of R.cols) {   // arms against torso and head
+      const T = C.T, L = C.L;
+      for (const sp of C.samples) {
+        _rb.copy(sp).applyQuaternion(L.q);
+        const pl = _re.copy(L.x).add(_rb).sub(T.x).applyQuaternion(_rtq.copy(T.q).conjugate()).sub(C.c);
+        const k = _rf.copy(pl).divide(C.r).length();
+        if (k >= 1 || k < 0.15) continue;
+        _rt.copy(pl).divideScalar(k).add(C.c).applyQuaternion(T.q);   // nearest-ish surface point, from T's centre
+        _rs.copy(L.x).add(_rb).sub(T.x).sub(_rt);
+        ragPositional(T, _rt, L, _rb, _rs, 0, h);
+      }
+    }
+    for (const L of R.links) {   // the floor and the boxes
+      if (L.kin) continue;
+      for (const sp of L.samples) {
+        _rb.copy(sp).applyQuaternion(L.q);
+        _rh.copy(L.x).add(_rb);
+        const depth = pointInCollider(_rh, _cn);
+        if (!depth) continue;
+        touched = true;
+        const vn = _rs.crossVectors(L.w, _rb).add(L.v).dot(_cn);
+        if (vn < impact) { impact = vn; _cp.copy(_rh); }
+        ragPositional(null, null, L, _rb, _rs.copy(_cn).multiplyScalar(-depth), 0, h);
+        // friction: undo the sliding of the contact point this substep, up to friction x the push
+        _rb.copy(sp).applyQuaternion(L.q);
+        _rs.copy(sp).applyQuaternion(L.qp).add(L.xp);
+        _rh.copy(L.x).add(_rb).sub(_rs);
+        _rh.addScaledVector(_cn, -_cn.dot(_rh));
+        const slide = _rh.length(), lim = RAG.friction * depth;
+        if (slide > 1e-7) ragPositional(null, null, L, _rb, _rh.multiplyScalar(Math.min(1, lim / slide)), 0, h);
+      }
+    }
+    for (const L of R.links) {   // velocities from the moves
+      L.v.subVectors(L.x, L.xp).divideScalar(h);
+      _rq.copy(L.qp).conjugate().premultiply(L.q);
+      L.w.set(_rq.x, _rq.y, _rq.z).multiplyScalar((_rq.w >= 0 ? 2 : -2) / h);
+    }
+    const jd = 1 - Math.exp(-RAG.jointDamp * h);
+    for (const J of R.joints) {   // joints are a little stiff: they damp the swinging
+      const A = J.A, B = J.B;
+      _rn.subVectors(B.w, A.w);
+      const dw = _rn.length();
+      if (dw < 1e-6) continue;
+      const n = _rd.copy(_rn).divideScalar(dw);
+      const wA = A.kin ? 0 : n.dot(ragInvI(A, n, _ri)), wB = B.kin ? 0 : n.dot(ragInvI(B, n, _ri));
+      if (wA + wB < 1e-12) continue;
+      _rp.copy(n).multiplyScalar(dw * jd / (wA + wB));
+      if (!A.kin) A.w.add(ragInvI(A, _rp, _ri));
+      if (!B.kin) B.w.sub(ragInvI(B, _rp, _ri));
+    }
+    if (soft) {   // damp the second hand's spring
+      const L = soft.ragLink;
+      _ra.copy(soft.ragPt).applyQuaternion(L.q);
+      _rs.crossVectors(L.w, _ra).add(L.v).sub(soft.vel).multiplyScalar(-(1 - Math.exp(-RAG.holdDamp * h)));
+      const dv = _rs.length();
+      if (dv > 1e-6) {
+        const w = ragW(L, _ra, _rd.copy(_rs).divideScalar(dv));
+        if (w > 1e-12) { _rp.copy(_rd).multiplyScalar(dv / w); L.v.addScaledVector(_rp, L.invM); _rn.crossVectors(_ra, _rp); L.w.add(ragInvI(L, _rn, _ri)); }
+      }
+    }
+    const ld = 1 - RAG.linDamp * h, ad = 1 - RAG.angDamp * h;
+    for (const L of R.links) if (!L.kin) { L.v.multiplyScalar(ld); L.w.multiplyScalar(ad); }
+  }
+  if (impact < -1 && clock.elapsedTime - (b.lastSound ?? -1) > 0.15) {   // thud on hard landings
+    b.lastSound = clock.elapsedTime;
+    playSound('splat', _cp, Math.min(1, -impact / 4), 0.8);
+  }
+  // fall asleep once everything has been lying still for a moment
+  const calm = !held && touched && R.links.every((L) => L.v.lengthSq() < 0.004 && L.w.lengthSq() < 0.03);
+  R.still = calm ? R.still + dt : 0;
+  if (R.still > 0.5) { for (const L of R.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); } b.sleeping = true; }
+  ragToNodes(b);
+  if (R.root.x.y < -10) removeBody(b);
+}
+
+// For online play (net/net.js): the links' world poses, 7 rounded numbers each (x y z, qx qy qz qw).
+function ragNetPose(b) {
+  const out = [];
+  for (const L of b.rag.links) for (const v of [L.x.x, L.x.y, L.x.z, L.q.x, L.q.y, L.q.z, L.q.w]) out.push(Math.round(v * 1000) / 1000);
+  return out;
+}
+// Ease the links toward poses from ragNetPose (k = 1: put them there), standing still meanwhile. Without
+// link poses (a message from an older client) the parts keep their places on the body's root, which
+// net.js has just moved.
+function ragNetApply(b, a, k = 1) {
+  const R = b.rag;
+  if (!a || a.length !== R.links.length * 7) { ragFromNodes(b); return; }
+  R.links.forEach((L, i) => {
+    L.x.lerp(_rs.fromArray(a, i * 7), k);
+    L.q.slerp(_rq.fromArray(a, i * 7 + 3).normalize(), k);
+    L.v.set(0, 0, 0); L.w.set(0, 0, 0);
+  });
+  ragToNodes(b);
+}
+// Pose and motion of every link, for network sync: [x y z, qx qy qz qw, vx vy vz, wx wy wz] per link.
+function ragState(b) {
+  const out = new Float32Array(b.rag.links.length * 13);
+  b.rag.links.forEach((L, i) => { L.x.toArray(out, i * 13); L.q.toArray(out, i * 13 + 3); L.v.toArray(out, i * 13 + 7); L.w.toArray(out, i * 13 + 10); });
+  return out;
+}
+function setRagState(b, a) {
+  b.rag.links.forEach((L, i) => { L.x.fromArray(a, i * 13); L.q.fromArray(a, i * 13 + 3); L.v.fromArray(a, i * 13 + 7); L.w.fromArray(a, i * 13 + 10); });
+  b.pinned = false;
+  b.sleeping = false;
+  ragToNodes(b);
 }
 
 // Joints still holding inside body b, as a path from part pA to part pB (breadth first), or null.
@@ -2053,6 +2531,26 @@ function offsetOutline(pts, d, jitter = 0) {
     return new THREE.Vector2(p.x + nx / l * k, p.y + ny / l * k);
   });
 }
+// The side wall of the opening in a cut face, from the cut (z = 0) down to the meat bed at z = -depth.
+const CAVITY_DEPTH = 0.03;   // m
+function cavityWall(pts, depth) {
+  const n = pts.length, pos = new Float32Array(n * 6), uv = new Float32Array(n * 4), idx = [];
+  let run = 0;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    if (i) run += p.distanceTo(pts[i - 1]);
+    pos.set([p.x, p.y, 0, p.x, p.y, -depth], i * 6);
+    uv.set([run, 0, run, depth], i * 4);
+    const j = (i + 1) % n;
+    idx.push(i * 2, j * 2, i * 2 + 1, j * 2, j * 2 + 1, i * 2 + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
 // A cut face of the Blender ape: marbled meat, a ragged skin/fat band at the edge, pale bone (skull ring
 // around the brain, spine and arm bones), a fat edge around the body cavity and a few fibrous strands.
 function apeCap(cap) {
@@ -2072,6 +2570,13 @@ function apeCap(cap) {
     const m = new THREE.Mesh(new THREE.ShapeGeometry(ring, 1), cap.ring ? M.boneEdge : M.fat);
     m.position.z = LIP * 1.5;
     g.add(cap.ring ? goreDetail(m) : m);
+    // no hollow inside: the organs sit packed in meat. A bed a little below the cut closes the opening
+    // (in the skull: brain tissue under the folds, inside a dark membrane), with a wall down to it, so
+    // the organs near the cut stand out of the flesh and you never look into an empty body.
+    const depth = cap.ring ? 0.02 : CAVITY_DEPTH;
+    const bed = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(h), 1), cap.ring ? M.whiteMatter : M.cavity);
+    bed.position.z = -depth;
+    g.add(bed, new THREE.Mesh(cavityWall(h, depth), cap.ring ? M.meninges : M.cavity));
   }
   for (const [x, y, rx, ry] of cap.bones) {
     const bone = new THREE.Mesh(new THREE.CircleGeometry(1, 16), M.boneCut);
@@ -2124,6 +2629,7 @@ function stainNear(piece, cap) {
 function openJoint(j) {
   const capName = j.kind === 'mid' ? 'mid' : j.kind;
   for (const p of [j.a, j.b]) {
+    cutSeam(p, j.kind);
     for (const cap of p.kit.caps.filter((c) => c.joint === capName)) {
       const g = apeCap(cap);
       g.position.sub(p.kit.center);
@@ -2181,9 +2687,7 @@ function splitApe(b) {
     scene.add(root);
     root.updateMatrixWorld(true);
     for (const p of ps) root.attach(p.node);
-    const nb = makeApeBody(root, ps, b.ape);
-    nb.vel.copy(b.vel);
-    nb.ang.copy(b.ang);
+    const nb = makeApeBody(root, ps, b.ape, {}, b.rag);
     parts.push(nb);
   }
   b.obj.removeFromParent();
@@ -2204,16 +2708,16 @@ function ripApe(b, hA, hB, pA, pB, opts = {}) {
   const big = torn.some((j) => j.kind === 'mid');
   if (!opts.quiet) playSound('rip', b.obj.position, big ? 1 : 0.8, big ? 1 : 1.15);
   if (hA && hB) {
-    attachHand(bodyOf(pA), hA); hA.piece = pA;
-    attachHand(bodyOf(pB), hB); hB.piece = pB;
+    hA.piece = pA; attachHand(bodyOf(pA), hA);
+    hB.piece = pB; attachHand(bodyOf(pB), hB);
     pulse(hA, 1, big ? 120 : 80); pulse(hB, 1, big ? 120 : 80);
   } else if (!opts.remote) {
     // desktop click: the torn-off part flies away from the rest
     const keep = bodyOf(pB);
     for (const nb of parts) {
       if (nb === keep) continue;
-      nb.vel.subVectors(nb.obj.position, keep.obj.position).setY(0).normalize().multiplyScalar(1.4).add(_v.set(0, 1.3, 0));
-      nb.ang.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(5);
+      _v.subVectors(nb.obj.position, keep.obj.position).setY(0).normalize().multiplyScalar(1.4).add(_v2.set(0, 1.3, 0));
+      ragSetVel(nb, _v, _v2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(5));
     }
   }
   // a gush of blood from every new cut, chunks of meat, and gut or tendon strands across the gap
@@ -2231,11 +2735,11 @@ function ripApe(b, hA, hB, pA, pB, opts = {}) {
     }
     const A = bodyOf(j.a), B = bodyOf(j.b), wa = j.a.wounds.at(-1), wb = j.b.wounds.at(-1);
     if (!A || !B || A === B || !wa || !wb) continue;
-    for (let k = 0; k < (j.kind === 'mid' ? 5 : 2); k++) {
-      const pa = A.obj.worldToLocal(j.a.node.localToWorld(wa.pts[(Math.random() * wa.pts.length) | 0].clone()));
-      const pb = B.obj.worldToLocal(j.b.node.localToWorld(wb.pts[(Math.random() * wb.pts.length) | 0].clone()));
-      if (j.kind === 'mid') addStrand(A, pa, B, pb);
-      else addStrand(A, pa, B, pb, { mat: Math.random() < 0.5 ? M.tissue : M.flesh, r: 0.003 + Math.random() * 0.004, breakLen: 0.12 + Math.random() * 0.25 });
+    for (let k = 0; k < (j.kind === 'mid' ? 5 : 2); k++) {   // strand ends ride on the parts (they swing)
+      const pa = wa.pts[(Math.random() * wa.pts.length) | 0].clone(), pb = wb.pts[(Math.random() * wb.pts.length) | 0].clone();
+      const on = { na: j.a.node, nb: j.b.node };
+      if (j.kind === 'mid') addStrand(A, pa, B, pb, on);
+      else addStrand(A, pa, B, pb, { ...on, mat: Math.random() < 0.5 ? M.tissue : M.flesh, r: 0.003 + Math.random() * 0.004, breakLen: 0.12 + Math.random() * 0.25 });
     }
   }
   return true;
@@ -2256,7 +2760,7 @@ function nearestPiece(b, pos, exclude = null) {
 }
 
 function disposeApe(b) {
-  b.obj.traverse((o) => { if (o.isMesh && !o.geometry.userData.shared) o.geometry.dispose(); });
+  b.obj.traverse((o) => { if (o.isMesh && !o.geometry.userData.shared) o.geometry.dispose(); if (o.isSkinnedMesh) o.skeleton.dispose(); });
 }
 
 function resetDummies() {
@@ -2294,7 +2798,7 @@ renderer.domElement.addEventListener('click', (e) => {
   const pB = pA.kind === 'torso' ? pick(`torso_${other}`) : (pick(`torso_${side}`) ?? pick(`torso_${other}`) ?? b.pieces.find((p) => p !== pA));
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, resetDummies, ripApe, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -2571,6 +3075,7 @@ function buildPlayerApe(root, info) {
       shoulder: V(info.shoulders[S]).sub(eyesB),
       upper: { bone: bones[`upperarm_${S}`], quat: up.quat, dir: fo.pos.clone().sub(up.pos).normalize() },
       fore: { bone: bones[`forearm_${S}`], quat: fo.quat, dir: new THREE.Vector3(s * 0.028, 0.1, 0).applyMatrix4(grip).sub(fo.pos).normalize() },
+      twist: bones[`ftwist_${S}`] ?? null,   // turns with the hand, never bends: keeps the forearm straight
       fingers, tau: 0,
     };
     // The elbow is a hinge: each arm bone is posed from its direction and the hinge axis. In the rest pose
@@ -2659,6 +3164,9 @@ function posePlayerArm(S, sh, el, wr, hinge, h, k = 1) {
   _fq.premultiply(_tq.setFromAxisAngle(_df, tau * 0.5));
   setBoneWorldStretched(side.upper.bone, sh, _uq, _du, k);   // k > 1: the arm is stretched to reach the hand
   setBoneWorldStretched(f.bone, el, _fq, _df, k);
+  // the twist bone takes the rest of the hand's roll along the same straight line; the skin fades from it
+  // to the hand bone only in the last few cm above the wrist, so a bent wrist bends there and nowhere else
+  if (side.twist) setBoneWorldStretched(side.twist, el, _tq.setFromAxisAngle(_df, tau * 0.5).multiply(_fq), _df, k);
   // fingers follow the hand pose curls
   const curl = h?.apeHand?.curl ?? { index: 0, big: 0, thumb: 0 };
   for (const f of ['index', 'big', 'thumb']) {
@@ -2989,7 +3497,7 @@ window.addEventListener('resize', () => {
 // ---------- Online play: Photon rooms, other players' apes, shared dummies, voice, the room terminal (net/) ----------
 if (URLQ.get('offline') !== '1') {
   import('./net/net.js').then((m) => m.startNet({
-    NET, scene, camera, renderer, hands, bodies, colliders, settings, voice, listener, playSound, pulse, ripApe, resetDummies,
+    NET, scene, camera, renderer, hands, bodies, colliders, settings, voice, listener, playSound, pulse, ripApe, resetDummies, ragNetPose, ragNetApply,
     toneMat, splitTone, furLambert, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   })).catch((e) => console.warn('Online play is off:', e));
 }

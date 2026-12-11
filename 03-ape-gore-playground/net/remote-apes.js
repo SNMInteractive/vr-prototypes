@@ -13,7 +13,8 @@ const COATS = [0xd8643a, 0x48a858, 0xc8a832, 0x9a5ad0, 0x3aa8c8, 0xd05088, 0x8a6
 const UP = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
 // the bones each player sends (local matrices, 12 numbers each), in this order (net.js sends the same list)
-export const BONES = ['chest', 'belly', 'upperarm_L', 'forearm_L', 'hand_L', 'upperarm_R', 'forearm_R', 'hand_R'];
+// The forearm twist bones (ftwist_*) come last: an older client sends 8 and the twist bones stay at rest.
+export const BONES = ['chest', 'belly', 'upperarm_L', 'forearm_L', 'hand_L', 'upperarm_R', 'forearm_R', 'hand_R', 'ftwist_L', 'ftwist_R'];
 
 export function createRemoteApes(G) {
   const players = new Map();   // actorNr -> player

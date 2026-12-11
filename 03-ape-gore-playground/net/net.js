@@ -7,6 +7,8 @@
 // The game (index.html) hands over what this needs in one object (G) and calls NET.step every frame.
 // Its hooks: NET.onRip(dummyId, partA, partB) after a local tear, NET.onReset(seed) after Y,
 // NET.lookSeed (which coat each dummy gets), body.netHeld (another player moves this body).
+// Dummies are ragdolls: a moved body sends its root pose plus every part's pose (G.ragNetPose), and the
+// other players ease theirs to it (G.ragNetApply), so the arms and head they see swing the same way.
 import * as THREE from 'three';
 import { createRemoteApes, BONES } from './remote-apes.js';
 import { createVoiceChat } from './voice-chat.js';
@@ -179,13 +181,18 @@ export async function startNet(G) {
     if (!pA || !pB) return false;
     return G.ripApe(b, null, null, pA, pB, { remote: true, quiet });
   }
-  function placeBody(b, v, sleep) {
+  // v: the body's root pose (7); links: its ragdoll's link poses (7 each, see ragNetPose), if sent
+  function placeBody(b, v, sleep, links = null) {
     b.pinned = false;
     b.obj.position.set(v[0], v[1], v[2]);
     b.obj.quaternion.set(v[3], v[4], v[5], v[6]).normalize();
     b.obj.updateMatrixWorld();
+    if (b.rag) G.ragNetApply(b, links, 1);
     if (sleep) { b.vel.set(0, 0, 0); b.ang.set(0, 0, 0); b.sleeping = true; }
   }
+  // a body message: [dummy, part, root pose (7), done, ...ragdoll link poses]
+  const linksOf = (e) => (e.length > 10 ? e.slice(10) : null);
+  const ragPose = (b) => (b.rag ? G.ragNetPose(b) : []);
   NET.onRip = (d, a, b) => { ripLog.push([d, a, b]); send(EV.RIP, [d, a, b]); };
   NET.onReset = (seed) => { ripLog = []; owned.clear(); send(EV.RESET, seed); };
 
@@ -201,7 +208,7 @@ export async function startNet(G) {
       owned.clear();
       G.resetDummies();
     } else if (code === EV.STATE_REQ) {
-      const poses = G.bodies.filter((b) => b.ape && !b.pinned && !b.netHeld).map((b) => [b.ape.id, b.pieces[0].name, ...pose7(b.obj.matrixWorld)]);
+      const poses = G.bodies.filter((b) => b.ape && !b.pinned && !b.netHeld).map((b) => [b.ape.id, b.pieces[0].name, ...pose7(b.obj.matrixWorld), 0, ...ragPose(b)]);
       send(EV.STATE, { seed: NET.lookSeed, rips: ripLog, poses }, { targetActors: [from] });
     } else if (code === EV.STATE) {
       NET.lookSeed = data.seed;
@@ -209,7 +216,7 @@ export async function startNet(G) {
       owned.clear();
       ripLog = [];
       for (const r of data.rips || []) if (applyRip(r[0], r[1], r[2], true)) ripLog.push(r);
-      for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, e.slice(2), true); }
+      for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, e.slice(2), true, linksOf(e)); }
     } else if (code === EV.RTC) {
       voice.signal(from, data);
     }
@@ -220,11 +227,11 @@ export async function startNet(G) {
     const b = findBody(d, part);
     if (!b || heldHere(b)) return;
     owned.delete(b);
-    if (e[9]) { b.netHeld = false; b.netTarget = null; placeBody(b, e.slice(2), true); return; }
+    if (e[9]) { b.netHeld = false; b.netTarget = null; placeBody(b, e.slice(2), true, linksOf(e)); return; }
     b.pinned = false;
     b.netHeld = true;
     b.netOwner = from;
-    b.netTarget = { p: new THREE.Vector3(e[2], e[3], e[4]), q: new THREE.Quaternion(e[5], e[6], e[7], e[8]).normalize(), t: now };
+    b.netTarget = { p: new THREE.Vector3(e[2], e[3], e[4]), q: new THREE.Quaternion(e[5], e[6], e[7], e[8]).normalize(), t: now, links: linksOf(e) };
   }
   function stepNetBodies(dt) {
     const k = 1 - Math.exp(-dt * 18);
@@ -235,6 +242,7 @@ export async function startNet(G) {
       b.obj.position.lerp(t.p, k);
       b.obj.quaternion.slerp(t.q, k);
       b.obj.updateMatrixWorld();
+      if (b.rag) G.ragNetApply(b, t.links, k);   // its arms and head swing the way the sender's do
     }
   }
   // bodies this client moves: held by a hand here, or thrown from here and still flying
@@ -248,7 +256,7 @@ export async function startNet(G) {
       if (!G.bodies.includes(b)) { owned.delete(b); continue; }
       const holding = heldHere(b);
       const done = !holding && (b.sleeping || now - t > THROW_FOLLOW);
-      out.push([b.ape.id, b.pieces[0].name, ...pose7(b.obj.matrixWorld), done ? 1 : 0]);
+      out.push([b.ape.id, b.pieces[0].name, ...pose7(b.obj.matrixWorld), done ? 1 : 0, ...ragPose(b)]);
       if (done) owned.delete(b);
     }
     return out;
@@ -266,7 +274,7 @@ export async function startNet(G) {
     const PA = G.playerApe;
     if (PA) {
       const byName = { chest: PA.chest, belly: PA.belly };
-      for (const S of ['L', 'R']) Object.assign(byName, { [`upperarm_${S}`]: PA.sides[S].upper.bone, [`forearm_${S}`]: PA.sides[S].fore.bone, [`hand_${S}`]: PA.sides[S].hand });
+      for (const S of ['L', 'R']) Object.assign(byName, { [`upperarm_${S}`]: PA.sides[S].upper.bone, [`forearm_${S}`]: PA.sides[S].fore.bone, [`hand_${S}`]: PA.sides[S].hand, [`ftwist_${S}`]: PA.sides[S].twist });
       msg.k = BONES.map((n) => {
         const b = byName[n];
         if (!b) return 0;
