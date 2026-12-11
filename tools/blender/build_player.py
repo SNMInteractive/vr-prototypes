@@ -30,13 +30,26 @@ def subset(ape, names, cuts=False):
     s.cuts = list(ape.cuts) if cuts else []
     return s
 
-def part(ape, names, lo, hi, step, tris, name, cuts=False, extra=()):
+def part(ape, names, lo, hi, step, tris, name, cuts=False, extra=(), voxel=None):
     sub = subset(ape, names, cuts)
     sub.prims += list(extra)
-    BA.STEP, BA.TARGET_TRIS = step, tris
+    BA.STEP, BA.TARGET_TRIS = step, (10 ** 9 if voxel else tris)
     ob = BA.body_mesh(sub, lo, hi, name)
+    if voxel:
+        remesh_even(ob, voxel)
     BA.assign_tone(ob, sub)
     return ob
+
+def remesh_even(ob, voxel):
+    """Even, quad-dominant topology for a skinned part (voxel remesh of the smoothed surface). A
+    decimated mesh has long thin triangles across the arms that fold into dark creases when the
+    elbow bends and the wrist turns; evenly sized quads bend and twist smoothly."""
+    r = ob.modifiers.new('remesh', 'REMESH')
+    r.mode = 'VOXEL'; r.voxel_size = voxel; r.adaptivity = 0.0; r.use_smooth_shade = True
+    BA.apply_modifiers(ob)
+    for p in ob.data.polygons:
+        p.use_smooth = True
+    BA.log(ob.name, 'voxel remesh', voxel, len(ob.data.vertices), 'verts', len(ob.data.polygons), 'faces')
 
 def split_faces(ob, keep_fn, name):
     """Move the faces whose centre passes keep_fn into a new object called name."""
@@ -66,7 +79,8 @@ def main():
     head = sorted(ape.head_prims) + ['neck']
     hs = HEAD_SCALE
     arms = [n for n in names if n.startswith(('upper', 'fore'))]
-    body = part(ape, trunk + arms, (-0.95, -0.3, -0.06), (0.95, 0.3, 0.75), 0.004, 7000, 'SM_ApePlayer_body')
+    body = part(ape, trunk + arms, (-0.95, -0.3, -0.06), (0.95, 0.3, 0.75), 0.004, 0, 'SM_ApePlayer_body',
+                voxel=float(os.environ.get('BODY_VOXEL', '0.016')))
     hz = ape.head_center[2]
     headob = part(ape, head, (-0.27, -0.24, hz - 0.3), (0.27, 0.3, hz + 0.3), 0.003, 6500, 'SM_ApePlayer_head', cuts=True)
     # the jaw: the chin and lower muzzle below the mouth slit, in front of the hinge
@@ -121,9 +135,10 @@ def main():
         BA.log('bind', mesh.name, r)
     # the hand bones take the last few cm of the forearm, so the wrist turns with the hand (and stays under the watch)
     bind(body, {'chest', 'belly', 'upperarm_L', 'forearm_L', 'upperarm_R', 'forearm_R', 'hand_L', 'hand_R'})
-    # bone heat leaves the hand bones only a little of the forearm; blend it in properly: the last 5 cm of the
-    # forearm move with the hand (so they stay inside its furry wrist: no seam, no gap), the next 8 cm turn
-    # more and more with it, like a real wrist (it also keeps the arm under the watch)
+    # bone heat leaves the hand bones only a little of the forearm; blend it in properly: the forearm's end
+    # inside the hand's furry wrist moves with the hand (no seam, no gap, nothing poking through under the
+    # watch), and over the next 11 cm it turns more and more with it, so a bent or turned wrist bends
+    # there, at the wrist, in one smooth curve (not as a crease halfway up the forearm)
     vg = {g.name: g for g in body.vertex_groups}
     for s in (-1, 1):
         side = 'L' if s < 0 else 'R'
@@ -134,9 +149,9 @@ def main():
         for v in body.data.vertices:
             q = np.array(v.co) - Wp
             d = q @ ax
-            if d > 0.14 or d < -0.06 or np.linalg.norm(q - ax * d) > 0.09:
+            if d > 0.16 or d < -0.06 or np.linalg.norm(q - ax * d) > 0.09:
                 continue
-            t = float(np.clip((d - 0.05) / 0.08, 0.0, 1.0))
+            t = float(np.clip((d - 0.03) / 0.11, 0.0, 1.0))
             wh = 1.0 - t * t * (3 - 2 * t)
             others = [(g.group, g.weight) for g in v.groups if g.group != hg.index]
             tot = sum(w for _, w in others)

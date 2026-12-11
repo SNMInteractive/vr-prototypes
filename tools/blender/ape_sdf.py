@@ -87,7 +87,7 @@ class Ape:
         C('neck', 'fur', (0, -0.01, sh - 0.04), (0, 0.0, sh + 0.14), 0.1, 0.09, 0.06)
         # pale belly patch: an oval on the front of the belly
         self.skin_regions.append(lambda p, c=np.array([0, 0.205, Z(0.3)]), r=np.array([0.142, 0.1, Z(0.185)]): sd_ellipsoid(p, c, r))
-        # ---- head: big round skull, a wide soft muzzle, heavy-lidded big eyes, cup ears, a tuft on top
+        # ---- head: big round skull, a wide soft muzzle, big wide-open eyes, cup ears, a tuft on top
         hs = HEAD_SCALE
         hz = sh + 0.285
         self.head_center = np.array([0, 0.0, hz])
@@ -100,8 +100,7 @@ class Ape:
             ex = (s * 0.053, 0.124, 0.014)
             eye = H(*ex)
             self.points[f'eye{s}'] = eye
-            # upper lid: a skin shelf that covers the top of the eyeball
-            EH(f'lid{s}', 'skin', (ex[0] + s * 0.002, ex[1] + 0.001, ex[2] + 0.03), (0.049, 0.047, 0.03), 0.014)
+            # no lids: big, wide-open round eyes set in the face mask (lid shelves read as a frown)
             EH(f'ear{s}', 'fur', (s * 0.183, -0.02, 0.005), (0.034, 0.058, 0.066), 0.035)
             self.sub(f'innerear{s}', 'skin', lambda p, c=H(s * 0.213, -0.008, 0.005): sd_ellipsoid(p, c, np.array([0.016, 0.039, 0.046]) * hs), 0.01)
             self.skin_regions.append(lambda p, c=H(s * 0.212, -0.008, 0.005): sd_ellipsoid(p, c, np.array([0.03, 0.047, 0.054]) * hs))
@@ -124,7 +123,7 @@ class Ape:
         self.mouth_center = mc
         self.points['jaw_hinge'] = H(0, 0.055, -0.086)
         self.points['mouth'] = H(0, 0.15, -0.086)
-        self.head_prims = {'cranium', 'muzzle', 'chin'} | {f'{k}{s}' for k in ('lid', 'ear') for s in (-1, 1)} | {f'tuft{i}' for i in range(3)}
+        self.head_prims = {'cranium', 'muzzle', 'chin'} | {f'{k}{s}' for k in ('ear',) for s in (-1, 1)} | {f'tuft{i}' for i in range(3)}
         # the brain fills the skull (organs are fitted to this, see build_organs.py)
         self.brain = dict(center=H(0, -0.04, 0.02), scale=1.34 * hs)
         # ---- arms: thick soft tubes

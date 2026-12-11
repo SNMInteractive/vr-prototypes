@@ -1792,7 +1792,12 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH) {
         vec2 aa = fwidth(vTone) * 0.75 + 0.002;
         float sk = smoothstep(0.5 - aa.x, 0.5 + aa.x, vTone.x), mo = smoothstep(0.5 - aa.y, 0.5 + aa.y, vTone.y);
         diffuseColor.rgb = mix(mix(diffuseColor.rgb * furT, skinCol * skinT, sk), mouthCol, mo);
-        if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.16, 0.012, 0.018);`);
+        if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.16, 0.012, 0.018);`)
+      // soft fur: a pale sheen where the fur turns away from you, so the coat reads velvety and fuzzy
+      .replace('#include <opaque_fragment>', `
+        float furRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.5) * (1.0 - sk) * (1.0 - mo);
+        if (gl_FrontFacing) outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.3) * furRim * 0.2;
+        #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => 'apeTone';
   return mat;
@@ -2360,14 +2365,97 @@ function placeLimb(mesh, a, b, r) {
   mesh.scale.set(r, len, r);
 }
 
-const _restWrist = new THREE.Vector3();
+const _restWrist = new THREE.Vector3(), _yawQi = new THREE.Quaternion(), _gm = new THREE.Matrix4();
+const _hinge = new THREE.Vector3(), _ec = new THREE.Vector3(), _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _ev = new THREE.Vector3(),
+  _gx = new THREE.Vector3(), _gy = new THREE.Vector3(), _cu = new THREE.Vector3(), _ehn = new THREE.Vector3(), _cf = new THREE.Vector3(),
+  _cx = new THREE.Vector3(), _cev = new THREE.Vector3(), _ct = new THREE.Vector3(), _prev = new THREE.Vector3();
+// Elbows stay out of the chest and belly: an ellipsoid round them in the torso frame (origin at the eyes, yaw only, -z forward)
+const ELBOW_KEEPOUT = { c: new THREE.Vector3(0, -0.47, 0.08), r: new THREE.Vector3(0.27, 0.3, 0.22) };
+const _elbowPole = [new THREE.Vector3(), new THREE.Vector3()], _elbowPoleSet = [false, false];
+// How bad an elbow at angle a round the IK circle looks, for a hand held at grip axes _gx (palm normal)
+// and _gy (back along the forearm): a bent wrist, a forearm turned far (or past what an arm can turn,
+// where the elbow would bend the wrong way for that palm), straying from a relaxed elbow (down, out,
+// back), jumping from last frame's elbow, and an elbow inside the body. Like VR body IK, the elbow
+// comes mostly from where the hand is, nudged by how the wrist is bent and turned.
+function elbowCost(a, rho, wr, keepout, hasPrev) {
+  _cu.copy(_e1).multiplyScalar(Math.cos(a)).addScaledVector(_e2, Math.sin(a));
+  _ev.copy(_ec).addScaledVector(_cu, rho);
+  _cf.subVectors(wr, _ev).normalize();
+  const bend = Math.acos(Math.max(-1, Math.min(1, -_cf.dot(_gy))));
+  _ehn.crossVectors(_cu, _dir);   // the elbow's hinge axis
+  // the hand's palm axis carried onto the forearm by the shortest turn from the hand's forearm axis
+  // (-_gy) to the forearm (_cf), as posePlayerArm measures it: its angle from the hinge is the twist
+  const cb = -_gy.dot(_cf);
+  _cev.crossVectors(_gy, _cf).negate();   // (-gy) x cf
+  _cx.copy(_gx).multiplyScalar(cb).add(_ct.crossVectors(_cev, _gx)).addScaledVector(_cev, _cev.dot(_gx) / Math.max(1e-4, 1 + cb));
+  const tau = Math.atan2(_ct.crossVectors(_ehn, _cx).dot(_cf), _ehn.dot(_cx));
+  // a wrist folded past ~60 degrees looks broken; a forearm turned past ~120 degrees can't happen
+  const bendOver = Math.max(0, bend - 1.0), twistOver = Math.max(0, Math.abs(tau) - 2.1);
+  let c = (bend / 0.6) ** 2 + 10 * bendOver * bendOver + (tau / 2.0) ** 2 + 10 * twistOver * twistOver + 0.4 * (a / Math.PI) ** 2;
+  if (hasPrev) c += 0.3 * Math.acos(Math.max(-1, Math.min(1, _cu.dot(_prev)))) ** 2;
+  if (keepout) {
+    const m = _ev.sub(apeTorso.position).applyQuaternion(_yawQi).sub(ELBOW_KEEPOUT.c).divide(ELBOW_KEEPOUT.r).length();
+    if (m < 1) c += 40 * (1 - m);
+  }
+  return c;
+}
+// Two-bone IK: the elbow lies on a circle round the shoulder-wrist line; pick the spot on it that suits
+// the hand best (elbowCost), then ease it so it never pops. Sets _el and _pole (unit, from the circle's
+// centre toward the elbow). gm: the grip's world matrix, or null (procedural arms at rest).
+function solveElbow(side, sh, wr, ua, la, gm, dt, keepout) {
+  _dir.subVectors(wr, sh);
+  const d = Math.min(Math.max(_dir.length(), 0.05), ua + la - 0.001);
+  _dir.normalize();
+  const cosA = (ua * ua + d * d - la * la) / (2 * ua * d);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+  _ec.copy(sh).addScaledVector(_dir, ua * cosA);
+  const rho = ua * sinA;
+  // relaxed elbow: down, out and back
+  _e1.set(side ? 0.6 : -0.6, -1, 0.4).applyQuaternion(_yawQ);
+  _e1.addScaledVector(_dir, -_e1.dot(_dir));
+  if (_e1.lengthSq() < 1e-8) _e1.set(0, 0, 1).applyQuaternion(_yawQ).addScaledVector(_dir, -_dir.z);
+  _e1.normalize();
+  _e2.crossVectors(_dir, _e1);
+  const P = _elbowPole[side];
+  const hasPrev = _elbowPoleSet[side];
+  if (hasPrev) { _prev.copy(P).applyQuaternion(_yawQ); _prev.addScaledVector(_dir, -_prev.dot(_dir)).normalize(); }
+  let best = 0;
+  if (gm && rho > 0.003) {
+    _gx.setFromMatrixColumn(gm, 0).normalize();
+    _gy.setFromMatrixColumn(gm, 1).normalize();
+    const N = 32, step = 2 * Math.PI / N;
+    let bc = Infinity;
+    for (let j = 0; j < N; j++) { const a = -Math.PI + j * step, c = elbowCost(a, rho, wr, keepout, hasPrev); if (c < bc) { bc = c; best = a; } }
+    // golden-section refine round the best sample
+    let lo = best - step, hi = best + step;
+    const g = 0.381966;
+    let x1 = lo + g * (hi - lo), x2 = hi - g * (hi - lo);
+    let f1 = elbowCost(x1, rho, wr, keepout, hasPrev), f2 = elbowCost(x2, rho, wr, keepout, hasPrev);
+    for (let i = 0; i < 12; i++) {
+      if (f1 < f2) { hi = x2; x2 = x1; f2 = f1; x1 = lo + g * (hi - lo); f1 = elbowCost(x1, rho, wr, keepout, hasPrev); }
+      else { lo = x1; x1 = x2; f1 = f2; x2 = hi - g * (hi - lo); f2 = elbowCost(x2, rho, wr, keepout, hasPrev); }
+    }
+    best = (lo + hi) / 2;
+  }
+  _pole.copy(_e1).multiplyScalar(Math.cos(best)).addScaledVector(_e2, Math.sin(best));
+  // ease the elbow direction (kept in the torso frame, so turning does not drag it)
+  _pole.applyQuaternion(_yawQi);
+  if (!hasPrev) { P.copy(_pole); _elbowPoleSet[side] = true; }
+  else P.lerp(_pole, 1 - Math.exp(-dt * 25));
+  _pole.copy(P).applyQuaternion(_yawQ);
+  _pole.addScaledVector(_dir, -_pole.dot(_dir));
+  if (_pole.lengthSq() < 1e-10) _pole.copy(_e1);
+  _pole.normalize();
+  _el.copy(_ec).addScaledVector(_pole, rho);
+}
 // headPos/headQuat: world pose of the head. Without a controller, an arm hangs at the side.
-function updateApe(headPos, headQuat) {
+function updateApe(headPos, headQuat, dt = 1 / 72) {
   apeHead.position.copy(headPos);
   apeHead.quaternion.copy(headQuat);
   // torso: under the head, turned by head yaw only
   _fwd.set(0, 0, -1).applyQuaternion(apeHead.quaternion);
   _yawQ.setFromAxisAngle(UP, Math.atan2(-_fwd.x, -_fwd.z));
+  _yawQi.copy(_yawQ).invert();
   apeTorso.position.copy(apeHead.position);
   apeTorso.quaternion.copy(_yawQ);
   apeTorso.updateMatrixWorld();
@@ -2380,10 +2468,10 @@ function updateApe(headPos, headQuat) {
     const S = side ? 'R' : 'L';
     if (PA) _sh.copy(PA.sides[S].shoulder).applyMatrix4(_torsoM);
     else _sh.copy(SHOULDERS[side]).applyMatrix4(apeTorso.matrixWorld);
-    if (h.source) _wr.set(h.apeHand.side * 0.028, 0.1, 0).applyMatrix4(h.grip.matrixWorld);   // wrist, behind the palm (grip space)
-    else if (PA) _wr.set(PA.sides[S].s * 0.028, 0.1, 0).applyMatrix4(_tm2.multiplyMatrices(_torsoM, PA.sides[S].restGrip));
+    // the grip (controller, or the rest pose beside the body): wrist behind the palm, forearm along grip +Y
+    const gm = h.source ? h.grip.matrixWorld : PA ? _gm.multiplyMatrices(_torsoM, PA.sides[S].restGrip) : null;
+    if (gm) _wr.set((h.source ? h.apeHand.side : PA.sides[S].s) * 0.028, 0.1, 0).applyMatrix4(gm);
     else _wr.copy(_restWrist.set(side ? 0.3 : -0.3, -0.9, -0.05)).applyMatrix4(apeTorso.matrixWorld);
-    // two-bone IK: elbow bends down, back and out
     _dir.subVectors(_wr, _sh);
     let reach = _dir.length(), stretch = 1;
     if (PA && reach > UA + LA - 0.001) {
@@ -2393,17 +2481,10 @@ function updateApe(headPos, headQuat) {
       _sh.addScaledVector(_dir, slide / reach);
       reach -= slide;
       stretch = Math.min(1.5, reach / (UA + LA - 0.001));
-      _dir.subVectors(_wr, _sh);
     }
     const ua = UA * stretch, la = LA * stretch;
-    const d = Math.min(Math.max(reach, 0.05), ua + la - 0.001);
-    _dir.normalize();
-    const cosA = (ua * ua + d * d - la * la) / (2 * ua * d);
-    const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-    _pole.set(side ? 0.6 : -0.6, -1, 0.4).applyQuaternion(_yawQ);
-    _pole.addScaledVector(_dir, -_pole.dot(_dir)).normalize();
-    _el.copy(_sh).addScaledVector(_dir, ua * cosA).addScaledVector(_pole, ua * sinA);
-    if (PA) { posePlayerArm(S, _sh, _el, _wr, _yawQ, h, stretch); return; }
+    solveElbow(side, _sh, _wr, ua, la, gm, dt, !!PA);
+    if (PA) { posePlayerArm(S, _sh, _el, _wr, _hinge.crossVectors(_pole, _dir), h, stretch); return; }
     placeLimb(arm.upper, _sh, _el, 0.055);
     placeLimb(arm.lower, _el, _wr, 0.048);
     arm.elbow.position.copy(_el);
@@ -2471,7 +2552,7 @@ function buildPlayerApe(root, info) {
     const grip = new THREE.Matrix4().makeBasis(V(g.x), V(g.y), V(g.z)).setPosition(V(g.origin));
     const gripQ = new THREE.Quaternion().setFromRotationMatrix(grip);
     const handB = bones[`hand_${S}`];
-    const up = bind(`upperarm_${S}`), fo = bind(`forearm_${S}`);
+    const up = bind(`upperarm_${S}`), fo = bind(`forearm_${S}`), ha = bind(`hand_${S}`);
     // finger joints: curl about the same grip-space axes as the procedural hand (see buildApeHand)
     const tdir = new THREE.Vector3(-s * 0.25, -0.4, -0.88).normalize().negate();
     const thumbAxis = new THREE.Vector3(0, s, 0).addScaledVector(tdir, -s * tdir.y).normalize();
@@ -2490,8 +2571,18 @@ function buildPlayerApe(root, info) {
       shoulder: V(info.shoulders[S]).sub(eyesB),
       upper: { bone: bones[`upperarm_${S}`], quat: up.quat, dir: fo.pos.clone().sub(up.pos).normalize() },
       fore: { bone: bones[`forearm_${S}`], quat: fo.quat, dir: new THREE.Vector3(s * 0.028, 0.1, 0).applyMatrix4(grip).sub(fo.pos).normalize() },
-      fingers,
+      fingers, tau: 0,
     };
+    // The elbow is a hinge: each arm bone is posed from its direction and the hinge axis. In the rest pose
+    // (arm straight, out and down, thumb forward) the hinge axis is arm x forward. The bones' rest
+    // orientation relative to that frame is kept here, and the hand's, to measure how far it is turned.
+    const hingeFrame = (d, n) => { const m = n.clone().addScaledVector(d, -n.dot(d)).normalize();
+      return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(m, d, m.clone().cross(d))); };
+    const n0 = sides[S].upper.dir.clone().cross(new THREE.Vector3(0, 0, -1)).normalize();
+    const f = sides[S].fore, u = sides[S].upper, hi = ha.quat.clone().invert();
+    u.inHinge = hingeFrame(u.dir, n0).invert().multiply(up.quat);
+    f.inHinge = hingeFrame(f.dir, n0).invert().multiply(fo.quat);
+    f.relH = hi.clone().multiply(fo.quat); f.dirH = f.dir.clone().applyQuaternion(hi);
   }
   const chest = bind('chest');
   return {
@@ -2521,19 +2612,53 @@ function posePlayerApe(torsoM) {
   _tm.multiplyMatrices(torsoM, PA.chestRel).decompose(_bd, _bq, _bs);
   setBoneWorld(PA.chest, _bd, _bq);
 }
-function posePlayerArm(S, sh, el, wr, yawQ, h, k = 1) {
-  const side = PLAYER_APE.sides[S];
-  for (const [seg, a, b] of [[side.upper, sh, el], [side.fore, el, wr]]) {
-    _bd.copy(seg.dir).applyQuaternion(yawQ);
-    _bd2.subVectors(b, a).normalize();
-    _bq.setFromUnitVectors(_bd, _bd2).multiply(_bq2.copy(yawQ).multiply(seg.quat));
-    setBoneWorld(seg.bone, a, _bq, k);   // k > 1: the arm is stretched to reach the hand
-  }
+// Set a bone's world transform, stretched by k along dir (and a little thinner), through its matrix:
+// a stretched parent would shear its child, which position/quaternion/scale cannot hold.
+const _sm = new THREE.Matrix4(), _sm2 = new THREE.Matrix4();
+function setBoneWorldStretched(bone, pos, quat, dir, k) {
+  bone.parent.updateWorldMatrix(true, false);
+  const t = Math.pow(k, -0.3), a = k - t;
+  _sm.set(t + a * dir.x * dir.x, a * dir.x * dir.y, a * dir.x * dir.z, 0,
+    a * dir.y * dir.x, t + a * dir.y * dir.y, a * dir.y * dir.z, 0,
+    a * dir.z * dir.x, a * dir.z * dir.y, t + a * dir.z * dir.z, 0,
+    0, 0, 0, 1).multiply(_sm2.makeRotationFromQuaternion(quat)).setPosition(pos);
+  bone.matrixAutoUpdate = false;
+  bone.matrix.copy(_sm2.copy(bone.parent.matrixWorld).invert()).multiply(_sm);
+  bone.updateMatrixWorld(true);
+}
+const _uq = new THREE.Quaternion(), _fq = new THREE.Quaternion(), _hq = new THREE.Quaternion(), _tq = new THREE.Quaternion(),
+  _du = new THREE.Vector3(), _df = new THREE.Vector3(), _hn = new THREE.Vector3(), _hb = new THREE.Vector3(), _hm = new THREE.Matrix4();
+function hingeQuat(out, d, n, inHinge) {   // bone orientation for direction d and hinge axis n (unit, n _|_ d)
+  _hm.makeBasis(n, d, _hb.crossVectors(n, d));
+  return out.setFromRotationMatrix(_hm).multiply(inHinge);
+}
+// hinge: the elbow's hinge axis (from the IK). The hand's roll about the forearm (palm up or down) is
+// shared half and half between the elbow and the wrist, so neither joint twists far enough to pinch.
+function posePlayerArm(S, sh, el, wr, hinge, h, k = 1) {
+  const side = PLAYER_APE.sides[S], f = side.fore;
   // hand bone: on the controller grip, or in the rest pose beside the body
   if (h?.source) _tm.multiplyMatrices(h.grip.matrixWorld, side.handInGrip);
   else _tm.multiplyMatrices(_tm2.multiplyMatrices(_restTorso, side.restGrip), side.handInGrip);
-  _tm.decompose(_bd, _bq, _bs);
-  setBoneWorld(side.hand, _bd, _bq);
+  _tm.decompose(_bd, _hq, _bs);
+  setBoneWorld(side.hand, _bd, _hq);
+  _du.subVectors(el, sh).normalize();
+  _df.subVectors(wr, el).normalize();
+  _hn.copy(hinge).addScaledVector(_du, -hinge.dot(_du)).normalize();
+  hingeQuat(_uq, _du, _hn, side.upper.inHinge);
+  _hn.copy(hinge).addScaledVector(_df, -hinge.dot(_df)).normalize();
+  hingeQuat(_fq, _df, _hn, f.inHinge);
+  // the forearm as the hand carries it: its turn from the hinge-posed forearm is the hand's roll
+  _bd.copy(f.dirH).applyQuaternion(_hq);
+  _bq.setFromUnitVectors(_bd, _df).multiply(_tq.copy(_hq).multiply(f.relH));
+  _tq.copy(_fq).invert().premultiply(_bq);
+  let tau = 2 * Math.atan2(_tq.x * _df.x + _tq.y * _df.y + _tq.z * _df.z, _tq.w);
+  tau = Math.atan2(Math.sin(tau), Math.cos(tau));
+  // past half a turn either way, keep turning the way it was going (no flip at exactly half a turn)
+  for (const c of [tau - 2 * Math.PI, tau + 2 * Math.PI]) if (Math.abs(c) < 3.6 && Math.abs(c - side.tau) < Math.abs(tau - side.tau)) tau = c;
+  side.tau = tau;
+  _fq.premultiply(_tq.setFromAxisAngle(_df, tau * 0.5));
+  setBoneWorldStretched(side.upper.bone, sh, _uq, _du, k);   // k > 1: the arm is stretched to reach the hand
+  setBoneWorldStretched(f.bone, el, _fq, _df, k);
   // fingers follow the hand pose curls
   const curl = h?.apeHand?.curl ?? { index: 0, big: 0, thumb: 0 };
   for (const f of ['index', 'big', 'thumb']) {
@@ -2802,7 +2927,7 @@ renderer.setAnimationLoop(() => {
     for (const h of hands) if (h.source) { trackHand(h, dt); stepHandPose(h, dt); }
     checkRips();
     camera.updateMatrixWorld();
-    updateApe(camera.getWorldPosition(_apePos), camera.getWorldQuaternion(_apeQuat));
+    updateApe(camera.getWorldPosition(_apePos), camera.getWorldQuaternion(_apeQuat), dt);
     apeJaw.rotation.x = -0.5 * stepVoice(dt);   // the face looks down -z, so a negative turn drops the chin
     const left = hands.find((h) => h.handedness === 'left');
     if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
@@ -2829,7 +2954,7 @@ renderer.setAnimationLoop(() => {
       camera.lookAt(0, 1, -3);
     }
     // show the ape standing at spawn, looking into the mirror
-    updateApe(_apePos.set(SPAWN.x, settings.height, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2));
+    updateApe(_apePos.set(SPAWN.x, settings.height, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2), dt);
   }
   for (const b of bodies.slice()) stepBody(b, dt);
   for (const b of bodies) stepBleeding(b, dt);
