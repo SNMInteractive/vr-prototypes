@@ -28,8 +28,9 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quater
 const ease = (k) => 1 - (1 - k) ** 3;
 
 export async function createBaboonGame(G) {
-  const kit = await loadBaboonKit('assets/baboon.glb');
+  const kit = await loadBaboonKit('assets/baboon.glb', G.envMap);
   const map = buildBaboonMap(G.scene);
+  map.loadPiles();   // skull piles show up when their model is in; colliders are there from the start
   const coatOf = (nr) => COATS[(nr - 1) % COATS.length];
   const myNr = () => G.NET.roster?.()?.me ?? 0;
 
@@ -50,6 +51,8 @@ export async function createBaboonGame(G) {
       return env * (0.6 * Math.sign(Math.sin(2 * Math.PI * f * t)) * 0.4 + 0.5 * Math.sin(2 * Math.PI * f * 2.01 * t) + lp2 * 1.4 + lp * 2); }),
     breath: buf(1.6, (t, n, lp, lp2) => { const env = Math.sin(Math.PI * Math.min(1, t / 1.5)) ** 2; return env * (lp * 3.5 + lp2 * 0.35 + 0.25 * Math.sin(2 * Math.PI * 55 * t) * (0.5 + 0.5 * Math.sin(t * 30))); }),
     tick: buf(0.05, (t) => Math.sin(2 * Math.PI * 1600 * t) * Math.exp(-t * 90) * 0.6),
+    bonk: buf(0.25, (t, n, lp, lp2) => Math.sin(2 * Math.PI * 610 * t) * Math.exp(-t * 28) * 0.8 + Math.sin(2 * Math.PI * 1240 * t) * Math.exp(-t * 45) * 0.3 + lp2 * Math.exp(-t * 60)),
+    whoosh: buf(0.4, (t, n, lp, lp2) => (lp2 * 1.4 + lp * 0.8) * Math.sin(Math.PI * Math.min(1, t / 0.4)) ** 2),
     sting: buf(1.6, (t, n, lp) => (Math.sin(2 * Math.PI * 110 * t) + Math.sin(2 * Math.PI * 116.5 * t) + 0.6 * Math.sin(2 * Math.PI * 55 * t)) * Math.exp(-t * 1.6) * 0.35 + lp * Math.exp(-t * 3)),
   };
   const pool = [];
@@ -81,8 +84,9 @@ export async function createBaboonGame(G) {
   // hands), so they are silent: its hands make the sound when they land (handLanded).
   function onPlant(kind, pos, speed, limb, m, mode) {
     if (mode === 'player') return;
-    if (kind === 'foot') { sound('stomp', pos, 1.1, 0.9, 2); return; }
-    sound('thud', pos, 0.9, 1, 2);
+    // the computer baboon: loud (Shady: "slightly quieter ... while making it still loud")
+    if (kind === 'foot') { sound('stomp', pos, 2.4, 0.9, 4); return; }
+    sound('thud', pos, 1.8, 0.95, 3.5);
     handPrint(pos, speed, m);
   }
   function handPrint(pos, speed, m) {
@@ -136,7 +140,7 @@ export async function createBaboonGame(G) {
     c.fillStyle = '#111'; c.beginPath(); c.arc(256, 256, 255, 0, Math.PI * 2); c.fill();
     if (!order.length) {
       c.fillStyle = '#c8b090'; c.font = 'bold 44px monospace'; c.textAlign = 'center';
-      c.fillText('BABOON', 256, 240); c.fillText('WHEEL', 256, 300);
+      c.fillText('BONEGRIN', 256, 240); c.fillText('WHEEL', 256, 300);
     }
     order.forEach((nr, i) => {
       // segment i is centred at (i + 0.5) / n of a turn clockwise from the top
@@ -179,7 +183,7 @@ export async function createBaboonGame(G) {
     c.fillStyle = '#0b0606'; c.fillRect(0, 0, 512, 320);
     c.strokeStyle = '#5a1010'; c.lineWidth = 8; c.strokeRect(4, 4, 504, 312);
     c.fillStyle = '#ff5030'; c.font = 'bold 44px monospace'; c.textAlign = 'center';
-    c.fillText('BABOON', 256, 58);
+    c.fillText('BONEGRIN', 256, 58);
     c.font = 'bold 28px monospace'; c.fillStyle = '#e8d0b0';
     const r = roster(), n = r ? r.players.length : 1;
     const lines = [];
@@ -188,11 +192,11 @@ export async function createBaboonGame(G) {
     else if (game.ph === 'spin') lines.push('SPINNING THE WHEEL...');
     else if (game.ph === 'round') {
       const alive = game.order.filter((nr) => nr !== game.pick && !game.dead.has(nr) && r?.players.includes(nr)).length;
-      lines.push(`BABOON: ${wheelLabel(game.pick)}`, `${alive} APES STILL WHOLE`, `TIME ${Math.floor(game.tLeft / 60)}:${String(Math.floor(game.tLeft % 60)).padStart(2, '0')}`);
-    } else if (game.ph === 'end') lines.push(game.win === 'baboon' ? 'THE BABOON WINS' : 'THE APES SURVIVED', `NEXT SPIN IN ${Math.ceil(game.tLeft)}`);
+      lines.push(`BONEGRIN: ${wheelLabel(game.pick)}`, `${alive} APES STILL WHOLE`, `TIME ${Math.floor(game.tLeft / 60)}:${String(Math.floor(game.tLeft % 60)).padStart(2, '0')}`);
+    } else if (game.ph === 'end') lines.push(game.win === 'baboon' ? 'BONEGRIN WINS' : 'THE APES SURVIVED', `NEXT SPIN IN ${Math.ceil(game.tLeft)}`);
     lines.forEach((l, i) => c.fillText(l, 256, 130 + i * 52));
     c.font = '18px monospace'; c.fillStyle = '#8a7060';
-    c.fillText('A: FLASHLIGHT   ONLY THE BABOON CAN RIP', 256, 296);
+    c.fillText('A: FLASHLIGHT   ONLY BONEGRIN CAN RIP', 256, 296);
     boardTex.needsUpdate = true;
   }
 
@@ -244,8 +248,8 @@ export async function createBaboonGame(G) {
   function onPhase(was) {
     boardT = 0;
     const me = myNr();
-    if (game.ph === 'spin') { game.spinT = SPIN_TIME - game.tLeft; wheelTicks = -1; drawWheel(game.order); if (was !== 'spin') say('SPINNING THE WHEEL', 'WHO WILL BE THE BABOON?', 3, '#ffd080'); }
-    if (game.ph !== 'round') { dropAll(); clearLost(); }
+    if (game.ph === 'spin') { game.spinT = SPIN_TIME - game.tLeft; wheelTicks = -1; drawWheel(game.order); if (was !== 'spin') say('SPINNING THE WHEEL', 'WHO WILL BE BONEGRIN?', 3, '#ffd080'); }
+    if (game.ph !== 'round') { dropAll(); clearLost(); clearBalls(); }
     if (game.ph === 'round' && was !== 'round') {
       dropAll();
       clearLost();
@@ -255,17 +259,17 @@ export async function createBaboonGame(G) {
       if (game.pick === me) {
         becomeBaboon(true);
         G.teleport(map.den, map.denYaw);
-        say('YOU ARE THE BABOON', 'GRAB THE APES AND RIP THEM APART', 5);
+        say('YOU ARE BONEGRIN', 'GRAB THE APES AND RIP THEM APART', 5);
       } else {
         becomeBaboon(false);
         G.teleport(_v.copy(map.spawn).add(_v2.set(((me * 7) % 9 - 4) * 0.5, 0, ((me * 3) % 5 - 2) * 0.5)), map.spawnYaw);
-        say(`${wheelLabel(game.pick)} IS THE BABOON`, 'RUN. HIDE. DON\'T GET GRABBED', 5);
+        say(`${wheelLabel(game.pick)} IS BONEGRIN`, 'RUN. HIDE. DON\'T GET GRABBED', 5);
       }
       sound('sting', G.camera.getWorldPosition(_v), 1.5);
     }
     if (game.ph === 'end' && was === 'round') {
       const won = (game.win === 'baboon') === iAmBaboon;
-      say(game.win === 'baboon' ? 'THE BABOON WINS' : 'THE APES SURVIVED', won ? 'YOU WIN' : 'YOU LOSE', 5, won ? '#80ff90' : '#ff4a30');
+      say(game.win === 'baboon' ? 'BONEGRIN WINS' : 'THE APES SURVIVED', won ? 'YOU WIN' : 'YOU LOSE', 5, won ? '#80ff90' : '#ff4a30');
       becomeBaboon(false);
       if (!myDead || deadT > 3) { myDead = false; setGhost(false); }   // just killed: the death plays out first (stepDeath)
     }
@@ -284,6 +288,11 @@ export async function createBaboonGame(G) {
       if (changed) onPhase(changed && was === d.ph ? 'x' : was);
       if (game.dead.has(myNr()) && !myDead && game.ph === 'round') die(null);
       boardT = 0;
+    } else if (d.k === 'bonk') {
+      applyBonk(d);
+    } else if (d.k === 'ball') {
+      if (from !== undefined && game.pick && from !== game.pick) return;
+      applyBall({ ...d, from });
     } else if (d.k === 'kill' || d.k === 'hold' || d.k === 'drop' || d.k === 'limb') {
       if (from !== undefined && game.pick && from !== game.pick && d.k !== 'kill') return;   // only the baboon picks apes up
       if (d.k === 'kill') applyKill(d, from);
@@ -553,6 +562,7 @@ export async function createBaboonGame(G) {
   // you are the baboon and you grabbed: is there an ape in your hand? Then you hold it.
   function onGrab(h) {
     if (!active || !iAmBaboon || game.ph !== 'round') return false;
+    if (takeBall(h)) return true;
     const r = roster();
     if (!r) return false;
     let best = null, bestD = KILL_REACH;
@@ -561,6 +571,7 @@ export async function createBaboonGame(G) {
       if (nr === myNr() || game.dead.has(nr)) continue;
       const p = G.NET.remote?.(nr);
       if (!p || !p.group.visible) continue;
+      if (map.inSafe(p.head.getWorldPosition(_v).x, _v.z)) continue;   // safe in the safe zone
       const gone = lost.get(nr) || {};
       for (const [part, dy, bonus] of [['head', 0, 0], ['body', -0.35, 0.18], ['body', -0.6, 0.18], ['L', 0, 0], ['R', 0, 0]]) {
         if (gone[part] || !partAt(p, part, _pp)) continue;
@@ -586,6 +597,7 @@ export async function createBaboonGame(G) {
   }
   // you let go of an ape: it flies off with your hand's swing
   function onRelease(h) {
+    if (throwBall(h)) return true;
     const a = h.holdingApe;
     if (!a) return false;
     h.holdingApe = null;
@@ -658,7 +670,7 @@ export async function createBaboonGame(G) {
     H.by = d.by;
     H.parts[d.hs] = d.part;
     holds.set(d.v, H);
-    if (d.v === myNr()) { for (const h of G.hands) G.pulse(h, 0.8, 120); say('THE BABOON HAS YOU', 'DON\'T LET IT PULL YOU APART', 2.5); }
+    if (d.v === myNr()) { for (const h of G.hands) G.pulse(h, 0.8, 120); say('BONEGRIN HAS YOU', 'DON\'T LET IT PULL YOU APART', 2.5); }
   }
   function applyDrop(d) {
     const H = holds.get(d.v);
@@ -766,7 +778,7 @@ export async function createBaboonGame(G) {
   }
 
   // ---------- the baboon on its own: hunts you when you are alone ----------
-  const ai = { m: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, state: 'idle', t: 0, attack: null, to: new THREE.Vector3(), stuck: 0, side: 1, roarT: 0, breathT: 0, last: new THREE.Vector3() };
+  const ai = { m: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, state: 'idle', t: 0, attack: null, to: new THREE.Vector3(), stuck: 0, side: 1, roarT: 0, breathT: 0, ballT: 8, jump: null, last: new THREE.Vector3() };
   function aiReset() {
     ai.m = ai.m ?? makeMonster();
     ai.m.root.visible = true;
@@ -801,6 +813,9 @@ export async function createBaboonGame(G) {
       ai.pos.x += (dx / d) * (AI.radius - d);
       ai.pos.z += (dz / d) * (AI.radius - d);
     }
+    // the safe zone: pushed back out of it
+    { const S = map.safe, ex = ai.pos.x - S.x, ez = ai.pos.z - S.z, d = Math.hypot(ex, ez), R = S.r + AI.radius;
+      if (d < R) { const k = d > 1e-3 ? R / d : 0; ai.pos.x = S.x + (k ? ex * k : R); ai.pos.z = S.z + (k ? ez * k : 0); } }
     const g = map.groundAt(ai.pos.x, ai.pos.z, ai.pos.y + 0.7);
     if (g > ai.pos.y) ai.pos.y = Math.min(g, ai.pos.y + dt * 4);
     else { ai.vel.y -= 14 * dt; ai.pos.y = Math.max(g, ai.pos.y + ai.vel.y * dt); if (ai.pos.y === g) ai.vel.y = 0; }
@@ -815,7 +830,9 @@ export async function createBaboonGame(G) {
     ai.t += dt;
     G.camera.getWorldPosition(_me);
     const dx = _me.x - ai.pos.x, dz = _me.z - ai.pos.z, dist = Math.hypot(dx, dz), dy = _me.y - ai.pos.y;
-    const canSee = !myDead && dist < AI.seeRange;
+    const canSee = !myDead && dist < AI.seeRange && !map.inSafe(_me.x, _me.z);   // in the safe zone it loses you
+    ai.ballT -= dt;
+    if (ai.state === 'jump') { stepJump(dt); return; }
     ai.roarT -= dt;
     if (ai.state === 'idle') {
       aiMove(_v2.set(0, 0, 0), 0, dt);
@@ -834,7 +851,20 @@ export async function createBaboonGame(G) {
       _v2.set(dx, 0, dz);
       if (ai.stuck > 0) { ai.stuck -= dt; _v2.set(-dz * ai.side, 0, dx * ai.side); }
       aiMove(_v2, dist < 3 ? AI.chaseSpeed * 0.7 : AI.chaseSpeed, dt);
-      if (myDead || dist > AI.seeRange * 1.4) { ai.state = 'walk'; ai.t = 0; aiPick(); }
+      // you're up on something it can't walk onto: it jumps up there (or onto what blocks its way)
+      const gMe = map.groundAt(_me.x, _me.z, _me.y - 0.3);
+      if (!myDead && gMe > ai.pos.y + 0.6 && gMe < ai.pos.y + 4.6 && dist < 7) {
+        _v2.set(-dx, 0, -dz).setLength(Math.min(0.6, dist * 0.5)).add(_me);
+        if (Math.abs(map.groundAt(_v2.x, _v2.z, gMe + 0.1) - gMe) > 0.05) _v2.copy(_me);
+        if (startJump(_v2.setY(gMe))) return;
+      } else if (ai.stuck > 0.8) {
+        _v2.set(dx, 0, dz).setLength(1.3).add(ai.pos);
+        const g = map.groundAt(_v2.x, _v2.z, ai.pos.y + 4.6);
+        if (g > ai.pos.y + 0.6 && startJump(_v2.setY(g))) return;
+      }
+      // you're out of reach (far, or up high): a baseball at you, every 20 s
+      if (canSee && ai.ballT <= 0 && (dist > 9 || (dy > 1.6 && dist > 3)) && dist < 17) { ai.state = 'throw'; ai.attack = { side: 'R', t: 0 }; ai.thrown = false; }
+      if (myDead || dist > AI.seeRange * 1.4 || (!canSee && map.inSafe(_me.x, _me.z))) { ai.state = 'walk'; ai.t = 0; aiPick(); }
       else if (dist < AI.reach && dy > -0.8 && dy < 1.9) { ai.state = 'attack'; ai.attack = { side: Math.random() < 0.5 ? 'L' : 'R', t: 0 }; sound('roar', ai.m.eyeWorld(_v), 3, 1.2); }
     } else if (ai.state === 'attack') {
       aiMove(_v2.set(dx, 0, dz), 1.2, dt);
@@ -842,23 +872,276 @@ export async function createBaboonGame(G) {
       ai.attack.t = Math.min(1, ai.attack.t + dt / AI.attackTime);
       if (k0 < 0.6 && ai.attack.t >= 0.6 && !myDead && dist < AI.hitReach && dy > -0.8 && dy < 2.1) aiKill();
       if (ai.attack.t >= 1) { ai.state = myDead ? 'feast' : 'run'; ai.t = 0; }
+    } else if (ai.state === 'throw') {   // a wind-up and a throw with its right arm
+      aiMove(_v2.set(dx, 0, dz), 0.5, dt);
+      ai.attack.t = Math.min(1, ai.attack.t + dt / 0.7);
+      if (!ai.thrown && ai.attack.t >= 0.6) { ai.thrown = true; aiThrow(); }
+      if (ai.attack.t >= 1) { ai.state = 'run'; ai.t = 0; }
     } else if (ai.state === 'feast') {
       aiMove(_v2.set(0, 0, 0), 0, dt);
       ai.breathT -= dt;
       if (ai.breathT <= 0) { ai.breathT = 2; sound('breath', ai.m.eyeWorld(_v), 2, 0.7); }
       if (ai.t > 5) { ai.state = 'walk'; ai.t = 0; aiPick(); }
     }
+    poseAI(dt);
+  }
+  function poseAI(dt) {
     ai.m.root.position.copy(ai.pos);
     ai.m.root.rotation.set(0, ai.yaw, 0);
-    ai.m.pose({ mode: 'ai', state: ai.state === 'feast' ? 'feast' : ai.state, look: ai.state === 'idle' || ai.state === 'walk' ? null : _me, attack: ai.attack }, dt);
+    const st = ai.state === 'throw' ? 'attack' : ai.state;
+    ai.m.pose({ mode: 'ai', state: st, look: ai.state === 'idle' || ai.state === 'walk' ? null : _me, attack: ai.attack }, dt);
     if (ai.state !== 'idle') drip(ai.m, dt);
+  }
+  // a leap onto higher ground: a high arc to the spot, no walls on the way
+  function startJump(to) {
+    if (map.inSafe(to.x, to.z, 0.8)) return false;
+    const h = Math.max(0, to.y - ai.pos.y);
+    ai.jump = { from: ai.pos.clone(), to: to.clone(), t: 0, dur: 0.5 + 0.07 * h, top: Math.max(ai.pos.y, to.y) + 1.1 };
+    ai.state = 'jump';
+    ai.yaw = Math.atan2(to.x - ai.pos.x, to.z - ai.pos.z);
+    sound('roar', ai.m.eyeWorld(_v), 2.6, 1.15);
+    return true;
+  }
+  function stepJump(dt) {
+    const J = ai.jump;
+    J.t = Math.min(1, J.t + dt / J.dur);
+    const k = J.t, c = 2 * J.top - (J.from.y + J.to.y) / 2;   // a parabola through the top
+    const prev = ai.pos.clone();
+    ai.pos.set(J.from.x + (J.to.x - J.from.x) * k, (1 - k) * (1 - k) * J.from.y + 2 * (1 - k) * k * c + k * k * J.to.y, J.from.z + (J.to.z - J.from.z) * k);
+    ai.vel.subVectors(ai.pos, prev).divideScalar(Math.max(dt, 1e-3));
+    if (k >= 1) {
+      ai.vel.set(0, 0, 0);
+      ai.state = 'run'; ai.t = 0; ai.stuck = 0;
+      sound('stomp', ai.pos, 2.8, 0.8, 4);
+      G.addDecal(ai.pos.x, ai.pos.y, ai.pos.z, 0.4, { grow: 0.6 });
+    }
+    poseAI(dt);
   }
   function aiKill() {
     G.camera.getWorldPosition(_me);
+    if (map.inSafe(_me.x, _me.z)) return;
     const toMe = Math.atan2(_me.x - ai.pos.x, _me.z - ai.pos.z);
     const tear = ['head', 'L', 'R', 'body'][(Math.random() * 4) | 0];
     makeCorpse(200000 + (killN++ % 1000), _me, toMe, G.myColor, tear);
     die(null);
+  }
+
+  // ---------- the baseball ----------
+  // Shady: the baboon can throw a ball at a player; it knocks them down (they drop and can't move for half a
+  // second); 20 s between throws; a button that doesn't block the view; thrown with your arm. The ball sits
+  // on the back of your left wrist when it's ready (a ring round it fills up again after a throw): grab it
+  // with your right hand, swing, let go. A light toss puts it back. Throws near someone bend a little
+  // toward them. The computer baboon throws one at you too when you're out of its reach.
+  // Messages: ball {id, p, v} from the baboon, bonk {v, id} from whoever it hit (their client decides).
+  const BALL = { r: 0.06, cooldown: 20, stun: 0.5, throwMult: 1.35, maxSpeed: 26, life: 6, g: 9.8, hitR: 0.2, assist: 0.26 };
+  const ballTex = (() => {   // white leather, two red seams that wind round it, stitches across them
+    const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+    const x = c.getContext('2d');
+    x.fillStyle = '#f2ede2'; x.fillRect(0, 0, 512, 256);
+    for (let i = 0; i < 1400; i++) { x.fillStyle = `rgba(150,135,110,${Math.random() * 0.06})`; x.fillRect(Math.random() * 512, Math.random() * 256, 2 + Math.random() * 5, 2 + Math.random() * 5); }
+    const seam = (u, k) => 128 + k * 70 * Math.cos(u * 4 * Math.PI) - k * 0;   // two waves round the ball
+    for (const k of [1, -1]) {
+      const off = k > 0 ? 0 : 0.25;
+      x.strokeStyle = 'rgba(200,190,170,0.9)'; x.lineWidth = 3; x.beginPath();
+      for (let i = 0; i <= 256; i++) { const u = i / 256, X = u * 512, Y = 128 + 70 * Math.cos((u + off) * 4 * Math.PI) * 0.62 * k + (k > 0 ? -18 : 18); i ? x.lineTo(X, Y) : x.moveTo(X, Y); }
+      x.stroke();
+      x.strokeStyle = '#c8202a'; x.lineWidth = 2.2;
+      for (let i = 0; i < 64; i++) {   // little V stitches along the seam
+        const u = (i + 0.5) / 64, X = u * 512, Y = 128 + 70 * Math.cos((u + off) * 4 * Math.PI) * 0.62 * k + (k > 0 ? -18 : 18);
+        const d = -70 * 0.62 * k * 4 * Math.PI * Math.sin((u + off) * 4 * Math.PI) / 512, nx = -d, ny = 1, L = Math.hypot(nx, ny);
+        x.beginPath(); x.moveTo(X - 4 + nx / L * 6, Y + ny / L * 6); x.lineTo(X, Y); x.lineTo(X - 4 - nx / L * 6, Y - ny / L * 6); x.stroke();
+      }
+    }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  })();
+  const ballGeo = new THREE.SphereGeometry(BALL.r, 24, 16), ballMat = new THREE.MeshStandardMaterial({ map: ballTex, roughness: 0.6 });
+  const balls = [];   // flying: { mesh, pos, vel, t, by, id, hit }
+  let ballN = 0;
+  const myBall = { state: 'ready', t: 0, hand: null, mesh: new THREE.Mesh(ballGeo, ballMat) };
+  // the button: on the back of your left wrist (grip space: +y back along the forearm, -x the back of a left hand)
+  const holder = new THREE.Group();
+  holder.position.set(-0.055, 0.12, 0.005);
+  const ringCanvas = document.createElement('canvas'); ringCanvas.width = ringCanvas.height = 128;
+  const ringTex = new THREE.CanvasTexture(ringCanvas); ringTex.colorSpace = THREE.SRGBColorSpace;
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.14), new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false }));
+  ring.rotation.y = -Math.PI / 2;   // faces -x, out of the back of the wrist
+  holder.add(ring);
+  const restBall = myBall.mesh;
+  restBall.position.set(-0.045, 0, 0);
+  holder.add(restBall);
+  function drawRing(k) {   // k: 0..1 ready
+    const x = ringCanvas.getContext('2d');
+    x.clearRect(0, 0, 128, 128);
+    x.fillStyle = 'rgba(10,14,12,0.55)'; x.beginPath(); x.arc(64, 64, 60, 0, Math.PI * 2); x.fill();
+    x.lineWidth = 9; x.strokeStyle = 'rgba(255,255,255,0.15)'; x.beginPath(); x.arc(64, 64, 52, 0, Math.PI * 2); x.stroke();
+    x.strokeStyle = k >= 1 ? '#5cff9a' : '#ffb040'; x.beginPath(); x.arc(64, 64, 52, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); x.stroke();
+    if (k < 1) { x.fillStyle = '#ffd9a0'; x.font = 'bold 34px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(Math.ceil(BALL.cooldown * (1 - k))), 64, 66); }
+    ringTex.needsUpdate = true;
+  }
+  drawRing(1);
+  let ringT = 0;
+  function stepHolder(dt) {
+    const left = G.hands.find((h) => h.source && h.handedness === 'left');
+    if (!iAmBaboon || !left) { if (holder.parent) holder.removeFromParent(); return; }
+    if (holder.parent !== left.grip) left.grip.add(holder);
+    if (myBall.state === 'cooldown') {
+      myBall.t -= dt;
+      ringT -= dt;
+      if (ringT <= 0) { ringT = 0.25; drawRing(1 - Math.max(0, myBall.t) / BALL.cooldown); }
+      if (myBall.t <= 0) { myBall.state = 'ready'; drawRing(1); restBall.visible = true; G.pulse(left, 0.4, 60); }
+    }
+  }
+  // grabbing near the wrist button with your right hand takes the ball
+  function takeBall(h) {
+    if (!iAmBaboon || myBall.state !== 'ready' || handSide(h) !== 'R' || !holder.parent) return false;
+    if (restBall.getWorldPosition(_v).distanceTo(h.pos) > 0.13 * (G.playerForm?.scale ?? 1)) return false;
+    myBall.state = 'held';
+    myBall.hand = h;
+    h.grip.add(restBall);
+    restBall.position.set(0, -0.005, -0.045);
+    G.pulse(h, 0.5, 50);
+    return true;
+  }
+  function stowBall() {
+    holder.add(restBall);
+    restBall.position.set(-0.045, 0, 0);
+    myBall.hand = null;
+  }
+  // let go of the ball: a throw (or a light toss: back on the wrist)
+  function throwBall(h) {
+    if (myBall.hand !== h) return false;
+    _v2.copy(h.vel).multiplyScalar(BALL.throwMult);
+    stowBall();
+    if (_v2.length() < 1.6) { myBall.state = 'ready'; return true; }
+    if (_v2.length() > BALL.maxSpeed) _v2.setLength(BALL.maxSpeed);
+    aimAssist(h.pos, _v2);
+    myBall.state = 'cooldown'; myBall.t = BALL.cooldown; restBall.visible = false; drawRing(0);
+    const id = myNr() * 1000 + (ballN++ % 1000);
+    launchBall(h.pos, _v2, myNr(), id);
+    G.NET.sendGame?.({ k: 'ball', id, p: [r2(h.pos.x), r2(h.pos.y), r2(h.pos.z)], v: [r2(_v2.x), r2(_v2.y), r2(_v2.z)] });
+    return true;
+  }
+  // the launch velocity of the given speed that hits target from p on the low arc (null if out of range)
+  function lob(p, target, speed, out) {
+    const dx = target.x - p.x, dz = target.z - p.z, x = Math.hypot(dx, dz), y = target.y - p.y, g = BALL.g, s2 = speed * speed;
+    const disc = s2 * s2 - g * (g * x * x + 2 * y * s2);
+    if (disc < 0 || x < 1e-3) return null;
+    const th = Math.atan((s2 - Math.sqrt(disc)) / (g * x));
+    return out.set((dx / x) * Math.cos(th) * speed, Math.sin(th) * speed, (dz / x) * Math.cos(th) * speed);
+  }
+  const _aim = new THREE.Vector3(), _tgt = new THREE.Vector3(), _best = new THREE.Vector3();
+  function aimAssist(p, vel) {
+    const r = roster(), speed = vel.length();
+    let bestA = BALL.assist, found = false;
+    for (const nr of r?.players ?? []) {
+      if (nr === myNr() || game.dead.has(nr)) continue;
+      const q = G.NET.remote?.(nr);
+      if (!q || !q.group.visible) continue;
+      q.head.getWorldPosition(_tgt).y -= 0.3;
+      if (map.inSafe(_tgt.x, _tgt.z) || !lob(p, _tgt, speed, _aim)) continue;
+      const a = _aim.angleTo(vel);
+      if (a < bestA) { bestA = a; _best.copy(_aim); found = true; }
+    }
+    if (found) vel.lerp(_best, 0.75).setLength(speed);
+  }
+  function aiThrow() {
+    G.camera.getWorldPosition(_tgt).y -= 0.3;
+    const p = ai.m.clawWorld('R', _v3);
+    if (!lob(p, _tgt, 15, _aim)) return;
+    _aim.applyAxisAngle(_v4.set(0, 1, 0), (Math.random() - 0.5) * 0.03);   // a good arm, not a perfect one
+    _aim.y += (Math.random() - 0.5) * 0.25;
+    ai.ballT = BALL.cooldown;
+    launchBall(p, _aim, 'ai', -1 - (ballN++ % 1000));
+  }
+  function launchBall(p, v, by, id) {
+    const mesh = new THREE.Mesh(ballGeo, ballMat);
+    mesh.position.copy(p);
+    map.group.add(mesh);
+    balls.push({ mesh, pos: mesh.position, vel: new THREE.Vector3().copy(v), t: 0, by, id, hit: false });
+    sound('whoosh', p, 1.2, 1 + Math.random() * 0.2, 2);
+  }
+  const _bq = new THREE.Vector3(), _bn = new THREE.Vector3(), _ba = new THREE.Vector3();
+  function stepBalls(dt) {
+    for (let i = balls.length - 1; i >= 0; i--) {
+      const b = balls[i];
+      b.t += dt;
+      if (b.t > BALL.life) { b.mesh.removeFromParent(); balls.splice(i, 1); continue; }
+      for (let k = 0; k < 3; k++) {   // small steps: a fast ball can't skip through a wall
+        const h = dt / 3;
+        b.vel.y -= BALL.g * h;
+        b.pos.addScaledVector(b.vel, h);
+        for (const c of map.colliders) {
+          _bq.copy(b.pos).clamp(c.min, c.max);
+          const d = _bq.distanceTo(b.pos);
+          if (d >= BALL.r) continue;
+          if (d > 1e-5) _bn.subVectors(b.pos, _bq).divideScalar(d); else _bn.set(0, 1, 0);
+          b.pos.copy(_bq).addScaledVector(_bn, BALL.r);
+          const vn = b.vel.dot(_bn);
+          if (vn < 0) {
+            b.vel.addScaledVector(_bn, -1.45 * vn).multiplyScalar(0.85);
+            if (-vn > 2.5) sound('bonk', b.pos, Math.min(1, -vn / 12), 0.7, 2);
+          }
+        }
+      }
+      const sp = b.vel.length();   // it spins as it flies or rolls
+      if (sp > 0.05) b.mesh.rotateOnWorldAxis(_ba.set(b.vel.z, 0, -b.vel.x).normalize(), (sp * dt) / BALL.r);
+      hitMe(b);
+    }
+  }
+  // a ball that reaches you knocks you down (your client decides, and tells everyone)
+  function hitMe(b) {
+    if (b.hit || b.by === myNr() || iAmBaboon || myDead || !active || G.HOOKS.carried) return;
+    G.camera.getWorldPosition(_me);
+    if (map.inSafe(_me.x, _me.z)) return;
+    const R = BALL.r + BALL.hitR;
+    let hit = b.pos.distanceTo(_me) < R || b.pos.distanceTo(_v4.copy(_me).setY(_me.y - 0.35)) < R + 0.05;
+    for (const h of G.hands) if (h.source && b.pos.distanceTo(h.pos) < BALL.r + 0.08) hit = true;
+    if (!hit) return;
+    b.hit = true;
+    _bn.subVectors(b.pos, _me).setY(0.3).normalize();
+    b.vel.reflect(_bn).multiplyScalar(0.35);
+    knockDown(b);
+    if (b.id >= 0) G.NET.sendGame?.({ k: 'bonk', v: myNr(), id: b.id });
+  }
+  function knockDown(b) {
+    G.HOOKS.stun = BALL.stun;
+    _v.copy(b.vel).setY(0);
+    if (_v.lengthSq() > 1e-4) _v.setLength(-1.2);   // a little shove the way it came from... and down you go
+    G.velocity.set(_v.x, Math.min(G.velocity.y, -1), _v.z);
+    for (const h of G.hands) { h.anchor = null; G.pulse(h, 1, 300); }
+    redOut.visible = true; redOut.material.opacity = 0.4; deadT = 1.5;
+    sound('bonk', G.camera.getWorldPosition(_v), 1.6, 1);
+    say('BONK!', 'YOU GOT KNOCKED DOWN', 1.2, '#ffd080');
+  }
+  function applyBall(d) { launchBall(_v.fromArray(d.p), _v2.fromArray(d.v), d.from, d.id); }
+  function applyBonk(d) {
+    const b = balls.find((x) => x.id === d.id);
+    if (!b || b.hit) return;
+    b.hit = true;
+    b.vel.multiplyScalar(-0.3);
+    sound('bonk', b.pos, 1.4, 1);
+    if (d.v !== myNr()) say(`${wheelLabel(d.v)} GOT KNOCKED DOWN`, '', 1.5, '#ffd080');
+  }
+  function clearBalls() {
+    for (const b of balls) b.mesh.removeFromParent();
+    balls.length = 0;
+    if (myBall.hand) stowBall();
+    myBall.state = 'ready'; myBall.t = 0; restBall.visible = true; drawRing(1);
+  }
+
+  // the baboon can't come into the safe zone: you're pushed back out at its edge
+  let safeSayT = 0;
+  function keepOutOfSafe(dt) {
+    safeSayT -= dt;
+    G.camera.getWorldPosition(_v);
+    const S = map.safe, ex = _v.x - S.x, ez = _v.z - S.z, d = Math.hypot(ex, ez), R = S.r + 0.35;
+    if (d >= R) return;
+    const nx = d > 1e-3 ? ex / d : 1, nz = d > 1e-3 ? ez / d : 0;
+    G.rig.position.x += nx * (R - d);
+    G.rig.position.z += nz * (R - d);
+    const vin = G.velocity.x * nx + G.velocity.z * nz;
+    if (vin < 0) { G.velocity.x -= vin * nx; G.velocity.z -= vin * nz; }
+    if (safeSayT <= 0) { safeSayT = 6; say('SAFE ZONE', 'BONEGRIN CAN\'T GO IN THERE', 2, '#5cff9a'); }
   }
 
   // ---------- enter, leave, every frame ----------
@@ -871,13 +1154,14 @@ export async function createBaboonGame(G) {
     iAmBaboon = false;
     clearLost();
     aiReset();
-    say('THE BABOON MAP', 'IT HUNTS IN THE DARK. PRESS A FOR LIGHT', 5);
+    say('BONEGRIN\'S LAIR', 'IT HUNTS IN THE DARK. PRESS A FOR LIGHT', 5);
     drawBoard();
   }
   function leave() {
     becomeBaboon(false);
     dropAll();
     clearLost();
+    clearBalls();
     active = false;
     setGhost(false);
     map.group.visible = false;
@@ -902,7 +1186,9 @@ export async function createBaboonGame(G) {
     if (game.ph === 'solo') stepAI(frameDt);
     else aiHide();
     if (game.ph === 'spin') { game.spinT += dt; spinWheel(game.order, game.pick, game.spinT); }
-    if (iAmBaboon && myMonster) { poseMyMonster(frameDt); stepPrints(); stepPull(); }
+    if (iAmBaboon && myMonster) { keepOutOfSafe(frameDt); poseMyMonster(frameDt); stepPrints(); stepPull(); }
+    stepHolder(dt);
+    stepBalls(frameDt);
     stepRemotes(frameDt);
     stepStumps(frameDt);
     stepDeath(dt);
@@ -920,6 +1206,6 @@ export async function createBaboonGame(G) {
     map, enter, leave, step, afterNet, onMessage, onGrab, onRelease,
     canRip: () => !active || (iAmBaboon && game.ph === 'round'),
     get game() { return game; }, get iAmBaboon() { return iAmBaboon; }, get ai() { return ai; }, get dead() { return myDead; },
-    debug: { becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, onRelease, stepPull, holds, lost, stumps, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
+    debug: { becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, onRelease, stepPull, holds, lost, stumps, balls, myBall, launchBall, holder, startJump, aiThrow, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
   };
 }

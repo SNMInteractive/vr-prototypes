@@ -25,13 +25,18 @@ const HOME = { L: V(0.19, 0, 0.2), R: V(-0.19, 0, 0.2), l: V(0.09, 0, -0.05), r:
 const FOOT = { l: V(0.09, 0.0, -0.03), r: V(-0.09, 0.0, -0.03) };
 const WRIST_UP = 0.085;   // model units: wrist height above a planted hand (the long claws reach down to the ground)
 
-export async function loadBaboonKit(url) {
+// envMap: reflections (index.html's night room) for a glossier, wet-looking skin (Shady: "make the monster
+// look a bit more glossy")
+export async function loadBaboonKit(url, envMap = null) {
   const gltf = await new GLTFLoader().loadAsync(url);
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
     o.frustumCulled = false;   // skinned: its bounds don't follow the bones
     o.material.side = THREE.FrontSide;
-    o.material.roughness = 0.55;
+    o.material.roughness = 0.36;
+    o.material.metalness = 0.05;
+    if (envMap) { o.material.envMap = envMap; o.material.envMapIntensity = 0.75; }
+    if (o.material.normalMap) o.material.normalScale.set(1.25, 1.25);
   });
   return { scene: gltf.scene };
 }
@@ -223,7 +228,7 @@ export function createBaboon(kit, opts = {}) {
   // in.mode 'player': in.eye (world), in.headQ (world), in.hands {L, R} (world or null), in.yaw (radians),
   //                   in.handQ {L, R} (controller grip rotations, world), in.curls {L, R} ({index, big, thumb} 0..1)
   // in.mode 'ai':     root already placed (root.position, root.rotation.y); in.state: idle|walk|run|attack|feast,
-  //                   in.look (world point or null), in.attack {side, t 0..1, at (world)}
+  //                   in.look (world point or null), in.attack {side, t 0..1, at (world)}; state jump: in the air
   function pose(inp, dt) {
     breathT += dt;
     curMode = inp.mode;
@@ -284,6 +289,8 @@ export function createBaboon(kit, opts = {}) {
     if (inp.mode === 'player') {
       if (state === 'air') hangLimbs(vel);
       else stepGait(dt, vel, { use: ['l', 'r'], groups: [['l'], ['r']], dur: 0.28, footLift: 0.12, min: 0.18 });
+    } else if (state === 'jump') {
+      hangLimbs(vel);   // mid-leap: hands and feet tucked under it
     } else if (state === 'run') {
       // bounding on its knuckles: both hands reach and push, then both feet land
       stepGait(dt, vel, { use: ['L', 'R', 'l', 'r'], groups: [['L', 'R'], ['l', 'r']], dur: 0.17, handLift: 0.32, footLift: 0.12, min: 0.2 });

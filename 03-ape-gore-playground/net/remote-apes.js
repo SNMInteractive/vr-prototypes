@@ -144,16 +144,17 @@ export function createRemoteApes(G) {
     }
     const chest = bind('chest');
     const chestRel = new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, ONE);
-    G.skinApeNeck(head, bones.chest, chestRel);   // the neck bends between the head and the body
-    return { sides, jaw: jawG, mouth: mouthParts, bones, rig, chestRel, bodyMat: body };
+    const headSk = G.skinApeNeck(head, bones.chest, chestRel, jaw);   // the neck bends between the head and the body
+    const talk = G.makeTalk ? G.makeTalk(headG, jawG, mouthParts, headSk) : null;   // the mouth stretches open as they talk
+    return { sides, jaw: jawG, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body };
   }
 
   // ---------- posing: copy the sender's bone matrices, curl the fingers ----------
   const _yawQ = new THREE.Quaternion(), _fwd = new THREE.Vector3(), _torsoM = new THREE.Matrix4(), _tm2 = new THREE.Matrix4();
   const _bd = new THREE.Vector3(), _bq = new THREE.Quaternion(), _bq2 = new THREE.Quaternion();
   function poseApe(A, st) {
-    A.jaw.rotation.x = -0.5 * st.j;
-    A.mouth.set(st.j);   // the tongue comes out the louder they talk
+    if (A.talk) A.talk(st.j);   // the mouth stretches open, the tongue comes out, the eyes grow
+    else { A.jaw.rotation.x = -0.5 * st.j; A.mouth.set(st.j); }
     if (st.k) {
       BONES.forEach((name, i) => {
         const b = A.bones[name], m = st.k[i];

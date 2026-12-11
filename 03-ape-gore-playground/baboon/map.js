@@ -5,6 +5,7 @@
 // Every collider is an axis-aligned box like the playground's, and the layout comes from a fixed seed,
 // so every player gets the same map.
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 export const MAP_SIZE = 60;   // m, inside the cliffs
 
@@ -193,7 +194,48 @@ export function buildBaboonMap(scene) {
       group.add(b);
     }
   }
-  // the den: a cage of bars, open at the front, a red lamp
+  // skull piles (Shady's model, made with Tripo: assets/skull-pile.glb, 6 k triangles near, 2.5 k far).
+  // Spots, sizes and colliders are fixed here so every client and the computer Bonegrin agree; the model
+  // itself loads later (loadPiles). Own seed, so the rest of the layout stays where it was.
+  const pileRand = seeded(1301), piles = [];
+  function addPile(x, z, s) {
+    const yaw = pileRand() * Math.PI * 2, w = 0.72 * s, h = Math.min(0.36 * s, 0.66);   // model: 1 x 0.87 m, 0.45 m tall at s = 1; under 0.7 m Bonegrin climbs over
+    piles.push({ x, z, s, yaw });
+    taken.push([x, z, 0.5 * s]);
+    colliders.push({ min: new THREE.Vector3(x - w / 2, 0, z - w / 2), max: new THREE.Vector3(x + w / 2, h, z + w / 2) });
+    const st = new THREE.Mesh(stainGeo, MAT.blood);
+    st.rotation.x = -Math.PI / 2;
+    st.position.set(x, 0.006 + piles.length * 0.0001, z);
+    st.scale.set(0.75 * s, 0.6 * s, 1);
+    group.add(st);
+  }
+  for (const a of [0.4, 0.75, 1.25, 1.6]) addPile(DEN.x + Math.sin(a * Math.PI) * 4.8, DEN.z - Math.cos(a * Math.PI) * 4.8, 1.5 + pileRand() * 0.4);
+  for (let i = 0, tries = 0; i < 8 && tries < 2000; tries++) {
+    const x = (pileRand() - 0.5) * (MAP_SIZE - 8), z = (pileRand() - 0.5) * (MAP_SIZE - 8), s = 1.3 + pileRand() * 0.6;
+    if (!free(x, z, 0.6 * s + 0.6)) continue;
+    addPile(x, z, s);
+    i++;
+  }
+  let pilesLoading = null;
+  function loadPiles(url = 'assets/skull-pile.glb') {
+    pilesLoading ??= new GLTFLoader().loadAsync(url).then((gltf) => {
+      const near = gltf.scene.getObjectByName('SkullPile'), far = gltf.scene.getObjectByName('SkullPile_far');
+      const src = near.material;
+      const mat = new THREE.MeshLambertMaterial({ map: src.map, normalMap: src.normalMap });
+      for (const p of piles) {
+        const lod = new THREE.LOD();
+        lod.addLevel(new THREE.Mesh(near.geometry, mat), 0);
+        lod.addLevel(new THREE.Mesh(far.geometry, mat), 11);
+        lod.position.set(p.x, 0, p.z);
+        lod.rotation.y = p.yaw;
+        lod.scale.setScalar(p.s);
+        group.add(lod);
+      }
+      return piles.length;
+    }).catch((e) => { console.warn('skull piles failed to load', e); return 0; });
+    return pilesLoading;
+  }
+
   for (let i = 0; i < 14; i++) {
     const a = Math.PI * 0.15 + (i / 13) * Math.PI * 1.7, r = 3.2;
     box(DEN.x + Math.sin(a) * r, 1.7, DEN.z - Math.cos(a) * r, 0.12, 3.4, 0.12, MAT.metal, false);
@@ -208,6 +250,27 @@ export function buildBaboonMap(scene) {
   const denBulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff2a10 }));
   denBulb.position.set(DEN.x, 3.2, DEN.z);
   group.add(denBulb);
+
+  // the safe zone round the spawn (Shady: "make the place you spawn ... a safe zone"): the baboon can't come
+  // in, can't grab or hit anyone inside. A glowing ring on the ground and a faint wall show where it ends.
+  const SAFE = { x: SPAWN.x, z: SPAWN.z - 1, r: 5 };
+  {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(SAFE.r - 0.08, SAFE.r, 64), new THREE.MeshBasicMaterial({ color: 0x5cff9a, transparent: true, opacity: 0.75, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(SAFE.x, 0.02, SAFE.z);
+    group.add(ring);
+    const wallTex = (() => {   // fades out upwards
+      const c = document.createElement('canvas'); c.width = 4; c.height = 64;
+      const g = c.getContext('2d'), gr = g.createLinearGradient(0, 64, 0, 0);
+      gr.addColorStop(0, 'rgba(92,255,154,0.35)'); gr.addColorStop(1, 'rgba(92,255,154,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 4, 64);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(SAFE.r, SAFE.r, 1.2, 64, 1, true), new THREE.MeshBasicMaterial({ map: wallTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    wall.position.set(SAFE.x, 0.6, SAFE.z);
+    group.add(wall);
+  }
+  const inSafe = (x, z, pad = 0) => Math.hypot(x - SAFE.x, z - SAFE.z) < SAFE.r + pad;
 
   // lights: these join the scene only while you're on this map
   const lights = [];
@@ -230,7 +293,7 @@ export function buildBaboonMap(scene) {
     return best;
   }
   return {
-    group, colliders, groundAt, lights, MAT,
+    group, colliders, groundAt, lights, MAT, safe: SAFE, inSafe, piles, loadPiles,
     spawn: SPAWN, spawnYaw: 0, den: DEN, denYaw: Math.PI,
     wheel: new THREE.Vector3(0, 0, 15.2), board: new THREE.Vector3(3.2, 0, 18.6), button: new THREE.Vector3(-2.6, 0, 20.2),
     env: { background: 0x0a0d14, fog: 0.04, hemi: [0x4a5a80, 0x1c1812, 1.2] },

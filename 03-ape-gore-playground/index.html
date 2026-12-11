@@ -31,14 +31,14 @@
   You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). B: cycle tuning preset. Y: reset dummies.<br>
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
   <b>Online:</b> you join the public room on your own, and other players' apes show up with their heads, hands, fingers and talking mouths; you hear them from their ape (voice needs the mic you allow when entering VR). Tears, carried and thrown parts and Y resets are shared. The computer left of spawn joins a room by code: poke the digits with a straight index finger, then JOIN (PUB: back to the public room, MIC: mute). Same code = same room. <code>?offline=1</code> plays alone, <code>?region=us</code> picks another Photon region (everyone has to use the same one).<br>
-  <b>Baboon map:</b> the red BABOON button next to spawn takes you to a dark map (its green PLAYGROUND button brings you back; <code>?map=baboon</code> starts there). A: flashlight (F on desktop). Alone, the baboon hunts you. With 2 to 20 players a wheel picks one of you to be the baboon: a big, loud monster that runs on its knuckles and leaves blood behind it. Only the baboon can rip apes apart (grab one). The apes win if anyone is still alive after 3 minutes. The baboon map has its own online rooms; a room code carries over.<br>
+  <b>Bonegrin's map:</b> the red BONEGRIN button next to spawn takes you to a dark map (its green PLAYGROUND button brings you back; <code>?map=baboon</code> starts there). A: flashlight (F on desktop). The green ring at spawn is a safe zone Bonegrin can't enter. Alone, Bonegrin hunts you, leaps onto roofs and throws a baseball that knocks you down. With 2 to 20 players a wheel picks one of you to be Bonegrin: a big, loud monster that runs on its knuckles and leaves blood behind it. Only Bonegrin can rip apes apart: pick one up with one hand, grab with both and pull. Losing an arm leaves you alive; losing your head or body kills you. As Bonegrin, take the baseball from your left wrist with your right hand and throw it with your arm (20 s cooldown); a hit knocks an ape down for half a second. The apes win if anyone is still alive after 3 minutes. The map has its own online rooms; a room code carries over.<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
   Left thumbstick: up/down picks a value on the wrist panel, left/right changes it.<br>
   X button: reset the picked value to the preset.<br>
   Values are kept in the page URL (e.g. <code>?preset=floaty&amp;gravity=7</code>), so reload or bookmark to keep them.
   <label style="display:block;margin-top:6px"><input type="checkbox" id="goreLow"> Reduced gore (also on the watch, or <code>?gore=low</code>)</label>
   Gore test scene: <a href="?scene=goretest" style="color:#ffa531">?scene=goretest</a> (one torn limb end and one body wound).<br>
-  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Baboon model: by Shady, made with Tripo (<code>assets/baboon.glb</code>).</small>
+  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Bonegrin (the monster), flashlight and skull pile models: by Shady, made with Tripo (<code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>).</small>
   <div id="tune"></div>
 </div>
 <script type="module">
@@ -100,9 +100,25 @@ renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation(1);
 document.body.appendChild(renderer.domElement);
+// Reflections for the shiny materials (the wet gore, the baboon's skin): a small dim night room with a
+// moon and a warm lamp, prefiltered once. It gives glossy things highlights to catch without lighting the
+// scene. Lambert materials (the apes, the maps) ignore it.
+const ENV_MAP = (() => {
+  const s = new THREE.Scene(), add = (geo, color, x, y, z) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, side: THREE.BackSide })); m.position.set(x, y, z); s.add(m); return m; };
+  add(new THREE.SphereGeometry(10, 16, 8), 0x1a2230, 0, 0, 0);
+  const floor = add(new THREE.CircleGeometry(10, 16), 0x0c0a08, 0, -3, 0); floor.rotation.x = -Math.PI / 2; floor.material.side = THREE.FrontSide;
+  add(new THREE.SphereGeometry(1.6, 12, 8), 0xc8d4ff, -5, 6, -4).material.side = THREE.FrontSide;   // the moon
+  add(new THREE.SphereGeometry(1.0, 12, 8), 0xffb070, 6, 3, 5).material.side = THREE.FrontSide;     // a lamp
+  add(new THREE.BoxGeometry(14, 0.6, 3), 0x5a6478, 0, 7, 0).material.side = THREE.FrontSide;        // a soft strip of sky
+  const pm = new THREE.PMREMGenerator(renderer), tex = pm.fromScene(s, 0.02).texture;
+  pm.dispose();
+  return tex;
+})();
 document.body.appendChild(VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
+scene.environment = ENV_MAP;   // reflections for the glossy materials (see ENV_MAP)
+scene.environmentIntensity = 0.7;
 scene.background = new THREE.Color(0x07080a);
 scene.fog = new THREE.Fog(0x07080a, 4, 22);
 
@@ -538,6 +554,27 @@ const torchParts = [];
   torch.position.set(0, -0.02, -0.02);
 }
 scene.add(torch);   // until a right hand shows up
+// Shady's flashlight model (made with Tripo; tools/flashlight/shrink_flashlight.py): 1 unit long down its
+// x axis, lens at +x, standing on y = 0. Turned so the lens looks down the controller's -z, 17 cm long.
+new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
+  const m = gltf.scene, L = 0.17;
+  m.traverse((o) => { if (o.isMesh) { o.material.side = THREE.FrontSide; if (o.material.normalMap) o.material.normalScale.set(0.5, 0.5); } });
+  const box = new THREE.Box3().setFromObject(m), c = box.getCenter(new THREE.Vector3());
+  m.position.copy(c).negate();
+  const holder = new THREE.Group();
+  holder.add(m);
+  holder.scale.setScalar(L / Math.max(0.01, box.max.x - box.min.x));
+  holder.rotation.y = Math.PI / 2;   // +x (the lens) to -z
+  holder.position.z = -0.03;
+  torch.add(holder);
+  const [body, lens] = torchParts;   // the simple torch's body goes; its glowing lens moves to the model's lens
+  body.removeFromParent();
+  lens.position.z = -0.03 - L / 2 - 0.003;
+  lens.scale.setScalar(1.45);
+  torchParts.splice(0, torchParts.length, holder, lens);
+  for (const p of torchParts) p.visible = flashlight.on;
+  flashLight.position.z = lens.position.z - 0.004;   // the light at the lens
+}).catch((e) => console.warn('flashlight model not loaded, the simple torch stays', e));
 function setFlashlight(on) {
   flashlight.on = on;
   const right = hands.find((h) => h.handedness === 'right') ?? hands[1];
@@ -673,6 +710,21 @@ function rigToWorld(local, out) {
 function handWorld(hand, out) {
   return rigToWorld(hand.grip.position, out);
 }
+// A hand that still ends up inside something (your body can't move back, say pinned against a wall, or
+// it's held off the ground) is drawn at the surface instead of in it: the grip moves out for this frame.
+const _ko = new THREE.Vector3(), _koQ = new THREE.Quaternion();
+function keepHandsOut() {
+  const r = HAND_RADIUS * playerBody.scale.x * 0.8;
+  for (const h of hands) {
+    if (!h.source || h.held || h.holdingApe) continue;
+    const hit = resolveSphere(handWorld(h, _ko), r);
+    if (!hit) continue;
+    _ko.copy(hit.push).applyQuaternion(_koQ.copy(rig.quaternion).invert()).divideScalar(playerBody.scale.x);
+    h.grip.position.add(_ko);
+    h.grip.matrix.setPosition(h.grip.position);
+    h.grip.matrixWorldNeedsUpdate = true;
+  }
+}
 
 // ---------- Snap turn ----------
 const UP = new THREE.Vector3(0, 1, 0);
@@ -695,6 +747,7 @@ function stepSnapTurn() {
   _turnQ.setFromAxisAngle(UP, THREE.MathUtils.degToRad(x > 0 ? -SNAP_ANGLE : SNAP_ANGLE));
   rig.quaternion.premultiply(_turnQ);
   rig.position.sub(_head).applyQuaternion(_turnQ).add(_head);
+  for (const h of hands) h.lastW = null;   // the hands jumped round with you: no sweep through what lies between
   pulse(hand, 0.3, 30);
 }
 
@@ -812,8 +865,10 @@ const prevRig = new THREE.Vector3();
 const _hw = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _corr = new THREE.Vector3();
+const _sw = new THREE.Vector3();
 
 function respawn() {
+  for (const h of hands) h.lastW = null;
   rig.position.copy(spawnPoint);
   rig.quaternion.setFromAxisAngle(UP, spawnYaw);
   velocity.set(0, 0, 0);
@@ -829,10 +884,14 @@ function stepLocomotion(dt) {
     velocity.set(0, 0, 0);
     grounded = false;
     moveHistory.length = 0;
-    for (const h of hands) h.anchor = null;
+    for (const h of hands) { h.anchor = null; h.lastW = null; }
     return 0;
   }
+  // knocked down (the baboon's baseball): your hands can't hold or push for a moment, you just drop
+  const stunned = HOOKS.stun > 0;
+  if (stunned) { HOOKS.stun -= dt; for (const h of hands) h.anchor = null; }
   const wasTouching = hands.some((h) => h.anchor);
+  const hr = HAND_RADIUS * playerBody.scale.x;   // bigger hands (the baboon), bigger contact
 
   // 1) Free flight: gravity, damping, speed clamp (only when no hand holds a surface)
   if (!wasTouching) {
@@ -852,7 +911,7 @@ function stepLocomotion(dt) {
   // 2) Hands: anchored hands keep their contact point; the body moves opposite to the hand.
   for (const h of hands) {
     if (!h.source) continue;
-    if (h.held || h.holdingApe || armLost(h)) { h.anchor = null; continue; }   // a hand holding a dummy, gore or an ape (or torn off) doesn't push off surfaces
+    if (h.held || h.holdingApe || armLost(h) || stunned) { h.anchor = null; h.lastW = null; continue; }   // a hand holding a dummy, gore or an ape (or torn off) doesn't push off surfaces
     handWorld(h, _hw);
 
     if (h.anchor) {
@@ -872,7 +931,17 @@ function stepLocomotion(dt) {
     }
 
     if (!h.anchor) {
-      const hit = resolveSphere(_hw, HAND_RADIUS);
+      let hit = resolveSphere(_hw, hr);
+      // a fast hand (or a fast fall) can pass a thin wall, roof or branch between two frames: look along the
+      // way it came, and if it touched something on the way, it stops where it first touched
+      if (!hit && h.lastW && h.lastW.distanceToSquared(_hw) < 1) {
+        const n = Math.min(10, Math.ceil(h.lastW.distanceTo(_hw) / (hr * 0.5)));
+        for (let k = 1; k < n && !hit; k++) {
+          _sw.lerpVectors(h.lastW, _hw, k / n);
+          const sh = resolveSphere(_sw, hr);
+          if (sh) hit = { push: _sw.add(sh.push).sub(_hw), normal: sh.normal };
+        }
+      }
       if (hit) {
         rig.position.add(hit.push);        // hand pushed into a surface: body goes the other way
         handWorld(h, _hw);
@@ -886,6 +955,7 @@ function stepLocomotion(dt) {
 
   // 3) Body capsule (feet to head) must never enter geometry; feet stand on walkable surfaces
   grounded = resolveBody(!hands.some((h) => h.anchor));
+  for (const h of hands) if (h.source) h.lastW = handWorld(h, h.lastW ?? new THREE.Vector3());
 
   // 4) Velocity bookkeeping: while touching, velocity comes from how the hands moved the body
   const touching = hands.some((h) => h.anchor);
@@ -1574,7 +1644,7 @@ function attachHand(b, h) {
 
 // Hooks the baboon game (baboon/game.js) fills in: who may rip things, a grab that catches a player and
 // its release, and whether the baboon is carrying you (then it moves you, see stepLocomotion).
-const HOOKS = { canRip: () => true, onGrab: null, onRelease: null, carried: false };
+const HOOKS = { canRip: () => true, onGrab: null, onRelease: null, carried: false, stun: 0 };
 // Arms the baboon tore off you: that hand can't push, grab or be seen (posePlayerArm folds the arm away).
 const LOST_ARMS = { L: false, R: false };
 const sideOf = (h) => ((h.source ? h.handedness === 'left' : h.i === 0) ? 'L' : 'R');
@@ -3183,13 +3253,60 @@ function setBoneWorld(bone, pos, quat, scale = 1) {
 // Two bones: the head (its group) and the neck's foot, which rides on the chest bone where the head frame
 // sits on the body (chestRel: the chest in that frame). Swaps the rigid head mesh for a skinned one and
 // returns it. net/remote-apes.js does the same for other players' apes.
-function skinApeNeck(head, chest, chestRel) {
+// The head mesh's open edge round the jaw, behind the mouth corners: copy its vertices (the copies go on the
+// mouth bone) and join each edge to its copy with two triangles, wound like the face they continue.
+function addCheekStrip(g, hp) {
+  const P = g.attributes.position, idx = g.index.array, n = P.count;
+  const key = (i) => `${Math.round(P.getX(i) * 1e4)},${Math.round(P.getY(i) * 1e4)},${Math.round(P.getZ(i) * 1e4)}`;
+  const weld = new Map(), W = new Int32Array(n);
+  for (let i = 0; i < n; i++) { const k = key(i); if (!weld.has(k)) weld.set(k, weld.size); W[i] = weld.get(k); }
+  const edges = new Map();
+  for (let t = 0; t < idx.length; t += 3) for (let e = 0; e < 3; e++) {
+    const a = idx[t + e], b = idx[t + (e + 1) % 3], k = W[a] < W[b] ? `${W[a]}_${W[b]}` : `${W[b]}_${W[a]}`;
+    const o = edges.get(k);
+    if (o) o.n++; else edges.set(k, { n: 1, a, b });
+  }
+  // on the jaw's edge: below the cheek line, above the neck's open end, and behind the mouth corners
+  const onCheek = (i) => { const x = P.getX(i) + hp.x, y = P.getY(i) + hp.y, z = P.getZ(i) + hp.z; return y < -0.1 && y > -0.3 && (Math.abs(x) > 0.105 || z > 0.03); };
+  const pairs = [...edges.values()].filter((e) => e.n === 1 && onCheek(e.a) && onCheek(e.b));
+  if (!pairs.length) return;
+  const copy = new Map();
+  for (const e of pairs) for (const v of [e.a, e.b]) if (!copy.has(v)) copy.set(v, n + copy.size);
+  const m = n + copy.size;
+  for (const name of Object.keys(g.attributes)) {
+    const A = g.attributes[name], arr = new A.array.constructor(m * A.itemSize);
+    arr.set(A.array);
+    for (const [v, c] of copy) for (let k = 0; k < A.itemSize; k++) arr[c * A.itemSize + k] = A.array[v * A.itemSize + k];
+    g.setAttribute(name, new THREE.BufferAttribute(arr, A.itemSize, A.normalized));
+  }
+  const ni = new Uint32Array(idx.length + pairs.length * 6);
+  ni.set(idx);
+  let o = idx.length;
+  for (const { a, b } of pairs) {   // the face had a -> b; the strip goes b -> a -> a' and b -> a' -> b'
+    const a2 = copy.get(a), b2 = copy.get(b);
+    ni[o++] = b; ni[o++] = a; ni[o++] = a2;
+    ni[o++] = b; ni[o++] = a2; ni[o++] = b2;
+  }
+  g.setIndex(new THREE.BufferAttribute(ni, 1));
+  g.userData.stripFrom = n;
+}
+
+// jaw (optional): add a stretchy cheek: the head mesh is open round the jaw (its edge runs along the mouth
+// slit, back along the cheeks and down behind the jaw); a strip of skin is sewn on that edge behind the
+// mouth corners, its far side on a 'mouth' bone that drops with the jaw. Closed, the strip has no size;
+// talking, it stretches from the cheek down to the jaw (see makeTalk).
+function skinApeNeck(head, chest, chestRel, jaw = null) {
   const g = head.geometry, headG = head.parent;
   if (!g.attributes.skinIndex) {
-    const n = g.attributes.position.count, si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    const hp = head.position;
+    if (jaw && g.index) addCheekStrip(g, hp);
+    const n = g.attributes.position.count, si = new Uint16Array(n * 4), sw = new Float32Array(n * 4), P = g.attributes.position;
+    const strip = g.userData.stripFrom ?? n;   // vertices from here on are the strip's moving side
     for (let i = 0; i < n; i++) {
-      const t = THREE.MathUtils.smoothstep(g.attributes.position.getY(i) + head.position.y, NECK_SKIN.lo, NECK_SKIN.hi);
-      si[i * 4 + 1] = 1; sw[i * 4] = t; sw[i * 4 + 1] = 1 - t;
+      const t = THREE.MathUtils.smoothstep(P.getY(i) + hp.y, NECK_SKIN.lo, NECK_SKIN.hi);
+      si[i * 4 + 1] = 1; si[i * 4 + 2] = 2;
+      if (i >= strip) sw[i * 4 + 2] = 1;
+      else { sw[i * 4] = t; sw[i * 4 + 1] = 1 - t; }
     }
     g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
     g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
@@ -3202,14 +3319,48 @@ function skinApeNeck(head, chest, chestRel) {
   for (const c of head.children.slice()) m.add(c);   // the eyes
   headG.add(m);
   head.removeFromParent();
-  const hb = new THREE.Bone(), nb = new THREE.Bone();
-  hb.name = 'neck_head'; nb.name = 'neck_foot';
-  headG.add(hb);
+  const hb = new THREE.Bone(), nb = new THREE.Bone(), mb = new THREE.Bone();
+  hb.name = 'neck_head'; nb.name = 'neck_foot'; mb.name = 'mouth_drop';
+  headG.add(hb, mb);
   chest.add(nb);
   chestRel.clone().invert().decompose(nb.position, nb.quaternion, nb.scale);
   m.updateMatrix();
-  m.bind(new THREE.Skeleton([hb, nb], [new THREE.Matrix4(), new THREE.Matrix4()]), m.matrix);
+  m.bind(new THREE.Skeleton([hb, nb, mb], [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()]), m.matrix);
+  m.userData.mouthBone = mb;
   return m;
+}
+
+// Talking (Shady: "the mouth moves down not the jaw and make it stretch and your eyes get bigger when you
+// talk"): the jaw drops straight down (and a little forward, clear of the chest), not on a hinge; the
+// cheek skin stretches down with it (skinApeNeck's strip on the mouth bone), the dark throat stretches to
+// fill the opening, and the eyes grow. set(level 0..1) also drives the tongue (buildApeMouth).
+const TALK = { slitY: -0.12, drop: 0.042, fwd: 0.014, eyes: 0.3 };
+function makeTalk(headG, jawG, mouthParts, headMesh) {
+  const jawBase = jawG.position.clone(), mb = headMesh?.userData.mouthBone;
+  const throat = mouthParts.parts[1];
+  throat.geometry.computeBoundingBox();
+  const throatH = Math.max(0.02, TALK.slitY - throat.geometry.boundingBox.min.y);
+  const eyes = [], shines = [], centers = {};
+  headMesh?.traverse((o) => {
+    const e = /^SM_ApeEye_([LR])$/.exec(o.name), sh = /^SM_ApeEye_Shine\d_([LR])$/.exec(o.name);
+    if (e) { eyes.push({ o, s: o.scale.x }); centers[e[1]] = o.position.clone(); }
+    if (sh) shines.push({ o, p: o.position.clone(), s: o.scale.x, side: sh[1] });
+  });
+  function set(level) {
+    const t = THREE.MathUtils.clamp(level, 0, 1), k = t * t * (3 - 2 * t);
+    const dy = -TALK.drop * k, dz = -TALK.fwd * k;   // the face looks down -z
+    jawG.position.set(jawBase.x, jawBase.y + dy, jawBase.z + dz);
+    if (mb) mb.position.set(0, dy, dz);
+    const sy = 1 + (TALK.drop * k) / throatH;   // the throat's top stays at the slit
+    throat.scale.y = sy;
+    throat.position.y = TALK.slitY * (1 - sy);
+    const es = 1 + TALK.eyes * k;
+    for (const e of eyes) e.o.scale.setScalar(e.s * es);
+    for (const sh of shines) { const c = centers[sh.side]; if (c) sh.o.position.copy(sh.p).sub(c).multiplyScalar(es).add(c); sh.o.scale.setScalar(sh.s * es); }
+    mouthParts.set(level);
+  }
+  set(0);
+  return set;
 }
 
 // The body mesh's neck reaches up inside the head, into the mouth: flatten it at the top of the head's neck
@@ -3359,10 +3510,10 @@ function buildPlayerApe(root, info) {
   }
   const chest = bind('chest');
   const chestRel = new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, _one);
-  skinApeNeck(head, bones.chest, chestRel);
+  const headSk = skinApeNeck(head, bones.chest, chestRel, jaw);
   return {
     sides, upper: info.arm_upper, lower: info.arm_lower, eyeHeight: eyes.y,
-    chest: bones.chest, belly: bones.belly, bellyLen: 0.33, mouth: mouthParts,
+    chest: bones.chest, belly: bones.belly, bellyLen: 0.33, mouth: mouthParts, talk: makeTalk(apeHead, apeJaw, mouthParts, headSk),
     chestRel,
     watch: info.watch, hud: info.hud,   // where the watch and the HUD sit on the furry wrists (grip space)
   };
@@ -3768,7 +3919,7 @@ renderer.domElement.addEventListener('click', (e) => {
 });
 // in the playground, behind you and to the left of spawn
 const BABOON_BUTTON = new THREE.Vector3(SPAWN.x - 1.0, 0, SPAWN.z + 1.5);
-makeMapButton(world, BABOON_BUTTON, Math.atan2(SPAWN.x - BABOON_BUTTON.x, SPAWN.z - BABOON_BUTTON.z), 'BABOON', 'THE DARK MAP. 2-20 APES', 0xd02020, () => setMap('baboon'), playgroundColliders);
+makeMapButton(world, BABOON_BUTTON, Math.atan2(SPAWN.x - BABOON_BUTTON.x, SPAWN.z - BABOON_BUTTON.z), 'BONEGRIN', 'THE DARK MAP. 2-20 APES', 0xd02020, () => setMap('baboon'), playgroundColliders);
 
 // You, as the baboon game needs you: your look, your size, putting you somewhere
 const _tp = new THREE.Vector3();
@@ -3780,7 +3931,7 @@ function setPlayerLook({ visible = true, ghost = false } = {}) {
   for (const m of ghostMats) { m.transparent = ghost; m.opacity = ghost ? 0.3 : 1; m.depthWrite = !ghost; }
 }
 function teleport(pos, yaw) {
-  for (const h of hands) { release(h); h.anchor = null; }
+  for (const h of hands) { release(h); h.anchor = null; h.lastW = null; }
   rig.quaternion.setFromAxisAngle(UP, yaw);
   _tp.copy(camera.position).multiplyScalar(playerBody.scale.x).applyQuaternion(rig.quaternion);
   rig.position.set(pos.x - _tp.x, pos.y, pos.z - _tp.z);
@@ -3793,10 +3944,10 @@ function teleport(pos, yaw) {
 const G = {
   NET, scene, camera, renderer, hands, bodies, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, pulse, ripApe, resetDummies, ragNetPose, ragNetApply,
   toneMat, splitTone, furLambert, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
-  skinApeNeck, buildApeMouth, flattenBodyNeck, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
+  skinApeNeck, buildApeMouth, makeTalk, flattenBodyNeck, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, myColor: APE.fur.color.getHex(),
-  rig, velocity, HOOKS, LOST_ARMS, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
+  rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
 };
 let baboonGame = null, baboonLoading = null, mapBusy = false;
@@ -3875,6 +4026,7 @@ renderer.setAnimationLoop(() => {
     stepSnapTurn();
     pollButtons();
     lastSpeed = stepLocomotion(dt);
+    keepHandsOut();
     const wrists = !playerForm;   // as the baboon (or any other form) there is no watch or tuning panel on your wrists
     if (wrists) pollTuningInput(dt);
     rig.updateMatrixWorld(true);
@@ -3882,8 +4034,9 @@ renderer.setAnimationLoop(() => {
     checkRips();
     camera.updateMatrixWorld();
     updateApe(camera.getWorldPosition(_apePos), camera.getWorldQuaternion(_apeQuat), dt);
-    apeJaw.rotation.x = -0.5 * stepVoice(dt);   // the face looks down -z, so a negative turn drops the chin
-    PLAYER_APE?.mouth.set(voice.level);           // and the tongue comes out the louder you talk
+    const talkLevel = stepVoice(dt);
+    if (PLAYER_APE) PLAYER_APE.talk(talkLevel);   // the mouth stretches open, the tongue comes out, the eyes grow
+    else apeJaw.rotation.x = -0.5 * talkLevel;    // (procedural head: the chin drops; the face looks down -z)
     const left = hands.find((h) => h.handedness === 'left');
     if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
     const right = hands.find((h) => h.handedness === 'right');
