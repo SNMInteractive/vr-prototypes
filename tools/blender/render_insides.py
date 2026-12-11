@@ -37,6 +37,7 @@ def mat(name, col, rough=0.5, sss=0.0, coat=0.0, bump=0.0, noise=None):
 srgb = lambda h: tuple(((h >> s & 255) / 255) ** 2.2 for s in (16, 8, 0))
 MATS = {
  'MAT_Ape_Fur': mat('fur', srgb(0x7a4b33), 0.85, bump=0.6),
+ 'MAT_Ape_Body': mat('body', srgb(0x8a5232), 0.85, bump=0.6),   # one coat colour here; render_preview.py shows the skin patches
  'MAT_Ape_FurDark': mat('furd', srgb(0x55331f), 0.85, bump=0.6),
  'MAT_Ape_Skin': mat('skin', srgb(0xc99870), 0.55, sss=0.15),
  'MAT_Ape_Mouth': mat('mouth', srgb(0x3a0608), 0.4),

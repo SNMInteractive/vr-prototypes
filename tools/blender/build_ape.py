@@ -58,12 +58,8 @@ def material(name, rgb, rough=0.8):
     MATS[name] = m
     return m
 
-TAG_MATS = {
-    'fur': ('MAT_Ape_Fur', (0.42, 0.3, 0.22)),
-    'furDark': ('MAT_Ape_FurDark', (0.25, 0.18, 0.13)),
-    'skin': ('MAT_Ape_Skin', (0.85, 0.66, 0.47)),
-    'mouth': ('MAT_Ape_Mouth', (0.3, 0.03, 0.05)),
-}
+BODY_MAT = ('MAT_Ape_Body', (0.42, 0.3, 0.22))
+TONE_RANGE = (0.06, 0.03)   # m of signed distance mapped onto 0..1 (0.5 = the patch edge) for skin and mouth
 
 def body_mesh(ape, lo, hi, name):
     t = time.time()
@@ -82,16 +78,26 @@ def body_mesh(ape, lo, hi, name):
     log(name, 'decimated to', len(ob.data.polygons), 'tris')
     return ob
 
-def assign_tags(ob, ape):
+def assign_tone(ob, ape):
+    """One body material; the colour patches go in a vertex colour (R = ambient occlusion, filled in by
+    bake_ao, G = skin, B = mouth, each a signed distance with 0.5 on the patch edge). The game draws
+    fur, skin and mouth from it with crisp edges."""
     me = ob.data
-    centers = np.array([p.center[:] for p in me.polygons])
-    tags = ape.tags(centers)
-    order = list(TAG_MATS)
     me.materials.clear()
-    for t in order:
-        me.materials.append(material(*TAG_MATS[t]))
-    for p, t in zip(me.polygons, tags):
-        p.material_index = order.index(t)
+    me.materials.append(material(*BODY_MAT))
+    for p in me.polygons:
+        p.material_index = 0
+    pts = np.array([v.co[:] for v in me.vertices])
+    skin, mouth = ape.tone(pts) if len(pts) else (np.zeros(0), np.zeros(0))
+    g = np.clip(0.5 - skin / TONE_RANGE[0], 0, 1)
+    b = np.clip(0.5 - mouth / TONE_RANGE[1], 0, 1)
+    for n in [a.name for a in me.color_attributes]:
+        me.color_attributes.remove(me.color_attributes[n])
+    ca = me.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
+    cols = np.stack([np.ones(len(pts)), g, b, np.ones(len(pts))], axis=1).astype(np.float32)
+    ca.data.foreach_set('color', cols.ravel())
+    me.color_attributes.active_color = ca
+    me.attributes.default_color_name = 'Col'
 
 def owner(ape, pts):
     """Name of the closest additive primitive for each point."""
@@ -120,7 +126,7 @@ def dummy_joints(ape):
 
 def build_dummy():
     ape = Ape('dummy')
-    ob = body_mesh(ape, (-0.5, -0.26, -0.03), (0.5, 0.32, 1.13), 'SM_ApeDummy')
+    ob = body_mesh(ape, (-0.6, -0.26, -0.06), (0.6, 0.32, 1.16), 'SM_ApeDummy')
     J = dummy_joints(ape)
     bm = bmesh.new(); bm.from_mesh(ob.data)
     # 1) planar cuts: the middle line through everything, joints only inside their own region
@@ -133,13 +139,12 @@ def build_dummy():
         cut(j['p'], j['n'], j['r'])
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bm.to_mesh(ob.data); bm.free()
-    assign_tags(ob, ape)
     # 2) which piece each face belongs to
     me = ob.data
     centers = np.array([p.center[:] for p in me.polygons])
     own = owner(ape, centers)
     piece = np.empty(len(centers), object)
-    head_prims = {'cranium', 'crest', 'brow', 'muzzle', 'jaw'} | {f'{k}{s}' for k in ('cheek', 'ear') for s in (-1, 1)}
+    head_prims = ape.head_prims
     for i, (c, o) in enumerate(zip(centers, own)):
         side = 'L' if c[0] < 0 else 'R'
         name = None
@@ -149,7 +154,7 @@ def build_dummy():
             j = J[f'shoulder_{sa}']
             if np.linalg.norm(c - j['p']) < j['r']:
                 arm_side = sa if np.dot(c - j['p'], j['n']) > 0 else 'torso'
-        if arm_side is None and o.startswith(('upper', 'fore', 'palm', 'handback', 'index', 'big', 'thumb')):
+        if arm_side is None and o.startswith(('upper', 'fore', 'palm', 'wrist', 'index', 'big', 'thumb')):
             arm_side = 'L' if '-1' in o else 'R'
         if arm_side in ('L', 'R'):
             sa = arm_side
@@ -209,6 +214,7 @@ def build_dummy():
         for m in me.materials:
             nme.materials.append(m)
         o = link(bpy.data.objects.new('SM_ApeDummy_' + pn, nme))
+        assign_tone(o, ape)
         objs[pn] = o
     bpy.data.objects.remove(ob)
     # 4) flesh caps: the exact section of the body in each cut plane (from the SDF, not the decimated mesh)
@@ -289,11 +295,9 @@ def make_caps(ape, J):
         S = section(p, u, v)
         below = halfplane(p, u, v, nk['p'], nk['n'])
         above = halfplane(p, u, v, nk['p'], -nk['n'])
-        hc = ape.head_center + np.array([0, -0.03, 0.02])
+        hc = ape.brain['center']
         cu, cv = (hc - p) @ u, (hc - p) @ v
-        skull = Point(cu, cv).buffer(1.0)
-        from shapely import affinity
-        skull = affinity.scale(skull, 0.098 * (1 if abs(u[2]) > 0.5 else 1), 0.098)
+        skull = Point(cu, cv).buffer(0.125)   # the game refits this opening round the brain
         caps += emit(f'torso_{side}', 'mid', p, u, v, n, S.intersection(below),
                      holes_inset=lambda poly: poly.buffer(-0.045).intersection(halfplane(p, u, v, nk['p'] - nk['n'] * 0.02, nk['n'])))
         caps += emit(f'head_{side}', 'mid', p, u, v, n, S.intersection(above),
@@ -341,26 +345,49 @@ def chain_edges(bm, es):
             chains.append(chain)
     return chains
 
+EYE_COLS = {'Sclera': (0.93, 0.92, 0.88), 'Iris': (0.3, 0.15, 0.045), 'Pupil': (0.012, 0.01, 0.01), 'Shine': (1, 1, 1)}
+
 def add_eyes(ape, parent_for):
-    """Eyeballs (sclera, amber iris, pupil, shine) as small spheres; parent_for(side) gives the piece."""
+    """Big cartoon eyeballs: one sphere each with its pole looking forward, so the iris and pupil edges
+    follow its rings exactly, plus two catch lights. parent_for(side) gives the piece."""
+    from ape_sdf import EYE_R
     out = []
+    rings = 20
     for s in (-1, 1):
         side = 'L' if s < 0 else 'R'
-        c = ape.points[f'eye{s}']
-        for nm, off, r, sc, rgb in [('Sclera', 0.0, 0.021, (1, 1, 1), (0.92, 0.9, 0.85)),
-                                    ('Iris', 0.016, 0.0115, (1, 0.45, 1), (0.6, 0.33, 0.08)),
-                                    ('Pupil', 0.0195, 0.0062, (1, 0.35, 1), (0.02, 0.02, 0.02)),
-                                    ('Shine', 0.0215, 0.0022, (1, 0.5, 1), (1, 1, 1))]:
+        c = Vector(ape.points[f'eye{s}'])
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=28, v_segments=rings, radius=EYE_R)
+        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=__import__('mathutils').Matrix.Rotation(-math.pi / 2, 3, 'X'))
+        me = bpy.data.meshes.new(f'SM_ApeEye_{side}')
+        bm.to_mesh(me); bm.free()
+        for nm in ('Sclera', 'Iris', 'Pupil'):
+            me.materials.append(material(f'MAT_Eye_{nm}', EYE_COLS[nm], 0.2))
+        step = 180 / rings
+        for p in me.polygons:
+            p.use_smooth = True
+            d = p.center.normalized()
+            ang = math.degrees(math.acos(max(-1, min(1, d.y))))
+            p.material_index = 2 if ang < 3 * step else 1 if ang < 6 * step else 0
+        o = link(bpy.data.objects.new(me.name, me))
+        o.location = c
+        o.parent = parent_for(side)
+        out.append(o)
+        for i, (dirn, r) in enumerate([((s * 0.34, 0.86, 0.2), 0.0078), ((-s * 0.2, 0.93, -0.26), 0.0036)]):
             bm = bmesh.new()
-            bmesh.ops.create_uvsphere(bm, u_segments=14, v_segments=10, radius=r)
-            me = bpy.data.meshes.new(f'SM_ApeEye_{nm}_{side}'); bm.to_mesh(me); bm.free()
-            for p in me.polygons: p.use_smooth = True
-            me.materials.append(material(f'MAT_Eye_{nm}', rgb, 0.25))
-            o = link(bpy.data.objects.new(me.name, me))
-            o.scale = sc
-            o.location = Vector(c) + Vector((s * (0.006 if nm == 'Shine' else 0.0), off, 0.004 if nm == 'Shine' else 0.0))
-            o.parent = parent_for(side)
-            out.append(o)
+            bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=r)
+            sm = bpy.data.meshes.new(f'SM_ApeEye_Shine{i}_{side}')
+            bm.to_mesh(sm); bm.free()
+            for p in sm.polygons: p.use_smooth = True
+            sm.materials.append(material('MAT_Eye_Shine', EYE_COLS['Shine'], 0.2))
+            so = link(bpy.data.objects.new(sm.name, sm))
+            dv = Vector(dirn).normalized()
+            so.location = c + dv * (EYE_R + 0.0005)
+            so.scale = (1, 0.45, 1)
+            so.rotation_mode = 'QUATERNION'
+            so.rotation_quaternion = Vector((0, 1, 0)).rotation_difference(dv)
+            so.parent = parent_for(side)
+            out.append(so)
     return out
 
 def export_glb(objs, path):
@@ -369,7 +396,8 @@ def export_glb(objs, path):
         o.select_set(True)
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True,
                               export_apply=True, export_normals=True, export_materials='EXPORT',
-                              export_texcoords=False, export_extras=True)
+                              export_texcoords=False, export_extras=True, export_vertex_color='ACTIVE',
+                              export_all_vertex_colors=False)
 
 def y_up(v):
     """Blender (x, y, z) -> glTF/three.js (x, z, -y)."""
@@ -394,6 +422,9 @@ if __name__ == '__main__':
     reset()
     objs, meta, ape = build_dummy()
     eyes = add_eyes(ape, lambda side: objs[f'head_{side}'])
+    if not os.environ.get('NO_AO'):
+        import bake_ao
+        bake_ao.bake(list(objs.values()))
     export_glb(list(objs.values()) + eyes, os.path.join(OUT_DIR, 'ape-dummy.glb'))
     with open(os.path.join(OUT_DIR, 'ape-dummy.json'), 'w') as f:
         json.dump(convert_meta(meta), f, separators=(',', ':'))
