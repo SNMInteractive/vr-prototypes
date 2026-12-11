@@ -16,8 +16,15 @@ GLB = os.path.abspath(os.path.join(ASSETS, 'ape-dummy.glb'))
 STRENGTH = 0.8      # 0 = no darkening, 1 = full AO
 DISTANCE = 0.09     # m, how far occluders count (an ape is ~1 m tall)
 
-def bake(objs, strength=STRENGTH, distance=DISTANCE, samples=int(os.environ.get('AO_SAMPLES', '96'))):
+def bake(objs, strength=STRENGTH, distance=DISTANCE, samples=int(os.environ.get('AO_SAMPLES', '96')), occluders=None):
+    """occluders: the meshes that may shade objs (default: every mesh in the scene). Parts that move apart
+    in the game (the player's hands and arms) are baked without each other, or they leave dark rings."""
     sc = bpy.context.scene
+    hidden = []
+    if occluders is not None:
+        for o in sc.objects:
+            if o.type == 'MESH' and o not in occluders and o not in objs and not o.hide_render:
+                o.hide_render = True; hidden.append(o)
     sc.render.engine = 'CYCLES'
     sc.cycles.device = 'CPU'
     sc.cycles.samples = samples
@@ -49,6 +56,8 @@ def bake(objs, strength=STRENGTH, distance=DISTANCE, samples=int(os.environ.get(
         me.color_attributes.active_color = col
         me.attributes.default_color_name = 'Col'
         print('[bake_ao]', ob.name, 'baked', n, 'verts, darkest', round(float(tone[:, 0].min()), 3), flush=True)
+    for o in hidden:
+        o.hide_render = False
 
 if __name__ == '__main__':
     bpy.ops.wm.read_factory_settings(use_empty=True)

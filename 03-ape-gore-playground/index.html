@@ -2374,14 +2374,25 @@ function updateApe(headPos, headQuat) {
     else _wr.copy(_restWrist.set(side ? 0.3 : -0.3, -0.9, -0.05)).applyMatrix4(apeTorso.matrixWorld);
     // two-bone IK: elbow bends down, back and out
     _dir.subVectors(_wr, _sh);
-    const d = Math.min(Math.max(_dir.length(), 0.05), UA + LA - 0.001);
+    let reach = _dir.length(), stretch = 1;
+    if (PA && reach > UA + LA - 0.001) {
+      // out of reach: the shoulder slides toward the hand (up to 7 cm), then the cartoon arm stretches
+      // (up to 1.5x), so the hand stays on the wrist however far you reach
+      const slide = Math.min(0.07, reach - (UA + LA - 0.001));
+      _sh.addScaledVector(_dir, slide / reach);
+      reach -= slide;
+      stretch = Math.min(1.5, reach / (UA + LA - 0.001));
+      _dir.subVectors(_wr, _sh);
+    }
+    const ua = UA * stretch, la = LA * stretch;
+    const d = Math.min(Math.max(reach, 0.05), ua + la - 0.001);
     _dir.normalize();
-    const cosA = (UA * UA + d * d - LA * LA) / (2 * UA * d);
+    const cosA = (ua * ua + d * d - la * la) / (2 * ua * d);
     const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
     _pole.set(side ? 0.6 : -0.6, -1, 0.4).applyQuaternion(_yawQ);
     _pole.addScaledVector(_dir, -_pole.dot(_dir)).normalize();
-    _el.copy(_sh).addScaledVector(_dir, UA * cosA).addScaledVector(_pole, UA * sinA);
-    if (PA) { posePlayerArm(S, _sh, _el, _wr, _yawQ, h); return; }
+    _el.copy(_sh).addScaledVector(_dir, ua * cosA).addScaledVector(_pole, ua * sinA);
+    if (PA) { posePlayerArm(S, _sh, _el, _wr, _yawQ, h, stretch); return; }
     placeLimb(arm.upper, _sh, _el, 0.055);
     placeLimb(arm.lower, _el, _wr, 0.048);
     arm.elbow.position.copy(_el);
@@ -2397,9 +2408,10 @@ function updateApe(headPos, headQuat) {
 const _tm2 = new THREE.Matrix4(), _restTorso = new THREE.Matrix4(), _torsoM = new THREE.Matrix4();
 const _one = new THREE.Vector3(1, 1, 1), _tm = new THREE.Matrix4(), _bm = new THREE.Matrix4(), _bq = new THREE.Quaternion(),
   _bq2 = new THREE.Quaternion(), _bd = new THREE.Vector3(), _bd2 = new THREE.Vector3(), _bs = new THREE.Vector3();
-function setBoneWorld(bone, pos, quat) {
+const _bsc = new THREE.Vector3();
+function setBoneWorld(bone, pos, quat, scale = 1) {
   bone.parent.updateWorldMatrix(true, false);
-  _bm.compose(pos, quat, _one).premultiply(_tm.copy(bone.parent.matrixWorld).invert());
+  _bm.compose(pos, quat, _bsc.setScalar(scale)).premultiply(_tm.copy(bone.parent.matrixWorld).invert());
   _bm.decompose(bone.position, bone.quaternion, _bs);
   bone.updateMatrixWorld(true);
 }
@@ -2407,6 +2419,9 @@ function buildPlayerApe(root, info) {
   root.updateMatrixWorld(true);
   const V = (a) => new THREE.Vector3(...a);
   const eyes = V(info.eyes), hinge = V(info.jaw_hinge);
+  // the big cartoon head puts the eyes well in front of the shoulders; the body hangs 4 cm further
+  // forward under the head than in the model, so your shoulders sit nearer where your real ones are
+  const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, 0.04));
   const body = toneMat(APE.fur.color.getHex()), mouthMat = furLambert(APE_MOUTH, SKIN_TEX, 9);
   const bones = {}, palms = {};
   root.traverse((o) => {
@@ -2460,8 +2475,8 @@ function buildPlayerApe(root, info) {
     sides[S] = {
       s, hand: handB, palm: palms[S],
       handInGrip: new THREE.Matrix4().copy(grip).invert().multiply(handB.matrixWorld),
-      restGrip: new THREE.Matrix4().makeTranslation(-eyes.x, -eyes.y, -eyes.z).multiply(grip),   // head-relative rest pose
-      shoulder: V(info.shoulders[S]).sub(eyes),
+      restGrip: new THREE.Matrix4().makeTranslation(-eyesB.x, -eyesB.y, -eyesB.z).multiply(grip),   // head-relative rest pose
+      shoulder: V(info.shoulders[S]).sub(eyesB),
       upper: { bone: bones[`upperarm_${S}`], quat: up.quat, dir: fo.pos.clone().sub(up.pos).normalize() },
       fore: { bone: bones[`forearm_${S}`], quat: fo.quat, dir: new THREE.Vector3(s * 0.028, 0.1, 0).applyMatrix4(grip).sub(fo.pos).normalize() },
       fingers,
@@ -2471,7 +2486,7 @@ function buildPlayerApe(root, info) {
   return {
     sides, upper: info.arm_upper, lower: info.arm_lower, eyeHeight: eyes.y,
     chest: bones.chest, belly: bones.belly, bellyLen: 0.33,
-    chestRel: new THREE.Matrix4().compose(chest.pos.clone().sub(eyes), chest.quat, _one),
+    chestRel: new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, _one),
     watch: info.watch, hud: info.hud,   // where the watch and the HUD sit on the furry wrists (grip space)
   };
 }
@@ -2495,13 +2510,13 @@ function posePlayerApe(torsoM) {
   _tm.multiplyMatrices(torsoM, PA.chestRel).decompose(_bd, _bq, _bs);
   setBoneWorld(PA.chest, _bd, _bq);
 }
-function posePlayerArm(S, sh, el, wr, yawQ, h) {
+function posePlayerArm(S, sh, el, wr, yawQ, h, k = 1) {
   const side = PLAYER_APE.sides[S];
   for (const [seg, a, b] of [[side.upper, sh, el], [side.fore, el, wr]]) {
     _bd.copy(seg.dir).applyQuaternion(yawQ);
     _bd2.subVectors(b, a).normalize();
     _bq.setFromUnitVectors(_bd, _bd2).multiply(_bq2.copy(yawQ).multiply(seg.quat));
-    setBoneWorld(seg.bone, a, _bq);
+    setBoneWorld(seg.bone, a, _bq, k);   // k > 1: the arm is stretched to reach the hand
   }
   // hand bone: on the controller grip, or in the rest pose beside the body
   if (h?.source) _tm.multiplyMatrices(h.grip.matrixWorld, side.handInGrip);

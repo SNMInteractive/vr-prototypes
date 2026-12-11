@@ -59,7 +59,7 @@ def rot_frame(x, y, z):
 HEAD_SCALE = 1.17   # the whole head (cartoon proportions: a big head on a small body)
 HAND_SCALE = 1.12   # hands, about the wrist
 EYE_R = 0.041 * HEAD_SCALE
-WRIST_R = 0.047     # the game places the watch on it
+WRIST_R = 0.044     # the game places the watch on it
 
 class Ape:
     """kind: 'dummy' (fists, arms hanging to the floor) or 'player' (open hands, arms out, shorter torso)."""
@@ -139,7 +139,7 @@ class Ape:
                 El = np.array([s * 0.445, 0.07, Z(0.34)])
                 W = np.array([s * 0.475, 0.11, 0.12])
             C(f'upper{s}', 'fur', S, El, 0.072, 0.058, 0.05)
-            C(f'fore{s}', 'fur', El, W, 0.058, WRIST_R - 0.009, 0.035)
+            C(f'fore{s}', 'fur', El, W, 0.058, WRIST_R - 0.006, 0.035)
             self.arms[s] = dict(shoulder=S, elbow=El, wrist=W)
             self.hand(s, W, El, open_hand=(kind == 'player'))
 
@@ -166,8 +166,8 @@ class Ape:
         local = lambda p: wr + (((p - origin) @ R) - wr) / k   # world -> grip space, unscaled hand units
         # palm: a soft flat block; wrist: a furry ruff the forearm runs into
         self.add(f'palm{s}', 'skin', lambda p: sd_ellipsoid(local(p), np.array([s * 0.032, 0.034, 0.0]), np.array([0.026, 0.056, 0.046])) * k, 0.03)
-        # (tapers into the forearm, which ends at WRIST_R - 0.009, so the two meet without a step)
-        self.add(f'wrist{s}', 'fur', lambda p, a=G((s * 0.03, 0.07, 0)), b=origin + R @ np.array([s * 0.028, 0.15, 0]): sd_round_cone(p, a, b, WRIST_R, WRIST_R - 0.01), 0.03)
+        # (only a little fuller than the forearm end, which moves with the hand, so the two read as one arm)
+        self.add(f'wrist{s}', 'fur', lambda p, a=G((s * 0.03, 0.07, 0)), b=origin + R @ np.array([s * 0.028, 0.135, 0]): sd_round_cone(p, a, b, WRIST_R, WRIST_R - 0.002), 0.03)
         # fur over the back of the hand, stopping short of the knuckles in a rounded edge
         self.fur_regions.append(lambda p: sd_ellipsoid(local(p), np.array([s * 0.075, 0.07, 0.0]), np.array([0.05, 0.085, 0.068])) * k)
         curl = 0.0 if open_hand else 1.0
