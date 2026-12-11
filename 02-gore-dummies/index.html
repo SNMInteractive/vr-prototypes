@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proto 02 - Gore dummies</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ccc; font-family: system-ui, sans-serif; overflow: hidden; }
+  #info { position: absolute; top: 10px; left: 10px; max-width: 440px; font-size: 13px; line-height: 1.4; background: rgba(0,0,0,.6); padding: 10px 12px; border-radius: 6px; }
+  #info b { color: #fff; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info">
+  <b>Proto 02: gore dummies</b><br>
+  Press <b>Enter VR</b> on the headset. Squeeze <b>grip</b> to grab a dummy. Grab it with both hands and pull them apart to rip it in half down the middle.<br>
+  Halves, organs and chunks can be grabbed and thrown. Gravity is low.<br>
+  Left trigger: reset dummies. Right trigger: cycle gravity.<br>
+  On desktop: click a dummy to rip it.
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// ---------- Tuning (change these, reload, test) ----------
+const GRAVITY_PRESETS = [
+  { name: 'low',   g: 3.0 },   // earth is 9.8
+  { name: 'moon',  g: 1.62 },
+  { name: 'drift', g: 0.5 },
+];
+let gravIndex = 0;
+let GRAV = GRAVITY_PRESETS[gravIndex].g;
+const GRAB_RADIUS = 0.08;     // m, how close the hand must be to a body's bounds to grab it
+const RIP_PULL = 0.18;        // m, how much further apart the hands must pull to rip a dummy
+const THROW_MULT = 1.2;       // released objects keep this much of the hand's velocity
+const BLEED_TIME = 9;         // s, how long a ripped half keeps bleeding
+const ROOM = 6.5;             // m, half-size of the play area (objects bounce off its edges)
+const DUMMY_SPOTS = [[-1.1, -1.0], [0, -0.9], [1.1, -1.0]];  // x, z in front of the player
+const COM_Y = 1.0;            // m, dummy center of mass height (pivot for tumbling)
+const HALF_X = 0.12;          // m, a half's center of mass offset from the cut
+
+// ---------- Renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFoveation(1);
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07080a);
+scene.fog = new THREE.Fog(0x07080a, 5, 16);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.03, 40);
+const rig = new THREE.Group();   // player root; room-scale only, never moves
+rig.add(camera);
+scene.add(rig);
+
+scene.add(new THREE.HemisphereLight(0xa8b0c0, 0x201410, 1.0));
+const lamp = new THREE.PointLight(0xffe2b0, 18, 10, 2);
+lamp.position.set(0, 3.2, -0.6);
+scene.add(lamp);
+
+// ---------- Room ----------
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM * 2 + 1, ROOM * 2 + 1), new THREE.MeshLambertMaterial({ color: 0x55575a }));
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+const grid = new THREE.GridHelper(ROOM * 2, ROOM * 2, 0x2a2a2a, 0x2a2a2a);
+grid.position.y = 0.001;
+scene.add(grid);
+const wallMat = new THREE.MeshLambertMaterial({ color: 0x7c8482 });
+for (const [x, z, sx, sz] of [[0, -ROOM - 0.3, ROOM * 2 + 1, 0.6], [0, ROOM + 0.3, ROOM * 2 + 1, 0.6], [-ROOM - 0.3, 0, 0.6, ROOM * 2 + 1], [ROOM + 0.3, 0, 0.6, ROOM * 2 + 1]]) {
+  const w = new THREE.Mesh(new THREE.BoxGeometry(sx, 4, sz), wallMat);
+  w.position.set(x, 2, z);
+  scene.add(w);
+}
+
+// ---------- Materials ----------
+const DS = THREE.DoubleSide;
+const lam = (color) => new THREE.MeshLambertMaterial({ color, side: DS });
+const M = {
+  skin: lam(0xd9b38c), cloth: lam(0x34404e), boot: lam(0x1d1d1f),
+  flesh: lam(0x7a0c0c), bone: lam(0xe6dcc6), brain: lam(0xd98c96),
+  lung: lam(0xc86478), heart: lam(0x8c0a1a), liver: lam(0x4e1410),
+  stomach: lam(0xc0807a), gut: lam(0xb86a5c),
+};
+const GIB_MATS = [M.flesh, M.flesh, M.gut, M.liver, M.bone, M.lung];
+
+// ---------- Dummy construction ----------
+// A dummy is two halves split down the sagittal plane (local x = 0). Each half has
+// its skin shell, a red cut face, and organs that bulge out of the cut face, so they
+// are hidden while the halves touch and visible once ripped apart.
+const UNIT_SPHERE = new THREE.SphereGeometry(1, 12, 9);
+
+function halfCylinder(rt, rb, h, zs, mat, s) {
+  const g = new THREE.Group();
+  const shell = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, 14, 1, false, s > 0 ? 0 : Math.PI, Math.PI), mat);
+  shell.scale.z = zs;
+  const shape = new THREE.Shape([
+    new THREE.Vector2(-rb * zs, -h / 2), new THREE.Vector2(rb * zs, -h / 2),
+    new THREE.Vector2(rt * zs, h / 2), new THREE.Vector2(-rt * zs, h / 2),
+  ]);
+  const cap = new THREE.Mesh(new THREE.ShapeGeometry(shape), M.flesh);
+  cap.rotation.y = Math.PI / 2;
+  g.add(shell, cap);
+  return g;
+}
+
+function halfSphere(r, mat, capMat, s) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12, s > 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI), mat));
+  const cap = new THREE.Mesh(new THREE.CircleGeometry(r, 20), capMat);
+  cap.rotation.y = Math.PI / 2;
+  g.add(cap);
+  return g;
+}
+
+function organ(mat, s, y, z, rx, ry, rz) {
+  const m = new THREE.Mesh(UNIT_SPHERE, mat);
+  m.scale.set(rx, ry, rz);
+  m.position.set(s * 0.004, y, z);   // straddles the cut so it bulges out of the face
+  return m;
+}
+
+function guts(s) {
+  const pts = [];
+  for (let i = 0; i < 9; i++) {
+    pts.push(new THREE.Vector3(s * 0.006, 1.12 - i * 0.024, (i % 2 ? 0.07 : -0.05) + Math.sin(i) * 0.01));
+  }
+  return new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.019, 6), M.gut);
+}
+
+// Build one half (s = +1 for local +x side, -1 for -x side). Parts are modelled in
+// dummy space (feet at y = 0), then shifted so the half's origin is its center of mass.
+function buildHalf(s) {
+  const half = new THREE.Group();
+  const inner = new THREE.Group();
+  inner.position.set(-s * HALF_X, -COM_Y, 0);
+  half.add(inner);
+  const put = (obj, x, y, z) => { obj.position.set(x, y, z); inner.add(obj); return obj; };
+
+  // limbs belong wholly to one side
+  put(new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.84, 10), M.cloth), s * 0.1, 0.48, 0);
+  put(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.07, 0.24), M.boot), s * 0.1, 0.035, 0.04);
+  const arm = put(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.62, 10), M.skin), s * 0.27, 1.25, 0);
+  arm.rotation.z = s * 0.1;
+  put(new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), M.skin), s * 0.3, 0.9, 0);
+
+  // split trunk and head
+  put(halfCylinder(0.17, 0.16, 0.2, 0.65, M.cloth, s), 0, 0.97, 0);
+  put(halfCylinder(0.2, 0.16, 0.5, 0.6, M.skin, s), 0, 1.32, 0);
+  put(halfCylinder(0.055, 0.06, 0.12, 1, M.skin, s), 0, 1.62, 0);
+  const head = put(halfSphere(0.11, M.skin, M.bone, s), 0, 1.78, 0);
+  head.scale.y = 1.15;
+
+  // organs on the cut face
+  inner.add(organ(M.brain, s, 1.79, 0.0, 0.022, 0.085, 0.085));
+  inner.add(organ(M.lung, s, 1.42, -0.005, 0.026, 0.1, 0.055));
+  if (s < 0) {
+    inner.add(organ(M.heart, s, 1.3, 0.05, 0.032, 0.05, 0.042));
+    inner.add(organ(M.stomach, s, 1.17, 0.03, 0.028, 0.05, 0.055));
+  } else {
+    inner.add(organ(M.liver, s, 1.18, 0.02, 0.028, 0.055, 0.08));
+  }
+  inner.add(guts(s));
+  for (let y = 0.98; y < 1.68; y += 0.09) {   // spine
+    put(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.06, 0.045), M.bone), s * 0.006, y, -0.07);
+  }
+
+  const toLocal = ([x, y, z]) => new THREE.Vector3(x - s * HALF_X, y - COM_Y, z);
+  // contact/grab sample points (half-local)
+  const samples = [
+    [s * 0.1, 0.02, 0.12], [s * 0.1, 0.02, -0.06], [s * 0.1, 0.5, 0], [s * 0.12, 0.92, 0.08], [s * 0.12, 0.92, -0.08],
+    [s * 0.16, 1.15, 0.08], [s * 0.16, 1.15, -0.08], [s * 0.18, 1.5, 0.1], [s * 0.18, 1.5, -0.1],
+    [s * 0.25, 1.55, 0], [s * 0.28, 1.2, 0], [s * 0.3, 0.88, 0], [s * 0.07, 1.78, 0.05], [s * 0.04, 1.92, 0],
+    [0, 1.1, 0.09], [0, 1.1, -0.09], [0, 1.5, 0.1], [0, 1.5, -0.1], [0, 1.78, 0.1], [0, 1.9, 0],
+  ].map(toLocal);
+  // points on the cut face (where blood comes from)
+  const cuts = [];
+  for (let i = 0; i < 24; i++) {
+    const head = i < 5;
+    const y = head ? 1.72 + Math.random() * 0.14 : 0.92 + Math.random() * 0.68;
+    const z = (Math.random() * 2 - 1) * (head ? 0.08 : 0.09);
+    cuts.push(toLocal([0, y, z]));
+  }
+  half.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(half);   // half-local, used for grabbing
+  return { group: half, samples, cuts, s, box };
+}
+
+// ---------- Bodies (simple rigid bodies: point samples vs floor) ----------
+const bodies = [];
+
+function makeBody(obj, samples, kind, extra = {}) {
+  const b = { obj, samples, kind, vel: new THREE.Vector3(), ang: new THREE.Vector3(), pinned: false,
+              primary: null, secondary: null, ripStart: 0, bleed: 0, bleedAcc: 0, angK: 3, ...extra };
+  bodies.push(b);
+  scene.add(obj);
+  return b;
+}
+
+function removeBody(b) {
+  const i = bodies.indexOf(b);
+  if (i >= 0) bodies.splice(i, 1);
+  b.obj.removeFromParent();
+  for (const h of hands) if (h.held === b) h.held = null;
+}
+
+function spawnDummy(x, z) {
+  const root = new THREE.Group();
+  const halves = [buildHalf(-1), buildHalf(1)];
+  for (const hf of halves) { hf.group.position.set(hf.s * HALF_X, 0, 0); root.add(hf.group); }
+  const samples = [];
+  for (const hf of halves) for (const p of hf.samples) samples.push(p.clone().add(hf.group.position));
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  root.position.set(x, COM_Y, z);
+  root.lookAt(0, COM_Y, 0);   // face the player
+  return makeBody(root, samples, 'dummy', { pinned: true, halves, angK: 1.5, box });
+}
+
+// ---------- Blood particles + floor decals ----------
+const MAXP = 3000;
+const pPos = new Float32Array(MAXP * 3).fill(-100);
+const pVel = new Float32Array(MAXP * 3);
+const pLife = new Float32Array(MAXP);
+let pNext = 0;
+const dotCanvas = document.createElement('canvas');
+dotCanvas.width = dotCanvas.height = 32;
+{ const c = dotCanvas.getContext('2d'); c.fillStyle = '#fff'; c.beginPath(); c.arc(16, 16, 15, 0, Math.PI * 2); c.fill(); }
+const pGeo = new THREE.BufferGeometry();
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+const blood = new THREE.Points(pGeo, new THREE.PointsMaterial({
+  color: 0x9a0000, size: 0.02, map: new THREE.CanvasTexture(dotCanvas), alphaTest: 0.5, sizeAttenuation: true }));
+blood.frustumCulled = false;
+scene.add(blood);
+
+const MAXD = 450;
+const decalGeo = new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2);
+const decals = new THREE.InstancedMesh(decalGeo, new THREE.MeshLambertMaterial({
+  color: 0x4a0000, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), MAXD);
+decals.frustumCulled = false;
+let dNext = 0;
+const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _dp = new THREE.Vector3(), _ds = new THREE.Vector3();
+function clearDecals() {
+  _dm.makeScale(0, 0, 0);
+  for (let i = 0; i < MAXD; i++) decals.setMatrixAt(i, _dm);
+  decals.instanceMatrix.needsUpdate = true;
+}
+clearDecals();
+scene.add(decals);
+
+function addDecal(x, z, r) {
+  _dp.set(x, 0.002 + (dNext % 50) * 0.00002, z);
+  _dq.setFromAxisAngle(_up, Math.random() * Math.PI);
+  _ds.set(r, 1, r * (0.6 + Math.random() * 0.8));
+  _dm.compose(_dp, _dq, _ds);
+  decals.setMatrixAt(dNext, _dm);
+  decals.instanceMatrix.needsUpdate = true;
+  dNext = (dNext + 1) % MAXD;
+}
+
+const _up = new THREE.Vector3(0, 1, 0);
+function emitBlood(pos, dir, count, speed, spread) {
+  for (let n = 0; n < count; n++) {
+    const i = pNext; pNext = (pNext + 1) % MAXP;
+    const sp = speed * (0.4 + Math.random() * 0.8);
+    pPos[i * 3] = pos.x; pPos[i * 3 + 1] = pos.y; pPos[i * 3 + 2] = pos.z;
+    pVel[i * 3] = dir.x * sp + (Math.random() - 0.5) * spread;
+    pVel[i * 3 + 1] = dir.y * sp + (Math.random() - 0.5) * spread;
+    pVel[i * 3 + 2] = dir.z * sp + (Math.random() - 0.5) * spread;
+    pLife[i] = 6 + Math.random() * 4;
+  }
+}
+
+function stepBlood(dt) {
+  const drag = Math.max(0, 1 - 0.3 * dt);
+  for (let i = 0; i < MAXP; i++) {
+    if (pLife[i] <= 0) continue;
+    const k = i * 3;
+    pVel[k + 1] -= GRAV * dt;
+    pVel[k] *= drag; pVel[k + 1] *= drag; pVel[k + 2] *= drag;
+    pPos[k] += pVel[k] * dt; pPos[k + 1] += pVel[k + 1] * dt; pPos[k + 2] += pVel[k + 2] * dt;
+    pLife[i] -= dt;
+    if (pPos[k + 1] <= 0.003) {
+      if (Math.random() < 0.3) addDecal(pPos[k], pPos[k + 2], 0.015 + Math.random() * 0.05);
+      pLife[i] = 0;
+    }
+    if (pLife[i] <= 0) pPos[k + 1] = -100;
+  }
+  pGeo.attributes.position.needsUpdate = true;
+}
+
+// ---------- Gibs (meat chunks) ----------
+const GIB_GEO = new THREE.DodecahedronGeometry(1, 0);
+const gibs = [];
+function spawnGib(pos, vel) {
+  if (gibs.length > 40) removeBody(gibs.shift());
+  const r = 0.015 + Math.random() * 0.025;
+  const mesh = new THREE.Mesh(GIB_GEO, GIB_MATS[(Math.random() * GIB_MATS.length) | 0]);
+  mesh.scale.set(r, r * (0.6 + Math.random()), r);
+  mesh.position.copy(pos);
+  const b = makeBody(mesh, [new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 1, 0)], 'gib',
+                     { angK: 0, box: new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)) });
+  b.vel.copy(vel);
+  b.ang.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(14);
+  b.bleed = 1.5;
+  gibs.push(b);
+}
+
+// ---------- Intestine strands between ripped halves ----------
+const strandGeo = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
+const strands = [];
+function addStrand(a, pa, b, pb) {
+  const mesh = new THREE.Mesh(strandGeo, Math.random() < 0.7 ? M.gut : M.flesh);
+  scene.add(mesh);
+  strands.push({ mesh, a, pa, b, pb, r: 0.008 + Math.random() * 0.01, breakLen: 0.5 + Math.random() * 0.8 });
+}
+const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sd = new THREE.Vector3();
+function stepStrands() {
+  for (let i = strands.length - 1; i >= 0; i--) {
+    const st = strands[i];
+    st.a.obj.updateMatrixWorld(); st.b.obj.updateMatrixWorld();
+    _sa.copy(st.pa).applyMatrix4(st.a.obj.matrixWorld);
+    _sb.copy(st.pb).applyMatrix4(st.b.obj.matrixWorld);
+    _sd.subVectors(_sb, _sa);
+    const len = _sd.length();
+    const gone = !bodies.includes(st.a) || !bodies.includes(st.b);
+    if (gone || len > st.breakLen) {
+      if (!gone) {
+        emitBlood(_sa, _sd.clone().normalize(), 30, 1.2, 0.8);
+        emitBlood(_sb, _sd.clone().normalize().negate(), 30, 1.2, 0.8);
+      }
+      st.mesh.removeFromParent();
+      strands.splice(i, 1);
+      continue;
+    }
+    const thin = Math.max(0.35, 1 - (len / st.breakLen) * 0.65);
+    st.mesh.position.addVectors(_sa, _sb).multiplyScalar(0.5);
+    st.mesh.quaternion.setFromUnitVectors(_up, _sd.divideScalar(Math.max(len, 1e-5)));
+    st.mesh.scale.set(st.r * thin, Math.max(len, 1e-3), st.r * thin);
+  }
+}
+
+// ---------- Hands ----------
+const hands = [0, 1].map((i) => {
+  const grip = renderer.xr.getControllerGrip(i);
+  const ctrl = renderer.xr.getController(i);
+  rig.add(grip);
+  rig.add(ctrl);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.035, 14, 10), new THREE.MeshLambertMaterial({ color: 0xc8a080 }));
+  grip.add(mesh);
+  const hand = { i, grip, ctrl, mesh, source: null, handedness: null, held: null, offset: new THREE.Matrix4(),
+                 pos: new THREE.Vector3(), prevPos: new THREE.Vector3(), prevQuat: new THREE.Quaternion(),
+                 vel: new THREE.Vector3(), ang: new THREE.Vector3(), velHist: [], tensionT: 0 };
+  ctrl.addEventListener('connected', (e) => { hand.source = e.data; hand.handedness = e.data.handedness; });
+  ctrl.addEventListener('disconnected', () => { release(hand); hand.source = null; });
+  ctrl.addEventListener('squeezestart', () => grab(hand));
+  ctrl.addEventListener('squeezeend', () => release(hand));
+  ctrl.addEventListener('selectstart', () => onTrigger(hand));
+  return hand;
+});
+
+function pulse(hand, strength, ms) {
+  const act = hand?.source?.gamepad?.hapticActuators?.[0];
+  if (act?.pulse) act.pulse(strength, ms);
+}
+
+function onTrigger(hand) {
+  if (hand.handedness === 'left') resetDummies();
+  else {
+    gravIndex = (gravIndex + 1) % GRAVITY_PRESETS.length;
+    GRAV = GRAVITY_PRESETS[gravIndex].g;
+    for (const b of bodies) b.sleeping = false;
+    pulse(hand, 0.5, 60);
+  }
+}
+
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3();
+
+function trackHand(h, dt) {
+  h.grip.getWorldPosition(h.pos);
+  const q = h.grip.getWorldQuaternion(_q);
+  if (!h.tracked) { h.tracked = true; h.prevPos.copy(h.pos); h.prevQuat.copy(q); return; }
+  h.velHist.push(_v.subVectors(h.pos, h.prevPos).divideScalar(dt).clone());
+  if (h.velHist.length > 5) h.velHist.shift();
+  h.vel.set(0, 0, 0);
+  for (const v of h.velHist) h.vel.add(v);
+  h.vel.divideScalar(h.velHist.length);
+  // angular velocity from the rotation since last frame
+  const dq = _q.clone().multiply(h.prevQuat.clone().invert());
+  if (dq.w < 0) { dq.x = -dq.x; dq.y = -dq.y; dq.z = -dq.z; dq.w = -dq.w; }
+  const angle = 2 * Math.acos(Math.min(1, dq.w));
+  const sinH = Math.sqrt(Math.max(1e-9, 1 - dq.w * dq.w));
+  _v2.set(dq.x / sinH, dq.y / sinH, dq.z / sinH).multiplyScalar(angle / dt);
+  if (angle < 1e-4) _v2.set(0, 0, 0);
+  h.ang.lerp(_v2, 0.5);
+  h.prevPos.copy(h.pos);
+  h.prevQuat.copy(q);
+}
+
+function attachHand(b, h) {
+  b.obj.updateMatrixWorld();
+  h.held = b;
+  b.primary = h;
+  b.pinned = false;
+  b.sleeping = false;
+  h.offset.copy(h.grip.matrixWorld).invert().multiply(b.obj.matrixWorld);
+}
+
+function grab(h) {
+  if (!h.source || h.held) return;
+  h.grip.getWorldPosition(h.pos);
+  let best = null, bestD = GRAB_RADIUS;
+  for (const b of bodies) {
+    // distance from the hand to the body's local bounding box (gibs are tiny, so measure in world units)
+    b.obj.updateMatrixWorld();
+    _v.copy(h.pos);
+    b.obj.worldToLocal(_v);
+    _v2.copy(_v).clamp(b.box.min, b.box.max).sub(_v).multiply(b.obj.scale);
+    const d = _v2.length();
+    if (d < bestD) { bestD = d; best = b; }
+  }
+  if (!best) return;
+  const other = best.primary && best.primary !== h ? best.primary : null;
+  if (best.kind === 'dummy' && other) {
+    // second hand on a whole dummy: pulling the hands apart rips it
+    best.secondary = h;
+    best.ripStart = h.pos.distanceTo(other.pos);
+    h.held = best;
+    pulse(h, 0.4, 40);
+    return;
+  }
+  if (other) other.held = null;   // take it from the other hand
+  attachHand(best, h);
+  pulse(h, 0.3, 30);
+}
+
+function release(h) {
+  const b = h.held;
+  if (!b) return;
+  h.held = null;
+  if (b.secondary === h) { b.secondary = null; return; }
+  if (b.primary !== h) return;
+  b.primary = null;
+  if (b.secondary) {   // hand the dummy over to the other hand
+    const o = b.secondary;
+    b.secondary = null;
+    attachHand(b, o);
+    return;
+  }
+  b.vel.copy(h.vel).multiplyScalar(THROW_MULT);
+  b.ang.copy(h.ang);
+}
+
+// ---------- Ripping ----------
+function rip(b, hA, hB) {
+  b.obj.updateMatrixWorld(true);
+  let sideA = 1;
+  if (hA) { _v.copy(hA.pos); b.obj.worldToLocal(_v); sideA = _v.x >= 0 ? 1 : -1; }
+  for (const h of hands) if (h.held === b) h.held = null;
+  removeBody(b);
+  scene.attach(b.obj);   // briefly, so halves keep their world transform when re-parented
+  const halfBodies = {};
+  for (const hf of b.halves) {
+    scene.attach(hf.group);
+    const hb = makeBody(hf.group, hf.samples, 'half', { cuts: hf.cuts, s: hf.s, bleed: BLEED_TIME, box: hf.box });
+    halfBodies[hf.s] = hb;
+  }
+  b.obj.removeFromParent();
+
+  if (hA && hB) {
+    attachHand(halfBodies[sideA], hA);
+    attachHand(halfBodies[-sideA], hB);
+    pulse(hA, 1, 120); pulse(hB, 1, 120);
+  } else {
+    // no hands (desktop click): fling the halves apart
+    for (const s of [-1, 1]) {
+      const hb = halfBodies[s];
+      hb.vel.set(s, 0, 0).applyQuaternion(hb.obj.quaternion).multiplyScalar(1.6).add(_v.set(0, 1.2, 0));
+      hb.ang.set(0, 0, -s * 2.2).applyQuaternion(hb.obj.quaternion);
+    }
+  }
+
+  // spray from both cut faces, chunks, and intestine strands between the halves
+  for (const s of [-1, 1]) {
+    const hb = halfBodies[s];
+    hb.obj.updateMatrixWorld();
+    const n = _v2.set(-s, 0, 0).applyQuaternion(hb.obj.quaternion).clone();
+    for (const c of hb.cuts) emitBlood(_v.copy(c).applyMatrix4(hb.obj.matrixWorld), n, 14, 2.6, 1.0);
+    for (let k = 0; k < 5; k++) {
+      const c = hb.cuts[(Math.random() * hb.cuts.length) | 0];
+      spawnGib(_v.copy(c).applyMatrix4(hb.obj.matrixWorld),
+               n.clone().multiplyScalar(1 + Math.random() * 2).add(_v2.set(Math.random() - 0.5, Math.random(), Math.random() - 0.5)));
+    }
+  }
+  for (let k = 0; k < 5; k++) {
+    const pa = halfBodies[-1].cuts[5 + ((Math.random() * 19) | 0)];
+    const pb = pa.clone(); pb.x = -pb.x;
+    pb.y += (Math.random() - 0.5) * 0.15;
+    addStrand(halfBodies[-1], pa, halfBodies[1], pb);
+  }
+}
+
+// ---------- Physics ----------
+const _c = new THREE.Vector3(), _r = new THREE.Vector3(), _t = new THREE.Vector3(), _ax = new THREE.Vector3(), _dqp = new THREE.Quaternion();
+
+function stepBody(b, dt) {
+  if (b.pinned) return;
+  if (b.primary) {   // follow the hand
+    _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
+    _m.decompose(b.obj.position, b.obj.quaternion, _s);
+    b.obj.updateMatrixWorld();
+    b.sleeping = false;
+    return;
+  }
+  if (b.sleeping) return;
+  b.vel.y -= GRAV * dt;
+  b.vel.multiplyScalar(Math.max(0, 1 - 0.05 * dt));
+  b.obj.position.addScaledVector(b.vel, dt);
+  const w = b.ang.length();
+  if (w > 1e-4) {
+    _dqp.setFromAxisAngle(_ax.copy(b.ang).divideScalar(w), w * dt);
+    b.obj.quaternion.premultiply(_dqp);
+  }
+  b.obj.updateMatrixWorld();
+
+  // floor: push the lowest sample out, bounce a little, turn the impact into spin
+  let minY = 0, n = 0;
+  _c.set(0, 0, 0);
+  for (const sp of b.samples) {
+    _v.copy(sp).applyMatrix4(b.obj.matrixWorld);
+    if (_v.y < 0) { _c.add(_v); n++; if (_v.y < minY) minY = _v.y; }
+  }
+  if (n) {
+    b.obj.position.y -= minY;
+    _c.divideScalar(n);
+    _r.subVectors(_c, b.obj.position);
+    if (b.vel.y < 0) {
+      const jn = -b.vel.y;
+      b.vel.y = jn * 0.2;
+      if (b.angK) b.ang.add(_t.crossVectors(_r, _v.set(0, jn * 1.2, 0)).multiplyScalar(b.angK));
+    }
+    const f = Math.max(0, 1 - 6 * dt);
+    b.vel.x *= f; b.vel.z *= f;
+    b.ang.multiplyScalar(Math.max(0, 1 - 4 * dt));
+    if (b.vel.lengthSq() < 0.004 && b.ang.lengthSq() < 0.02) { b.vel.set(0, 0, 0); b.ang.set(0, 0, 0); b.sleeping = true; }
+  }
+  // room edges
+  for (const k of ['x', 'z']) {
+    if (Math.abs(b.obj.position[k]) > ROOM) {
+      b.obj.position[k] = Math.sign(b.obj.position[k]) * ROOM;
+      b.vel[k] *= -0.3;
+    }
+  }
+  b.obj.updateMatrixWorld();
+}
+
+function stepBleeding(b, dt) {
+  if (b.bleed <= 0) return;
+  b.bleed -= dt;
+  if (b.kind === 'gib') {
+    if (Math.random() < 0.3) emitBlood(b.obj.position, _v2.set(0, -1, 0), 1, 0.2, 0.3);
+    return;
+  }
+  const strength = b.bleed / BLEED_TIME;
+  b.bleedAcc += dt * (15 + 110 * strength);
+  const n = _v2.set(-b.s, 0, 0).applyQuaternion(b.obj.quaternion);
+  while (b.bleedAcc >= 1) {
+    b.bleedAcc -= 1;
+    const c = b.cuts[(Math.random() * b.cuts.length) | 0];
+    emitBlood(_v.copy(c).applyMatrix4(b.obj.matrixWorld), n, 1, 0.4 + strength * 1.2, 0.35);
+  }
+}
+
+function checkRips() {
+  for (const b of bodies.slice()) {
+    if (b.kind !== 'dummy' || !b.primary || !b.secondary) continue;
+    const pull = b.primary.pos.distanceTo(b.secondary.pos) - b.ripStart;
+    if (pull > RIP_PULL) { rip(b, b.primary, b.secondary); continue; }
+    // rising haptic tension as you pull
+    if (pull > 0.02) {
+      const k = pull / RIP_PULL;
+      b.primary.tensionT -= 1;
+      if (b.primary.tensionT <= 0) { pulse(b.primary, 0.2 + 0.6 * k, 20); pulse(b.secondary, 0.2 + 0.6 * k, 20); b.primary.tensionT = 3; }
+    }
+  }
+}
+
+function resetDummies() {
+  for (const b of bodies.slice()) removeBody(b);
+  gibs.length = 0;
+  for (const st of strands) st.mesh.removeFromParent();
+  strands.length = 0;
+  pLife.fill(0); pPos.fill(-100); pGeo.attributes.position.needsUpdate = true;
+  clearDecals();
+  for (const h of hands) h.held = null;
+  for (const [x, z] of DUMMY_SPOTS) spawnDummy(x, z);
+}
+resetDummies();
+
+// ---------- Wrist HUD ----------
+const hudCanvas = document.createElement('canvas');
+hudCanvas.width = 256; hudCanvas.height = 128;
+const hudCtx = hudCanvas.getContext('2d');
+const hudTex = new THREE.CanvasTexture(hudCanvas);
+const hud = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true }));
+hud.position.set(0, 0.06, 0.06);
+hud.rotation.x = -Math.PI / 3;
+let hudAttached = false;
+
+function drawHud(fps) {
+  hudCtx.clearRect(0, 0, 256, 128);
+  hudCtx.fillStyle = 'rgba(0,0,0,0.65)';
+  hudCtx.fillRect(0, 0, 256, 128);
+  hudCtx.fillStyle = fps < 70 ? '#ff6060' : '#9f9';
+  hudCtx.font = 'bold 30px monospace';
+  hudCtx.fillText(`${fps.toFixed(0)} fps`, 12, 38);
+  hudCtx.fillStyle = '#ddd';
+  hudCtx.font = '24px monospace';
+  hudCtx.fillText(`gravity: ${GRAVITY_PRESETS[gravIndex].name}`, 12, 72);
+  hudCtx.fillText(`${GRAV.toFixed(1)} m/s²`, 12, 106);
+  hudTex.needsUpdate = true;
+}
+
+// ---------- Desktop preview: click a dummy to rip it ----------
+const raycaster = new THREE.Raycaster();
+renderer.domElement.addEventListener('click', (e) => {
+  if (renderer.xr.isPresenting) return;
+  const ndc = new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const dummies = bodies.filter((b) => b.kind === 'dummy');
+  const hit = raycaster.intersectObjects(dummies.map((b) => b.obj), true)[0];
+  if (!hit) return;
+  const b = dummies.find((d) => { let o = hit.object; while (o) { if (o === d.obj) return true; o = o.parent; } return false; });
+  if (b) rip(b, null, null);
+});
+window.__proto = { bodies, hands, rip, grab, release, checkRips, resetDummies, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+
+// ---------- Loop ----------
+const clock = new THREE.Clock();
+let frames = 0, fpsTime = 0, fps = 0, hudTimer = 0;
+camera.position.set(0, 1.5, 1.4);   // desktop preview; XR overrides it
+camera.lookAt(0, 1.1, -1);
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  frames++; fpsTime += dt;
+  if (fpsTime >= 0.5) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }
+
+  rig.updateMatrixWorld(true);
+  if (renderer.xr.isPresenting) {
+    for (const h of hands) if (h.source) trackHand(h, dt);
+    checkRips();
+    const left = hands.find((h) => h.handedness === 'left');
+    if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
+    hudTimer += dt;
+    if (hudTimer > 0.25) { hudTimer = 0; drawHud(fps); }
+  }
+  for (const b of bodies) stepBody(b, dt);
+  for (const b of bodies) stepBleeding(b, dt);
+  stepStrands();
+  stepBlood(dt);
+  renderer.render(scene, camera);
+});
+
+renderer.xr.addEventListener('sessionstart', () => {
+  camera.position.set(0, 0, 0); camera.rotation.set(0, 0, 0);
+  for (const h of hands) { h.tracked = false; h.velHist.length = 0; }
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
