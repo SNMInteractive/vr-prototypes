@@ -8,6 +8,10 @@
   html, body { margin: 0; height: 100%; background: #000; color: #ccc; font-family: system-ui, sans-serif; overflow: hidden; }
   #info { position: absolute; top: 10px; left: 10px; max-width: 420px; font-size: 13px; line-height: 1.4; background: rgba(0,0,0,.6); padding: 10px 12px; border-radius: 6px; }
   #info b { color: #fff; }
+  #tune { margin-top: 8px; display: grid; grid-template-columns: auto 1fr 3.5em; gap: 4px 8px; align-items: center; }
+  #tune input[type=range] { width: 100%; }
+  #tune select, #tune button { font: inherit; }
+  #tune output { text-align: right; font-family: monospace; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -22,20 +26,34 @@
   Press <b>Enter VR</b> on the headset. Push off the floor and walls with your hands.<br>
   Left trigger: back to spawn. Right trigger: cycle tuning preset.<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
-  Wrist panel (left hand) shows FPS, speed and preset.
+  Left thumbstick: up/down picks a value on the wrist panel, left/right changes it.<br>
+  X button: reset the picked value to the preset.<br>
+  Values are kept in the page URL (e.g. <code>?preset=floaty&amp;gravity=7</code>), so reload or bookmark to keep them.
+  <div id="tune"></div>
 </div>
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
-// ---------- Tuning (change these, reload, test) ----------
+// ---------- Tuning ----------
+// Presets are the starting points. Every value can be changed live (wrist panel or page sliders)
+// and is mirrored into the URL: ?preset=floaty&gravity=7&jumpMult=1.2
 const PRESETS = [
   { name: 'default', jumpMult: 1.1, maxSpeed: 6.5, airDamping: 0.15, wallSlip: 0.25, gravity: 9.8 },
   { name: 'floaty',  jumpMult: 1.3, maxSpeed: 8.0, airDamping: 0.05, wallSlip: 0.10, gravity: 6.0 },
   { name: 'heavy',   jumpMult: 1.0, maxSpeed: 5.0, airDamping: 0.30, wallSlip: 0.50, gravity: 12.0 },
 ];
+// Tunable values with their slider range and step
+const PARAMS = [
+  { key: 'gravity',    min: 0,   max: 20,  step: 0.5 },
+  { key: 'jumpMult',   min: 0.5, max: 2.5, step: 0.05 },
+  { key: 'maxSpeed',   min: 1,   max: 15,  step: 0.5 },
+  { key: 'airDamping', min: 0,   max: 1,   step: 0.05 },
+  { key: 'wallSlip',   min: 0,   max: 1.5, step: 0.05 },
+];
 let presetIndex = 0;
-let P = PRESETS[presetIndex];
+let P = { ...PRESETS[presetIndex] };   // live values; a copy, so presets stay untouched
+let selParam = 0;                      // row picked on the wrist panel
 const HAND_RADIUS = 0.07;      // m, sphere around each controller grip
 const BODY_RADIUS = 0.22;      // m, radius of the body capsule (feet to head)
 const GROUND_PROBE = 0.03;     // m, how far below the feet still counts as standing on something
@@ -172,10 +190,116 @@ function pulse(hand, strength, ms) {
 function onTrigger(hand) {
   if (hand.handedness === 'left') respawn();
   else {
-    presetIndex = (presetIndex + 1) % PRESETS.length;
-    P = PRESETS[presetIndex];
+    setPreset((presetIndex + 1) % PRESETS.length);
     pulse(hand, 0.5, 60);
   }
+}
+
+// ---------- Live tuning: state, URL, page sliders ----------
+const decimals = (step) => (String(step).split('.')[1] || '').length;
+const fmt = (p, v) => v.toFixed(decimals(p.step));
+const isModified = (p) => Math.abs(P[p.key] - PRESETS[presetIndex][p.key]) > 1e-9;
+
+function setPreset(i) {
+  presetIndex = i;
+  P = { ...PRESETS[i] };
+  onTuningChanged();
+}
+
+function setParam(p, v) {
+  v = Math.min(p.max, Math.max(p.min, Math.round(v / p.step) * p.step));
+  P[p.key] = Number(fmt(p, v));
+  onTuningChanged();
+}
+
+function onTuningChanged() {
+  // Mirror into the URL: preset name + only the values that differ from it
+  const q = new URLSearchParams();
+  q.set('preset', PRESETS[presetIndex].name);
+  for (const p of PARAMS) if (isModified(p)) q.set(p.key, String(Number(fmt(p, P[p.key]))));
+  history.replaceState(null, '', `${location.pathname}?${q}`);
+  syncPageSliders();
+  hudDirty = true;
+}
+
+function loadFromUrl() {
+  const q = new URLSearchParams(location.search);
+  const name = q.get('preset');
+  if (name !== null) {
+    const i = PRESETS.findIndex((pr, idx) => pr.name === name || String(idx) === name);
+    if (i >= 0) { presetIndex = i; P = { ...PRESETS[i] }; }
+  }
+  for (const p of PARAMS) {
+    const v = parseFloat(q.get(p.key));
+    if (Number.isFinite(v)) P[p.key] = Math.min(p.max, Math.max(p.min, v));
+  }
+}
+
+const tuneEl = document.getElementById('tune');
+const pageSliders = {};
+function buildPageSliders() {
+  const sel = document.createElement('select');
+  for (const [i, pr] of PRESETS.entries()) sel.add(new Option(pr.name, i));
+  sel.addEventListener('change', () => setPreset(Number(sel.value)));
+  const reset = document.createElement('button');
+  reset.textContent = 'reset';
+  reset.addEventListener('click', () => setPreset(presetIndex));
+  tuneEl.append('preset', sel, reset);
+  pageSliders.preset = sel;
+  for (const p of PARAMS) {
+    const input = Object.assign(document.createElement('input'), { type: 'range', min: p.min, max: p.max, step: p.step });
+    const out = document.createElement('output');
+    input.addEventListener('input', () => setParam(p, Number(input.value)));
+    tuneEl.append(p.key, input, out);
+    pageSliders[p.key] = { input, out };
+  }
+}
+function syncPageSliders() {
+  pageSliders.preset.value = presetIndex;
+  for (const p of PARAMS) {
+    const { input, out } = pageSliders[p.key];
+    input.value = P[p.key];
+    out.textContent = fmt(p, P[p.key]) + (isModified(p) ? '*' : '');
+  }
+}
+
+// ---------- Live tuning: left thumbstick on the headset (right stick is snap turn) ----------
+// up/down: pick a row, left/right: change it (hold to repeat), X: reset the row to the preset
+const stick = { yLatched: false, xDir: 0, xHold: 0, aDown: false };
+function pollTuningInput(dt) {
+  const left = hands.find((h) => h.handedness === 'left');
+  const gp = left?.source?.gamepad;
+  if (!gp) return;
+  const ax = gp.axes.length >= 4 ? gp.axes[2] : gp.axes[0] ?? 0;
+  const ay = gp.axes.length >= 4 ? gp.axes[3] : gp.axes[1] ?? 0;
+
+  if (!stick.yLatched && Math.abs(ay) > 0.7 && Math.abs(ay) > Math.abs(ax)) {
+    stick.yLatched = true;
+    selParam = (selParam + (ay > 0 ? 1 : -1) + PARAMS.length) % PARAMS.length;   // stick down = next row
+    hudDirty = true;
+    pulse(left, 0.1, 15);
+  } else if (Math.abs(ay) < 0.3) stick.yLatched = false;
+
+  const xDir = Math.abs(ax) > 0.5 && Math.abs(ax) >= Math.abs(ay) ? Math.sign(ax) : 0;
+  if (xDir !== stick.xDir) { stick.xDir = xDir; stick.xHold = 0; if (xDir) nudge(left, xDir); }
+  else if (xDir) {
+    stick.xHold += dt;
+    if (stick.xHold > 0.35) { stick.xHold -= 0.08; nudge(left, xDir); }   // hold to repeat
+  }
+
+  const aDown = !!gp.buttons[4]?.pressed;   // X on the left Quest Touch (xr-standard index 4)
+  if (aDown && !stick.aDown) {
+    const p = PARAMS[selParam];
+    setParam(p, PRESETS[presetIndex][p.key]);
+    pulse(left, 0.4, 40);
+  }
+  stick.aDown = aDown;
+}
+function nudge(hand, dir) {
+  const p = PARAMS[selParam];
+  const before = P[p.key];
+  setParam(p, before + dir * p.step);
+  pulse(hand, P[p.key] === before ? 0.6 : 0.1, 15);   // stronger buzz at the end of the range
 }
 
 // Rig-local point -> world. The rig only ever has a yaw rotation, so this stays cheap.
@@ -213,26 +337,55 @@ function stepSnapTurn() {
 
 // ---------- Wrist HUD ----------
 const hudCanvas = document.createElement('canvas');
-hudCanvas.width = 256; hudCanvas.height = 128;
+const HUD_W = 512, HUD_H = 448;
+hudCanvas.width = HUD_W; hudCanvas.height = HUD_H;
 const hudCtx = hudCanvas.getContext('2d');
 const hudTex = new THREE.CanvasTexture(hudCanvas);
-const hud = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true }));
-hud.position.set(0, 0.06, 0.06);
+const hud = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16 * HUD_H / HUD_W), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true }));
+hud.position.set(0, 0.08, 0.07);
 hud.rotation.x = -Math.PI / 3;
 let hudAttached = false;
 
+let hudDirty = true;
 function drawHud(fps, speed) {
-  hudCtx.clearRect(0, 0, 256, 128);
-  hudCtx.fillStyle = 'rgba(0,0,0,0.65)';
-  hudCtx.fillRect(0, 0, 256, 128);
-  hudCtx.fillStyle = fps < 70 ? '#ff6060' : '#9f9';
-  hudCtx.font = 'bold 30px monospace';
-  hudCtx.fillText(`${fps.toFixed(0)} fps`, 12, 38);
-  hudCtx.fillStyle = '#ddd';
-  hudCtx.font = '24px monospace';
-  hudCtx.fillText(`${speed.toFixed(1)} m/s`, 12, 72);
-  hudCtx.fillText(`preset: ${P.name}`, 12, 106);
+  const c = hudCtx;
+  c.clearRect(0, 0, HUD_W, HUD_H);
+  c.fillStyle = 'rgba(0,0,0,0.7)';
+  c.fillRect(0, 0, HUD_W, HUD_H);
+  c.font = 'bold 40px monospace';
+  c.fillStyle = fps < 70 ? '#ff6060' : '#9f9';
+  c.fillText(`${fps.toFixed(0)} fps`, 16, 48);
+  c.fillStyle = '#ddd';
+  c.fillText(`${speed.toFixed(1)} m/s`, 260, 48);
+  const modified = PARAMS.some(isModified);
+  c.font = '34px monospace';
+  c.fillText(`preset: ${PRESETS[presetIndex].name}${modified ? '*' : ''}`, 16, 96);
+
+  // one slider row per tunable value
+  PARAMS.forEach((p, i) => {
+    const y = 124 + i * 64;
+    const sel = i === selParam;
+    if (sel) { c.fillStyle = 'rgba(255,200,80,0.18)'; c.fillRect(4, y, HUD_W - 8, 60); }
+    c.font = '28px monospace';
+    c.fillStyle = sel ? '#ffd27a' : '#bbb';
+    c.fillText(`${sel ? '>' : ' '}${p.key}`, 8, y + 26);
+    c.textAlign = 'right';
+    c.fillStyle = isModified(p) ? '#ffd27a' : '#ddd';
+    c.fillText(fmt(p, P[p.key]) + (isModified(p) ? '*' : ''), HUD_W - 14, y + 26);
+    c.textAlign = 'left';
+    // bar
+    const bx = 30, bw = HUD_W - 60, by = y + 38;
+    c.fillStyle = '#333';
+    c.fillRect(bx, by, bw, 12);
+    const t = (P[p.key] - p.min) / (p.max - p.min);
+    c.fillStyle = sel ? '#ffb84a' : '#7a8a99';
+    c.fillRect(bx, by, bw * t, 12);
+    const pt = (PRESETS[presetIndex][p.key] - p.min) / (p.max - p.min);   // preset value marker
+    c.fillStyle = '#fff';
+    c.fillRect(bx + bw * pt - 1, by - 4, 3, 20);
+  });
   hudTex.needsUpdate = true;
+  hudDirty = false;
 }
 
 // ---------- Body capsule ----------
@@ -395,10 +548,11 @@ renderer.setAnimationLoop(() => {
   if (renderer.xr.isPresenting) {
     stepSnapTurn();
     lastSpeed = stepLocomotion(dt);
+    pollTuningInput(dt);
     const left = hands.find((h) => h.handedness === 'left');
     if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
     hudTimer += dt;
-    if (hudTimer > 0.25) { hudTimer = 0; drawHud(fps, lastSpeed); }
+    if (hudTimer > 0.25 || hudDirty) { hudTimer = 0; drawHud(fps, lastSpeed); }
   } else {
     // desktop preview: slow orbit so you can see the test room
     const t = clock.elapsedTime * 0.15;
@@ -408,6 +562,10 @@ renderer.setAnimationLoop(() => {
   }
   renderer.render(scene, camera);
 });
+
+loadFromUrl();
+buildPageSliders();
+onTuningChanged();
 
 renderer.xr.addEventListener('sessionstart', () => { camera.rotation.set(0, 0, 0); respawn(); });
 
