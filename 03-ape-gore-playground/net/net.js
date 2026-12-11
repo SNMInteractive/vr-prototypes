@@ -16,9 +16,10 @@ import * as THREE from 'three';
 import { createRemoteApes, BONES } from './remote-apes.js';
 import { createVoiceChat } from './voice-chat.js';
 import { createTerminal } from './terminal.js';
+import { bracket, nlerpQ } from './smooth.js';
 
 const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app (free plan: 20 players online at once)
-const APP_VERSION = 'ape-playground-1';                   // only clients with the same version meet
+const APP_VERSION = 'ape-playground-2';                   // only clients with the same version meet (2: integer messages with sender clock)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { playground: 8, baboon: 20 };
@@ -38,12 +39,24 @@ function loadSdk() {
   });
 }
 
-const r3 = (v) => Math.round(v * 1000) / 1000;
+// Messages are JSON on the wire (Photon's JavaScript protocol), so numbers go as short integers:
+// positions in mm, rotations (quaternions, matrix entries) x 10000, curls and the jaw x 100. That is about
+// a third shorter than the decimals sent before. remote-apes.js and decode7 turn them back.
+const mm = (v) => Math.round(v * 1000), q4 = (v) => Math.round(v * 1e4);
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
 function pose7(m) {
   m.decompose(_p, _q, _s);
-  return [r3(_p.x), r3(_p.y), r3(_p.z), r3(_q.x), r3(_q.y), r3(_q.z), r3(_q.w)];
+  return [mm(_p.x), mm(_p.y), mm(_p.z), q4(_q.x), q4(_q.y), q4(_q.z), q4(_q.w)];
 }
+// poses of 7 numbers (x y z in mm, then a quaternion x 10000), one after the other, back to metres
+function decode7(a, from = 0) {
+  if (!a || a.length <= from) return null;
+  const out = new Float32Array(a.length - from);
+  for (let i = 0; i < out.length; i++) out[i] = a[from + i] / (i % 7 < 3 ? 1000 : 1e4);
+  return out;
+}
+const encode7 = (a) => a.map((v, i) => (i % 7 < 3 ? mm(v) : q4(v)));
+const clock = () => Math.round(performance.now());   // the sender's clock on every update (ms)
 
 export async function startNet(G) {
   const NET = G.NET;
@@ -119,7 +132,7 @@ export async function startNet(G) {
     net.players = 0;
     remotes.clear();
     voice.clear();
-    for (const b of G.bodies) if (b.netHeld) { b.netHeld = false; b.netTarget = null; b.sleeping = false; }
+    for (const b of G.bodies) if (b.netHeld) { b.netHeld = false; b.netSnaps = null; b.sleeping = false; }
     terminal.dirty();
   }
 
@@ -168,7 +181,7 @@ export async function startNet(G) {
   client.onActorLeave = (a) => {
     remotes.remove(a.actorNr);
     voice.hangUp(a.actorNr);
-    for (const b of G.bodies) if (b.netOwner === a.actorNr && b.netHeld) { b.netHeld = false; b.netTarget = null; b.sleeping = false; }
+    for (const b of G.bodies) if (b.netOwner === a.actorNr && b.netHeld) { b.netHeld = false; b.netSnaps = null; b.sleeping = false; }
     net.players = client.myRoomActorCount();
     terminal.dirty();
   };
@@ -186,7 +199,7 @@ export async function startNet(G) {
     if (!pA || !pB) return false;
     return G.ripApe(b, null, null, pA, pB, { remote: true, quiet });
   }
-  // v: the body's root pose (7); links: its ragdoll's link poses (7 each, see ragNetPose), if sent
+  // v: the body's root pose (7, metres); links: its ragdoll's link poses (7 each, see ragNetPose), if sent
   function placeBody(b, v, sleep, links = null) {
     b.pinned = false;
     b.obj.position.set(v[0], v[1], v[2]);
@@ -195,9 +208,10 @@ export async function startNet(G) {
     if (b.rag) G.ragNetApply(b, links, 1);
     if (sleep) { b.vel.set(0, 0, 0); b.ang.set(0, 0, 0); b.sleeping = true; }
   }
-  // a body message: [dummy, part, root pose (7), done, ...ragdoll link poses]
-  const linksOf = (e) => (e.length > 10 ? e.slice(10) : null);
-  const ragPose = (b) => (b.rag ? G.ragNetPose(b) : []);
+  // a body message: [dummy, part, root pose (7), done, ...ragdoll link poses (7 each)], integers (see pose7)
+  const rootOf = (e) => decode7(e.slice(2, 9));
+  const linksOf = (e) => decode7(e, 10);
+  const ragPose = (b) => (b.rag ? encode7(G.ragNetPose(b)) : []);
   NET.onRip = (d, a, b) => { ripLog.push([d, a, b]); send(EV.RIP, [d, a, b]); };
   // the maps and the baboon game
   net.max = MAX_PLAYERS[net.map] ?? 8;
@@ -217,8 +231,8 @@ export async function startNet(G) {
 
   function onEvent(code, data, from) {
     if (code === EV.POSE) {
-      remotes.push(from, data);
-      if (data.b) for (const e of data.b) bodyUpdate(from, e);
+      remotes.push(from, data);   // (sets this player's clock, also for the bodies below)
+      if (data.b) for (const e of data.b) bodyUpdate(from, e, (data.t ?? 0) / 1000);
     } else if (code === EV.RIP) {
       if (applyRip(data[0], data[1], data[2], false)) ripLog.push(data);
     } else if (code === EV.RESET) {
@@ -235,42 +249,69 @@ export async function startNet(G) {
       owned.clear();
       ripLog = [];
       for (const r of data.rips || []) if (applyRip(r[0], r[1], r[2], true)) ripLog.push(r);
-      for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, e.slice(2), true, linksOf(e)); }
+      for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, rootOf(e), true, linksOf(e)); }
     } else if (code === EV.RTC) {
       voice.signal(from, data);
     } else if (code === EV.GAME) {
       NET.onGame?.(data, from);
     }
   }
-  // another player holds or threw this body: follow their updates (the game skips its physics meanwhile)
-  function bodyUpdate(from, e) {
+  // another player holds or threw this body: follow their updates (the game skips its physics meanwhile).
+  // Like the apes, a body plays back on its mover's clock, a little late and blended between updates
+  // (remote-apes.js renderTime), so it glides instead of lurching when packets bunch up.
+  function bodyUpdate(from, e, t) {
     const [d, part] = e;
     const b = findBody(d, part);
     if (!b || heldHere(b)) return;
     owned.delete(b);
-    if (e[9]) { b.netHeld = false; b.netTarget = null; placeBody(b, e.slice(2), true, linksOf(e)); return; }
+    if (!b.netHeld || b.netOwner !== from) b.netSnaps = [];
     b.pinned = false;
     b.netHeld = true;
     b.netOwner = from;
-    b.netTarget = { p: new THREE.Vector3(e[2], e[3], e[4]), q: new THREE.Quaternion(e[5], e[6], e[7], e[8]).normalize(), t: now, links: linksOf(e) };
+    b.netRecv = now;
+    const snaps = b.netSnaps, last = snaps[snaps.length - 1];
+    if (last && t <= last.t) return;
+    snaps.push({ t, r: rootOf(e), links: linksOf(e), done: !!e[9] });
+    if (snaps.length > 40) snaps.shift();
   }
-  function stepNetBodies(dt) {
-    const k = 1 - Math.exp(-dt * 18);
+  const _r = new Float32Array(7);
+  let _links = null;
+  function stepNetBodies() {
     for (const b of G.bodies) {
       if (!b.netHeld) continue;
-      const t = b.netTarget;
-      if (!t || now - t.t > BODY_TIMEOUT) { b.netHeld = false; b.netTarget = null; b.sleeping = false; b.vel.set(0, 0, 0); b.ang.set(0, 0, 0); continue; }
-      b.obj.position.lerp(t.p, k);
-      b.obj.quaternion.slerp(t.q, k);
+      const snaps = b.netSnaps;
+      if (!snaps?.length || now - b.netRecv > BODY_TIMEOUT) { b.netHeld = false; b.netSnaps = null; b.sleeping = false; b.vel.set(0, 0, 0); b.ang.set(0, 0, 0); continue; }
+      const rt = remotes.renderTime(b.netOwner);
+      const { a, b: c, k: k0 } = bracket(snaps, rt);
+      const fin = c.done ? c : a.done ? a : null;
+      if (fin && rt >= fin.t) {   // they let go and it came to rest: put it there, asleep
+        b.netHeld = false; b.netSnaps = null; placeBody(b, fin.r, true, fin.links); continue;
+      }
+      const k = c.done ? Math.min(k0, 1) : Math.min(k0, 1.5);   // a thrown body keeps flying a moment past the last update
+      for (let i = 0; i < 3; i++) _r[i] = a.r[i] + (c.r[i] - a.r[i]) * k;
+      nlerpQ(_r, 3, a.r, c.r, 3, k);
+      b.obj.position.set(_r[0], _r[1], _r[2]);
+      b.obj.quaternion.set(_r[3], _r[4], _r[5], _r[6]);
       b.obj.updateMatrixWorld();
-      if (b.rag) G.ragNetApply(b, t.links, k);   // its arms and head swing the way the sender's do
+      if (b.rag) {   // its arms and head swing the way the sender's do
+        let L = null;
+        if (a.links && c.links && a.links.length === c.links.length) {
+          if (!_links || _links.length !== a.links.length) _links = new Float32Array(a.links.length);
+          L = _links;
+          for (let o = 0; o < L.length; o += 7) {
+            for (let i = 0; i < 3; i++) L[o + i] = a.links[o + i] + (c.links[o + i] - a.links[o + i]) * k;
+            nlerpQ(L, o + 3, a.links, c.links, o + 3, k);
+          }
+        }
+        G.ragNetApply(b, L, 1);
+      }
     }
   }
   // bodies this client moves: held by a hand here, or thrown from here and still flying
   function ownedBodies() {
     for (const h of G.hands) {
       const b = h.held;
-      if (b?.ape && (b.primary === h || b.secondary === h)) { owned.set(b, now); b.netHeld = false; b.netTarget = null; }
+      if (b?.ape && (b.primary === h || b.secondary === h)) { owned.set(b, now); b.netHeld = false; b.netSnaps = null; }
     }
     const out = [];
     for (const [b, t] of owned) {
@@ -283,59 +324,69 @@ export async function startNet(G) {
     return out;
   }
 
-  // ---------- Your ape, sent ~10-15 times a second ----------
+  // ---------- Your ape, sent 4-20 times a second (fewer the more apes are in the room) ----------
   function myPose() {
     G.apeHead.updateMatrixWorld();   // your ape's head: on the headset in VR
     const headM = G.playerForm ? G.camera.matrixWorld : G.apeHead.matrixWorld;   // the baboon: its eyes are your eyes
-    const msg = { h: pose7(headM), c: [0, 0, 0, 0, 0, 0], j: r3(voice.muted ? 0 : G.voice.level), w: [0, 0, 0, 0, 0, 0], wq: [0, 0, 0, 1, 0, 0, 0, 1] };
+    const c100 = (v) => Math.round(v * 100);
+    const msg = { h: pose7(headM), c: [0, 0, 0, 0, 0, 0], j: c100(voice.muted ? 0 : G.voice.level), w: [0, 0, 0, 0, 0, 0], wq: [0, 0, 0, 10000, 0, 0, 0, 10000] };
     for (const h of G.hands) {   // hands (world): the baboon game poses a baboon from them (wrists too) and catches apes by them
       const o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
       h.grip.getWorldPosition(_p);
-      msg.w[o] = r3(_p.x); msg.w[o + 1] = r3(_p.y); msg.w[o + 2] = r3(_p.z);
+      msg.w[o] = mm(_p.x); msg.w[o + 1] = mm(_p.y); msg.w[o + 2] = mm(_p.z);
       h.grip.getWorldQuaternion(_q);
       const oq = o / 3 * 4;
-      msg.wq[oq] = r3(_q.x); msg.wq[oq + 1] = r3(_q.y); msg.wq[oq + 2] = r3(_q.z); msg.wq[oq + 3] = r3(_q.w);
+      msg.wq[oq] = q4(_q.x); msg.wq[oq + 1] = q4(_q.y); msg.wq[oq + 2] = q4(_q.z); msg.wq[oq + 3] = q4(_q.w);
     }
-    if (G.flashlight?.on) { msg.f = 1; G.flashDir(_s); msg.fd = [r3(_s.x), r3(_s.y), r3(_s.z)]; }
+    if (G.flashlight?.on) { msg.f = 1; G.flashDir(_s); msg.fd = [c100(_s.x), c100(_s.y), c100(_s.z)]; }
     for (const h of G.hands) {   // which side: as updateApe picks it
       const c = h.apeHand.curl, o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
-      msg.c[o] = r3(c.index); msg.c[o + 1] = r3(c.big); msg.c[o + 2] = r3(c.thumb);
+      msg.c[o] = c100(c.index); msg.c[o + 1] = c100(c.big); msg.c[o + 2] = c100(c.thumb);
     }
-    // your ape's body and arm bones as the game posed them this frame (local matrices, 3x4)
+    // your ape's body and arm bones as the game posed them this frame (local matrices, 3x4, x 10000),
+    // all in one list (12 numbers a bone, BONES order); km: which bones are in it (bit i = BONES[i])
     const PA = G.playerApe;
     if (PA) {
       const byName = { chest: PA.chest, belly: PA.belly };
       for (const S of ['L', 'R']) Object.assign(byName, { [`upperarm_${S}`]: PA.sides[S].upper.bone, [`forearm_${S}`]: PA.sides[S].fore.bone, [`hand_${S}`]: PA.sides[S].hand, [`ftwist_${S}`]: PA.sides[S].twist });
-      msg.k = BONES.map((n) => {
+      const k = [];
+      let km = 0;
+      BONES.forEach((n, i) => {
         const b = byName[n];
-        if (!b) return 0;
-        if (b.matrixAutoUpdate) b.updateMatrix();
-        const e = b.matrix.elements, r4 = (v) => Math.round(v * 1e4) / 1e4;
-        return [r4(e[0]), r4(e[1]), r4(e[2]), r4(e[4]), r4(e[5]), r4(e[6]), r4(e[8]), r4(e[9]), r4(e[10]), r4(e[12]), r4(e[13]), r4(e[14])];
+        if (b) {
+          if (b.matrixAutoUpdate) b.updateMatrix();
+          const e = b.matrix.elements;
+          k.push(q4(e[0]), q4(e[1]), q4(e[2]), q4(e[4]), q4(e[5]), q4(e[6]), q4(e[8]), q4(e[9]), q4(e[10]), q4(e[12]), q4(e[13]), q4(e[14]));
+          km |= 1 << i;
+        } else k.push(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
       });
+      msg.k = k;
+      msg.km = km;
     }
     return msg;
   }
 
   NET.step = (dt) => {
     now += dt;
-    stepNetBodies(dt);
     remotes.step(dt);
+    stepNetBodies();
     voice.step(dt);
     terminal.step(dt);
     if (!net.joined) return;
     sendTimer += dt;
-    // Photon counts a message once per receiver and the free plan allows about 500 a second per room,
-    // so the more apes, the fewer updates each sends (20 apes: 4 a second; the apes are interpolated)
-    const n = net.players, interval = n <= 4 ? 1 / 15 : n <= 6 ? 1 / 10 : n <= 8 ? 1 / 8 : n <= 12 ? 1 / 6 : 1 / 4;
+    // Photon counts a message once per receiver and the free plan is meant for about 500 a second per room,
+    // so the more apes, the fewer updates each sends: 20 a second up to 5 apes, 15 at 6, 8 at 8, never
+    // under 4 (the apes are interpolated). More updates = less waiting behind them on the other side.
+    const n = net.players, interval = 1 / Math.min(20, Math.max(4, 450 / (n * (n - 1) || 1)));
     if (sendTimer < interval || net.players < 2) return;
-    sendTimer = 0;
+    sendTimer = Math.min(sendTimer - interval, interval);   // keeps an even beat (frames don't line up with it)
     const bodies = ownedBodies();
     if (G.renderer.xr.isPresenting || window.__netSendAlways) {
       const msg = myPose();
+      msg.t = clock();
       if (bodies.length) msg.b = bodies;
       send(EV.POSE, msg);
-    } else if (bodies.length) send(EV.POSE, { b: bodies });
+    } else if (bodies.length) send(EV.POSE, { t: clock(), b: bodies });
   };
 
   window.addEventListener('pagehide', () => { try { client.disconnect(); } catch { /* ignore */ } });

@@ -3,15 +3,17 @@
 // the result: the head pose, the local matrices of the body and arm bones (chest, belly, upper arms,
 // forearms, hands) and the finger curls, so a remote ape always matches what that player sees in the
 // mirror, whatever the arm solver does. The jaw and the tongue follow their voice level; the neck bends
-// and the mouth has a roof, a floor and a tongue as yours does (index.html). Updates play back ~120 ms
-// late and are interpolated, so the apes move smoothly between packets.
+// and the mouth has a roof, a floor and a tongue as yours does (index.html). Updates are timed by the
+// sender's clock and played back a little late (smooth.js picks how late from the connection), blended
+// between packets, so the apes move smoothly even when packets come in bunches.
+// Numbers come as integers to keep messages short (net.js myPose): positions in mm, rotations x 10000,
+// curls and the jaw x 100.
 // They also send where their hands are (the baboon game needs them, and poses a remote baboon from them)
 // and their flashlight: a faint beam for everyone, and real light from the two nearest.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-
-const DELAY = 0.12;   // s, playback delay behind the newest packet
+import { Timeline, bracket, lerpN, nlerpQ } from './smooth.js';
 export const COATS = [0xd8643a, 0x48a858, 0xc8a832, 0x9a5ad0, 0x3aa8c8, 0xd05088, 0x8a6a4a, 0xe0e0e8];
 const UP = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
@@ -23,6 +25,8 @@ export const BONES = ['chest', 'belly', 'upperarm_L', 'forearm_L', 'hand_L', 'up
 const BEAM_GEO = new THREE.ConeGeometry(0.9, 7, 18, 1, true).translate(0, -3.5, 0).rotateX(Math.PI / 2);   // apex at 0, opening along -z (the way the light points)
 const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff0d0, transparent: true, opacity: 0.05, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
 const FLASH_LIGHTS = 2;
+const _q4 = new Float32Array(4);
+const newState = () => ({ hp: new THREE.Vector3(), hq: new THREE.Quaternion(), k: null, km: 0, c: null, j: 0, w: null, wq: null, f: 0, fd: null });
 
 export function createRemoteApes(G) {
   const players = new Map();   // actorNr -> player
@@ -71,7 +75,7 @@ export function createRemoteApes(G) {
     const beam = new THREE.Mesh(BEAM_GEO, beamMat);
     beam.visible = false;
     G.scene.add(beam);
-    const p = { nr, color, group, head, tag, beam, snaps: [], ape: null, lastT: -1, seen: 0, hands: null, flash: false, fdir: new THREE.Vector3(0, 0, -1), look: {} };
+    const p = { nr, color, group, head, tag, beam, snaps: [], tl: new Timeline(), st: newState(), ape: null, seen: 0, hands: null, flash: false, fdir: new THREE.Vector3(0, 0, -1), look: {} };
     players.set(nr, p);
     if (kit) p.ape = buildApe(p);
     return p;
@@ -157,12 +161,12 @@ export function createRemoteApes(G) {
     else { A.jaw.rotation.x = -0.5 * st.j; A.mouth.set(st.j); }
     if (st.k) {
       BONES.forEach((name, i) => {
-        const b = A.bones[name], m = st.k[i];
-        if (!b || !m) return;
+        const b = A.bones[name], m = st.k, o = i * 12;
+        if (!b || !(st.km & (1 << i))) return;
         b.matrixAutoUpdate = false;
         const e = b.matrix.elements;
-        e[0] = m[0]; e[1] = m[1]; e[2] = m[2]; e[4] = m[3]; e[5] = m[4]; e[6] = m[5];
-        e[8] = m[6]; e[9] = m[7]; e[10] = m[8]; e[12] = m[9]; e[13] = m[10]; e[14] = m[11];
+        e[0] = m[o]; e[1] = m[o + 1]; e[2] = m[o + 2]; e[4] = m[o + 3]; e[5] = m[o + 4]; e[6] = m[o + 5];
+        e[8] = m[o + 6]; e[9] = m[o + 7]; e[10] = m[o + 8]; e[12] = m[o + 9]; e[13] = m[o + 10]; e[14] = m[o + 11];
       });
     } else {   // no bones from them (their ape model did not load): body hanging from the head's neck, arms at rest
       _yawQ.setFromAxisAngle(UP, G.bodyYawFromHead(st.hq));
@@ -182,47 +186,63 @@ export function createRemoteApes(G) {
   }
 
   // ---------- network snapshots -> interpolated state ----------
-  let clockT = 0;
-  const toPose = (a) => (a ? { p: new THREE.Vector3(a[0], a[1], a[2]), q: new THREE.Quaternion(a[3], a[4], a[5], a[6]).normalize() } : null);
+  const now = () => performance.now() / 1000;
+  const scaled = (a, f) => (a ? Float32Array.from(a, (v) => v / f) : null);
+  // every message from a player (bodies-only ones too) sets their clock; poses go in their buffer
   function push(nr, d) {
-    if (!d.h) return;   // a body-only update (desktop player)
     const p = players.get(nr) ?? add(nr);
-    p.snaps.push({ t: clockT, h: toPose(d.h), k: d.k || null, c: d.c || [], j: d.j || 0, w: d.w || null, wq: d.wq || null, f: d.f || 0, fd: d.fd || null });
-    if (p.snaps.length > 30) p.snaps.shift();
-    p.seen = clockT;
+    const t = (d.t ?? 0) / 1000, n = now();
+    p.tl.observe(t, n);
+    p.seen = n;
+    if (!d.h) return;   // a body-only update (desktop player)
+    const last = p.snaps[p.snaps.length - 1];
+    if (last && t <= last.t) return;   // (a repeat: the clock must only move on)
+    const h = scaled(d.h, 1e4);
+    h[0] *= 10; h[1] *= 10; h[2] *= 10;   // positions came in mm
+    p.snaps.push({ t, h, k: scaled(d.k, 1e4), km: d.km ?? 0, c: scaled(d.c || [], 100), j: (d.j || 0) / 100, w: scaled(d.w, 1000), wq: scaled(d.wq, 1e4), f: d.f || 0, fd: d.fd ? scaled(d.fd, 100) : null });
+    if (p.snaps.length > 40) p.snaps.shift();
   }
-  const lerpPose = (a, b, k) => ({ p: a.p.clone().lerp(b.p, k), q: a.q.clone().slerp(b.q, k) });
-  // bone matrices blend element by element: fine for the small steps between two packets
-  const lerpBones = (a, b, k) => (a && b ? a.map((m, i) => (m && b[i] ? m.map((v, n) => v + (b[i][n] - v) * k) : m)) : a || b);
+  // the sender time to show this player at (also for the dummies they carry: net.js)
+  function renderTime(nr) { return players.get(nr)?.renderT ?? -Infinity; }
+  function blend(out, a, b, k) {
+    if (!a || !b) return a || b ? Float32Array.from(a || b) : null;
+    if (!out || out.length !== a.length) out = new Float32Array(a.length);
+    for (let i = 0; i < a.length; i++) out[i] = a[i] + ((b[i] ?? a[i]) - a[i]) * k;
+    return out;
+  }
   function sample(p) {
-    const t = clockT - DELAY, s = p.snaps;
-    while (s.length > 2 && s[1].t <= t) s.shift();
-    const a = s[0], b = s[1];
-    if (!b || t <= a.t) return a;
-    const k = Math.min(1, (t - a.t) / Math.max(1e-3, b.t - a.t));
-    const w = a.w && b.w ? a.w.map((v, i) => v + (b.w[i] - v) * k) : a.w || b.w;
-    let wq = a.wq && b.wq ? a.wq.slice() : a.wq || b.wq;
-    if (a.wq && b.wq) for (let o = 0; o < 8; o += 4) {   // nlerp each hand's rotation the short way round
-      const sg = a.wq[o] * b.wq[o] + a.wq[o + 1] * b.wq[o + 1] + a.wq[o + 2] * b.wq[o + 2] + a.wq[o + 3] * b.wq[o + 3] < 0 ? -1 : 1;
-      let n = 0;
-      for (let i = 0; i < 4; i++) { wq[o + i] = a.wq[o + i] + (sg * b.wq[o + i] - a.wq[o + i]) * k; n += wq[o + i] * wq[o + i]; }
-      n = Math.sqrt(n) || 1;
-      for (let i = 0; i < 4; i++) wq[o + i] /= n;
-    }
-    return { h: lerpPose(a.h, b.h, k), k: lerpBones(a.k, b.k, k), c: a.c.map((v, i) => v + ((b.c[i] ?? v) - v) * k), j: a.j + (b.j - a.j) * k, w, wq, f: b.f, fd: b.fd };
+    const { a, b, k } = bracket(p.snaps, p.renderT), st = p.st;
+    const kb = Math.min(k, 1.5);   // bones and fingers: only a little past the last packet
+    st.hp.set(lerpN(a.h[0], b.h[0], k), lerpN(a.h[1], b.h[1], k), lerpN(a.h[2], b.h[2], k));
+    nlerpQ(_q4, 0, a.h, b.h, 3, k);
+    st.hq.set(_q4[0], _q4[1], _q4[2], _q4[3]);
+    st.km = a.km & b.km;
+    st.k = a.k && b.k ? (st._k = blend(st._k, a.k, b.k, kb)) : null;
+    st.c = st._c = blend(st._c, a.c, b.c, Math.min(k, 1));
+    st.j = lerpN(a.j, b.j, Math.min(k, 1));
+    st.w = a.w && b.w ? (st._w = blend(st._w, a.w, b.w, k)) : null;
+    if (a.wq && b.wq) {
+      st.wq = st._wq ?? (st._wq = new Float32Array(8));
+      nlerpQ(st.wq, 0, a.wq, b.wq, 0, k);
+      nlerpQ(st.wq, 4, a.wq, b.wq, 4, k);
+    } else st.wq = null;
+    st.f = b.f;
+    st.fd = b.fd;
+    return st;
   }
 
   function step(dt) {
-    clockT += dt;
+    const n = now();
     for (const p of players.values()) {
+      p.renderT = p.tl.renderTime(n, dt);
       const st = p.snaps.length ? sample(p) : null;
-      const live = st && clockT - p.seen < 3;   // no updates for 3 s (headset off, desktop): hide the ape
+      const live = st && n - p.seen < 3;   // no updates for 3 s (headset off, desktop): hide the ape
       p.group.visible = !!live;
       if (!live) continue;
-      p.head.position.copy(st.h.p);
-      p.head.quaternion.copy(st.h.q);
-      p.tag.position.copy(st.h.p).y += 0.3;
-      if (p.ape) poseApe(p.ape, { hp: st.h.p, hq: st.h.q, k: st.k, c: st.c, j: st.j });
+      p.head.position.copy(st.hp);
+      p.head.quaternion.copy(st.hq);
+      p.tag.position.copy(st.hp).y += 0.3;
+      if (p.ape) poseApe(p.ape, st);
       if (st.w) {
         p.hands = p.hands ?? { L: new THREE.Vector3(), R: new THREE.Vector3() };
         p.hands.L.fromArray(st.w, 0);
@@ -233,7 +253,7 @@ export function createRemoteApes(G) {
         ['L', 'R'].forEach((S, n) => { const c = p.curls[S]; c.index = st.c[n * 3] ?? 0; c.big = st.c[n * 3 + 1] ?? 0; c.thumb = st.c[n * 3 + 2] ?? 0; });
       } else p.hands = null;
       p.flash = !!st.f && !!p.hands;
-      if (st.fd) p.fdir.fromArray(st.fd).normalize();
+      if (st.fd) p.fdir.set(st.fd[0], st.fd[1], st.fd[2]).normalize();
     }
     stepFlashlights();
   }
@@ -279,5 +299,5 @@ export function createRemoteApes(G) {
 
   function clear() { for (const nr of [...players.keys()]) remove(nr); }
 
-  return { add, remove, push, step, clear, players, kitReady, setLook, headOf: (nr) => (players.get(nr) ?? add(nr)).head };
+  return { add, remove, push, step, clear, players, kitReady, setLook, renderTime, headOf: (nr) => (players.get(nr) ?? add(nr)).head };
 }
