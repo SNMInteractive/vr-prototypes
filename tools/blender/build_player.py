@@ -121,8 +121,9 @@ def main():
         BA.log('bind', mesh.name, r)
     # the hand bones take the last few cm of the forearm, so the wrist turns with the hand (and stays under the watch)
     bind(body, {'chest', 'belly', 'upperarm_L', 'forearm_L', 'upperarm_R', 'forearm_R', 'hand_L', 'hand_R'})
-    # bone heat leaves the hand bones only a little of the forearm; blend it in properly: the last ~8 cm of
-    # the forearm turn more and more with the hand, like a real wrist (it also keeps the arm under the watch)
+    # bone heat leaves the hand bones only a little of the forearm; blend it in properly: the last 5 cm of the
+    # forearm move with the hand (so they stay inside its furry wrist: no seam, no gap), the next 8 cm turn
+    # more and more with it, like a real wrist (it also keeps the arm under the watch)
     vg = {g.name: g for g in body.vertex_groups}
     for s in (-1, 1):
         side = 'L' if s < 0 else 'R'
@@ -133,9 +134,10 @@ def main():
         for v in body.data.vertices:
             q = np.array(v.co) - Wp
             d = q @ ax
-            if d > 0.09 or d < -0.06 or np.linalg.norm(q - ax * d) > 0.09:
+            if d > 0.14 or d < -0.06 or np.linalg.norm(q - ax * d) > 0.09:
                 continue
-            wh = float(np.clip(0.9 - (d - 0.01) / 0.08 * 0.9, 0.0, 0.9))
+            t = float(np.clip((d - 0.05) / 0.08, 0.0, 1.0))
+            wh = 1.0 - t * t * (3 - 2 * t)
             others = [(g.group, g.weight) for g in v.groups if g.group != hg.index]
             tot = sum(w for _, w in others)
             for gi, w in others:
@@ -149,7 +151,11 @@ def main():
     for b in arm_data.bones: b.use_deform = True
     if not os.environ.get('NO_AO'):
         import bake_ao
-        bake_ao.bake([body, headob, jaw, *hands.values()], strength=0.7)
+        # the hands move away from the arms in the game: bake each on its own so neither keeps the other's shadow
+        bake_ao.bake([body], strength=0.7, occluders=[body, headob, jaw])
+        bake_ao.bake([headob, jaw], strength=0.7, occluders=[headob, jaw, *eyes])
+        for h in hands.values():
+            bake_ao.bake([h], strength=0.7, occluders=[h])
 
     objs = [rig, body, headob, jaw, mouth, *hands.values(), *eyes]
     bpy.ops.object.select_all(action='DESELECT')
