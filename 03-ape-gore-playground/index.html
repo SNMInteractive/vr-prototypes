@@ -33,6 +33,8 @@
   Left thumbstick: up/down picks a value on the wrist panel, left/right changes it.<br>
   X button: reset the picked value to the preset.<br>
   Values are kept in the page URL (e.g. <code>?preset=floaty&amp;gravity=7</code>), so reload or bookmark to keep them.
+  <label style="display:block;margin-top:6px"><input type="checkbox" id="goreLow"> Reduced gore (also on the watch, or <code>?gore=low</code>)</label>
+  Gore test scene: <a href="?scene=goretest" style="color:#ffa531">?scene=goretest</a> (one torn limb end and one body wound).
   <div id="tune"></div>
 </div>
 <script type="module">
@@ -72,6 +74,14 @@ const SNAP_ANGLE = 30;         // degrees per snap turn
 const SNAP_STICK = 'right';    // which controller's thumbstick turns
 const SNAP_PRESS = 0.6;        // stick x past this fires a turn...
 const SNAP_RELEASE = 0.3;      // ...and must come back inside this before the next one
+
+// ---------- Player settings (kept between visits). URL: ?gore=low|full, ?scene=goretest ----------
+const URLQ = new URLSearchParams(location.search);
+const settings = { volume: 0.7, brightness: 1.0, goreLow: false };
+try { Object.assign(settings, JSON.parse(localStorage.getItem('ape-settings') || '{}')); } catch { /* ignore */ }
+if (URLQ.get('gore') === 'low') settings.goreLow = true;
+if (URLQ.get('gore') === 'full') settings.goreLow = false;
+const TEST_SCENE = URLQ.get('scene') === 'goretest';   // one torn limb end + one body wound to inspect
 
 // ---------- Renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -203,28 +213,108 @@ const FUR_TEX = canvasTexture(256, (c, n) => {
     c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke();
   }
 }, 3);
-// meat: dark red with marbled streaks, darker pits and pale fat flecks
-const MEAT_TEX = canvasTexture(256, (c, n) => {
-  c.fillStyle = '#6a0c10'; c.fillRect(0, 0, n, n);
-  for (let i = 0; i < 160; i++) {
-    c.fillStyle = Math.random() < 0.5 ? 'rgba(140,24,30,0.45)' : 'rgba(55,4,8,0.45)';
-    c.beginPath(); c.ellipse(rnd(0, n), rnd(0, n), rnd(4, 22), rnd(3, 12), rnd(0, 3), 0, Math.PI * 2); c.fill();
+// ---------- Flesh: one tileable 512px set (colour + normal map) shared by every cut, wound and torn end ----------
+// Drawn twice from the same seed: once with cream connective tissue and once without (reduced gore).
+function seeded(seed) {
+  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function drawFlesh(n, withTissue) {
+  const col = document.createElement('canvas'), hgt = document.createElement('canvas');
+  col.width = col.height = hgt.width = hgt.height = n;
+  const c = col.getContext('2d'), h = hgt.getContext('2d');
+  const R = seeded(1234);
+  const r = (a, b) => a + R() * (b - a);
+  c.fillStyle = '#5a0a10'; c.fillRect(0, 0, n, n);
+  h.fillStyle = '#808080'; h.fillRect(0, 0, n, n);
+  // every shape is drawn at 9 offsets so the texture tiles without seams
+  const tiled = (fn) => { for (const dx of [-n, 0, n]) for (const dy of [-n, 0, n]) fn(dx, dy); };
+  // mottling: lighter pink-red patches and darker maroon patches (raised / sunk)
+  for (let i = 0; i < 260; i++) {
+    const light = R() < 0.5, x = r(0, n), y = r(0, n), rx = r(6, 40), ry = r(5, 26), rot = r(0, 3);
+    tiled((dx, dy) => {
+      c.fillStyle = light ? 'rgba(160,34,44,0.32)' : 'rgba(38,2,6,0.38)';
+      c.beginPath(); c.ellipse(x + dx, y + dy, rx, ry, rot, 0, Math.PI * 2); c.fill();
+      h.fillStyle = light ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)';
+      h.beginPath(); h.ellipse(x + dx, y + dy, rx, ry, rot, 0, Math.PI * 2); h.fill();
+    });
   }
-  for (let i = 0; i < 70; i++) {   // marbling
-    c.strokeStyle = Math.random() < 0.6 ? 'rgba(220,140,150,0.35)' : 'rgba(235,215,170,0.45)';
-    c.lineWidth = rnd(0.8, 2.5);
-    c.beginPath();
-    let x = rnd(0, n), y = rnd(0, n);
-    c.moveTo(x, y);
-    for (let k = 0; k < 6; k++) { x += rnd(-18, 18); y += rnd(-18, 18); c.lineTo(x, y); }
-    c.stroke();
+  // muscle grain: long, nearly parallel fibres in one direction with a few darker streaks
+  for (let i = 0; i < 420; i++) {
+    const y0 = r(0, n), x0 = r(0, n), len = r(40, 160), wob = r(-6, 6), dark = R() < 0.25, w = r(0.6, 2.2);
+    tiled((dx, dy) => {
+      c.strokeStyle = dark ? 'rgba(25,0,3,0.45)' : 'rgba(150,30,40,0.22)';
+      c.lineWidth = w; c.beginPath(); c.moveTo(x0 + dx, y0 + dy);
+      c.quadraticCurveTo(x0 + len / 2 + dx, y0 + wob + dy, x0 + len + dx, y0 + dy + wob * 0.3); c.stroke();
+      h.strokeStyle = dark ? 'rgba(0,0,0,0.3)' : 'rgba(255,255,255,0.18)';
+      h.lineWidth = w; h.beginPath(); h.moveTo(x0 + dx, y0 + dy);
+      h.quadraticCurveTo(x0 + len / 2 + dx, y0 + wob + dy, x0 + len + dx, y0 + dy + wob * 0.3); h.stroke();
+    });
   }
-  for (let i = 0; i < 120; i++) { c.fillStyle = 'rgba(240,220,170,0.6)'; c.fillRect(rnd(0, n), rnd(0, n), rnd(1, 3), rnd(1, 3)); }
-}, 1);
-// fat/skin rim around a cut
+  // fine darker speckles
+  for (let i = 0; i < 900; i++) {
+    const x = r(0, n), y = r(0, n), d = r(0.8, 2.2);
+    c.fillStyle = 'rgba(20,0,2,0.6)'; c.fillRect(x, y, d, d);
+    h.fillStyle = 'rgba(0,0,0,0.25)'; h.fillRect(x, y, d, d);
+  }
+  // darker pockets / openings in the wall (ovals and hexagons), sunk deep
+  for (let i = 0; i < 16; i++) {
+    const x = r(0, n), y = r(0, n), rr = r(4, 11), hex = R() < 0.5, sq = r(0.6, 1);
+    const path = (g, dx, dy) => {
+      g.beginPath();
+      if (hex) for (let k = 0; k <= 6; k++) { const a = k * Math.PI / 3; g.lineTo(x + dx + Math.cos(a) * rr, y + dy + Math.sin(a) * rr * sq); }
+      else g.ellipse(x + dx, y + dy, rr, rr * sq, 0, 0, Math.PI * 2);
+    };
+    tiled((dx, dy) => {
+      path(c, dx, dy); c.fillStyle = 'rgba(14,0,2,0.92)'; c.fill();
+      path(h, dx, dy); h.fillStyle = 'rgba(0,0,0,0.9)'; h.fill();
+    });
+  }
+  // connective tissue: thin pale cream lines in wavy streaks and loops, mostly running with the grain
+  for (let i = 0; withTissue && i < 70; i++) {
+    const loop = R() < 0.3, x0 = r(0, n), y0 = r(0, n), w = r(0.8, 2.2), pts = [];
+    if (loop) { const rr = r(8, 22); for (let k = 0; k <= 14; k++) { const a = k / 14 * Math.PI * 2; pts.push([x0 + Math.cos(a) * rr * r(0.8, 1.2), y0 + Math.sin(a) * rr * 0.6 * r(0.8, 1.2)]); } }
+    else { let x = x0, y = y0; for (let k = 0; k < 7; k++) { pts.push([x, y]); x += r(10, 26); y += r(-7, 7); } }
+    tiled((dx, dy) => {
+      for (const [g, style] of [[c, `rgba(236,214,176,${r(0.45, 0.75)})`], [h, 'rgba(255,255,255,0.35)']]) {
+        g.strokeStyle = style; g.lineWidth = w; g.beginPath();
+        pts.forEach(([x, y], k) => (k ? g.lineTo(x + dx, y + dy) : g.moveTo(x + dx, y + dy)));
+        g.stroke();
+      }
+    });
+  }
+  return { col, hgt };
+}
+function normalFromHeight(hgt, strength) {
+  const n = hgt.width, src = hgt.getContext('2d').getImageData(0, 0, n, n).data;
+  const out = document.createElement('canvas');
+  out.width = out.height = n;
+  const ctx = out.getContext('2d'), img = ctx.createImageData(n, n), d = img.data;
+  const H = (x, y) => src[(((y + n) % n) * n + ((x + n) % n)) * 4] / 255;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const dx = (H(x + 1, y) - H(x - 1, y)) * strength, dy = (H(x, y + 1) - H(x, y - 1)) * strength;
+    const len = Math.hypot(dx, dy, 1), i = (y * n + x) * 4;
+    d[i] = (-dx / len * 0.5 + 0.5) * 255; d[i + 1] = (dy / len * 0.5 + 0.5) * 255; d[i + 2] = (1 / len * 0.5 + 0.5) * 255; d[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return out;
+}
+function fleshTexture(canvas, srgb) {
+  const t = new THREE.CanvasTexture(canvas);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(4, 4);   // UVs on cut faces are in metres: one tile every 25 cm
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+const FLESH = (() => {
+  const full = drawFlesh(512, true), low = drawFlesh(512, false);
+  return { map: fleshTexture(full.col, true), mapLow: fleshTexture(low.col, true), normal: fleshTexture(normalFromHeight(full.hgt, 6), false) };
+})();
+// skin / muscle edge band around a cut: light pink with a little mottling
 const FAT_TEX = canvasTexture(128, (c, n) => {
-  c.fillStyle = '#e6b0a4'; c.fillRect(0, 0, n, n);
-  for (let i = 0; i < 300; i++) { c.fillStyle = Math.random() < 0.5 ? 'rgba(255,230,200,0.5)' : 'rgba(170,60,60,0.35)'; c.fillRect(rnd(0, n), rnd(0, n), rnd(1, 5), rnd(1, 5)); }
+  c.fillStyle = '#d98c88'; c.fillRect(0, 0, n, n);
+  for (let i = 0; i < 300; i++) { c.fillStyle = Math.random() < 0.5 ? 'rgba(255,215,205,0.5)' : 'rgba(150,40,45,0.35)'; c.fillRect(rnd(0, n), rnd(0, n), rnd(1, 5), rnd(1, 5)); }
 }, 2);
 // cut bone: pale ring with spongy marrow in the middle
 const BONE_TEX = canvasTexture(128, (c, n) => {
@@ -727,19 +817,100 @@ const DUMMY_SPOTS = [[-1.1, 0, 0.9], [0, 0, 0.8], [1.1, 0, 0.9], [-3, 0.5, -2], 
 // ---------- Materials ----------
 const DS = THREE.DoubleSide;
 const lam = (color) => new THREE.MeshLambertMaterial({ color, side: DS });
+const wet = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.32, metalness: 0, side: DS });   // shiny organs
 const M = {
   skin: lam(0xd9b38c), cloth: lam(0x34404e), boot: lam(0x1d1d1f),
-  flesh: new THREE.MeshLambertMaterial({ color: 0xffffff, map: MEAT_TEX, side: DS }),
+  // the one shared flesh material: dark red, wet (low roughness) with a strong normal map
+  flesh: new THREE.MeshStandardMaterial({ color: 0xffffff, map: FLESH.map, normalMap: FLESH.normal, normalScale: new THREE.Vector2(1.4, 1.4),
+                                          roughness: 0.28, metalness: 0, emissive: 0x1a0204, side: DS }),
   bone: new THREE.MeshLambertMaterial({ color: 0xffffff, map: BONE_TEX, side: DS }),
-  fat: new THREE.MeshLambertMaterial({ color: 0xffffff, map: FAT_TEX, side: DS }),
+  // skin/muscle edge band seen in cross-section, slightly wet
+  fat: new THREE.MeshStandardMaterial({ color: 0xffffff, map: FAT_TEX, roughness: 0.35, metalness: 0, side: DS }),
   boneRim: new THREE.MeshLambertMaterial({ color: 0xf0e6d0, side: DS }),
-  brain: lam(0xd98c96),
-  lung: lam(0xc86478), heart: lam(0x8c0a1a), liver: lam(0x4e1410),
-  stomach: lam(0xc0807a), gut: lam(0xb86a5c),
+  boneCut: new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.55, side: DS }),        // pale bone / marrow
+  boneEdge: new THREE.MeshStandardMaterial({ color: 0xfff7ea, roughness: 0.5, side: DS }),        // its lighter rim
+  // blood soaked into skin around a wound: soft-edged, fades out
+  stain: new THREE.MeshStandardMaterial({ map: canvasTexture(128, (c, n) => {
+    const g = c.createRadialGradient(n / 2, n / 2, 4, n / 2, n / 2, n / 2);
+    g.addColorStop(0, 'rgba(60,3,7,0.95)'); g.addColorStop(0.55, 'rgba(70,4,8,0.85)'); g.addColorStop(1, 'rgba(70,4,8,0)');
+    c.fillStyle = g; c.fillRect(0, 0, n, n);
+    for (let i = 0; i < 40; i++) { c.fillStyle = 'rgba(40,0,4,0.5)'; c.beginPath(); c.arc(rnd(20, n - 20), rnd(20, n - 20), rnd(2, 7), 0, Math.PI * 2); c.fill(); }
+  }), transparent: true, depthWrite: false, roughness: 0.3, side: DS }),
+  tissue: new THREE.MeshStandardMaterial({ color: 0xe8d6b0, roughness: 0.4, side: DS }),          // pale fibrous strands
+  brain: wet(0xd98c96),
+  lung: wet(0xc86478), heart: wet(0x8c0a1a), liver: wet(0x4e1410),
+  stomach: wet(0xc0807a), gut: wet(0xb86a5c),
   mouth: new THREE.MeshLambertMaterial({ color: 0x3a0608, side: DS }), tooth: lam(0xf2ead8),
 };
 const TOOTH_GEO = new THREE.BoxGeometry(0.014, 0.014, 0.008);
 const GIB_MATS = [M.flesh, M.flesh, M.gut, M.liver, M.bone, M.lung];
+
+// ---------- Reduced gore ----------
+// Bone, connective tissue and fibrous strands register here so the reduced-gore setting can hide them;
+// it also darkens the flesh (and swaps to the texture without cream tissue) and shrinks blood.
+const GORE_DETAIL = new Set();
+function goreDetail(obj) {
+  GORE_DETAIL.add(obj);
+  obj.visible = !settings.goreLow;
+  return obj;
+}
+const goreScale = () => (settings.goreLow ? 0.45 : 1);   // blood decal size and particle count
+function applyGore() {
+  M.flesh.map = settings.goreLow ? FLESH.mapLow : FLESH.map;
+  M.flesh.color.setHex(settings.goreLow ? 0x6a6a6a : 0xffffff);
+  M.flesh.needsUpdate = true;
+  for (const o of GORE_DETAIL) o.visible = !settings.goreLow;
+}
+
+// ---------- Cross-section: the layered look of every cut face, torn end and wound ----------
+// Built flat in the XY plane facing +z, in metres (so the shared flesh texture keeps one scale):
+// marbled flesh fill, a lighter pink skin/muscle band at the edge with a ragged lip that sticks out a
+// little past the outline, and optional pale bone discs (each with a lighter rim) on top.
+const LIP = 0.0012;   // m, how far the band and bones sit in front of the flesh
+function jagged(pts, inward, outward, rand = Math.random) {
+  // push each outline point toward (or past) the centroid by a random amount
+  const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length, cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+  return pts.map((p) => {
+    const k = 1 - inward + (inward + outward) * rand();
+    return new THREE.Vector2(cx + (p.x - cx) * k, cy + (p.y - cy) * k);
+  });
+}
+function crossSection(outline, { band = 0.12, bones = [], tissue = 0, lipOnRip = false } = {}) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(outline), 2), M.flesh));
+  // edge band: outer edge ragged and a touch outside the outline (the lip), inner edge ragged too
+  const outer = jagged(outline, 0.0, 0.05);
+  const bandShape = new THREE.Shape(outer);
+  bandShape.holes.push(new THREE.Path(jagged(outline, band + 0.05, -band + 0.05).reverse()));
+  const rim = new THREE.Mesh(new THREE.ShapeGeometry(bandShape, 2), M.fat);
+  rim.position.z = LIP;
+  if (lipOnRip) { rim.visible = false; rim.userData.showOnRip = true; }   // the lip would poke out of the seam while whole
+  g.add(rim);
+  for (const [x, y, rx, ry] of bones) {
+    const bone = new THREE.Mesh(new THREE.CircleGeometry(1, 20), M.boneCut);
+    bone.scale.set(rx * 0.82, ry * 0.82, 1);
+    bone.position.set(x, y, LIP * 2);
+    const edge = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 24), M.boneEdge);
+    edge.scale.set(rx, ry, 1);
+    edge.position.set(x, y, LIP * 2);
+    g.add(goreDetail(bone), goreDetail(edge));
+  }
+  // pale fibrous strands lying across big faces (connective tissue)
+  const xs = outline.map((p) => p.x), ys = outline.map((p) => p.y);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  for (let i = 0; i < tissue; i++) {
+    const a = new THREE.Vector2(x0 + (x1 - x0) * (0.2 + Math.random() * 0.25), y0 + (y1 - y0) * (0.15 + Math.random() * 0.7));
+    const b = new THREE.Vector2(x0 + (x1 - x0) * (0.55 + Math.random() * 0.25), a.y + (Math.random() - 0.5) * 0.08);
+    const len = a.distanceTo(b);
+    const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.0025, 0.0025, len, 5), M.tissue);
+    strand.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, LIP * 1.5);
+    strand.rotation.z = Math.atan2(b.y - a.y, b.x - a.x) - Math.PI / 2;
+    g.add(goreDetail(strand));
+  }
+  return g;
+}
+const ellipseOutline = (rx, ry, n = 28, cx = 0, cy = 0) =>
+  Array.from({ length: n }, (_, i) => new THREE.Vector2(cx + Math.cos(i / n * Math.PI * 2) * rx, cy + Math.sin(i / n * Math.PI * 2) * ry));
 
 // ---------- Dummy construction ----------
 // A dummy is two halves split down the sagittal plane (local x = 0). Each half has
@@ -787,22 +958,13 @@ function halfEllipsoid(rx, ry, rz, mat, s, capMat = M.flesh) {
     c.toArray(col, i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.add(stainable(geo, mat));
-  const cap = new THREE.Mesh(new THREE.CircleGeometry(1, 24), capMat);
-  cap.rotation.y = Math.PI / 2;
-  g.add(cap);
-  // torn fat/skin rim: a ring with a ragged inner edge, just over the cut face
-  const ring = new THREE.RingGeometry(0.8, 1.0, 28, 1);
-  const rp = ring.attributes.position;
-  for (let i = 0; i < rp.count; i++) {
-    const r = Math.hypot(rp.getX(i), rp.getY(i));
-    if (r < 0.9) { const k = 0.78 + Math.random() * 0.12; rp.setXY(i, rp.getX(i) / r * k, rp.getY(i) / r * k); }
-  }
-  const rim = new THREE.Mesh(ring, M.fat);
-  rim.rotation.y = Math.PI / 2;
-  rim.position.x = -s * 0.0015 / rx;
-  g.add(rim);
-  g.scale.set(rx, ry, rz);
+  const shell = stainable(geo, mat);
+  shell.scale.set(rx, ry, rz);
+  g.add(shell);
+  // cut face in the y-z plane (rotated so the section faces -s x, out of the cut)
+  const face = crossSection(ellipseOutline(rz, ry), { band: 0.14, lipOnRip: true, bones: capMat === M.bone ? [[0, 0, rz * 0.9, ry * 0.9]] : [] });
+  face.rotation.y = -s * Math.PI / 2;
+  g.add(face);
   return g;
 }
 
@@ -828,27 +990,20 @@ function halfLathe(profile, mat, s) {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.add(stainable(geo, mat));
-  // cut face: the profile mirrored into a flat outline in the y-z plane
-  const outline = (k, jag) => {
-    const pts = [];
-    for (const v of profile) pts.push(new THREE.Vector2(v.x * k * (jag ? 1 - Math.random() * 0.06 : 1), v.y));
-    for (let i = profile.length - 1; i >= 0; i--) pts.push(new THREE.Vector2(-profile[i].x * k * (jag ? 1 - Math.random() * 0.06 : 1), profile[i].y));
-    return pts;
-  };
-  const face = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(outline(1, false)), 2), M.flesh);
-  face.rotation.y = Math.PI / 2;
+  // cut face: the profile mirrored into a flat outline in the y-z plane (depth already applied)
+  const outline = [];
+  for (const v of profile) outline.push(new THREE.Vector2(v.x * BODY_DEPTH, v.y));
+  for (let i = profile.length - 1; i >= 0; i--) outline.push(new THREE.Vector2(-profile[i].x * BODY_DEPTH, profile[i].y));
+  // the cut skull shows as a pale bone ring around the brain
+  const face = crossSection(outline, { band: 0.1, tissue: 4, lipOnRip: true });
+  const skull = goreDetail(new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 28), M.boneEdge));
+  skull.scale.set(0.11 * BODY_DEPTH, 0.11, 1);
+  skull.position.set(0, 1.11, LIP * 2);
+  face.add(skull);
+  face.rotation.y = -s * Math.PI / 2;
   g.add(face);
-  const rimShape = new THREE.Shape(outline(1, false));
-  rimShape.holes.push(new THREE.Path(outline(0.86, true)));
-  const rim = new THREE.Mesh(new THREE.ShapeGeometry(rimShape, 2), M.fat);
-  rim.rotation.y = Math.PI / 2;
-  rim.position.x = -s * 0.0015;
-  g.add(rim);
-  const skull = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.122, 24), M.boneRim);   // cut skull bone
-  skull.position.set(-s * 0.003, 1.11, 0);
-  skull.rotation.y = Math.PI / 2;
-  g.add(skull);
-  g.scale.z = BODY_DEPTH;
+  const shell = g.children[0];
+  shell.scale.z = BODY_DEPTH;
   return g;
 }
 
@@ -911,7 +1066,7 @@ function buildHalf(s, look) {
   for (let i = 0; i < 9; i++) gutPts.push(V(s * 0.006, 0.54 - i * 0.022, (i % 2 ? 0.08 : -0.04) + Math.sin(i) * 0.01));
   inner.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(gutPts), 48, 0.019, 6), M.gut));
   for (let y = 0.4; y < 1.02; y += 0.08) {   // spine
-    put(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.055, 0.045), M.bone), s * 0.006, y, -0.1);
+    put(goreDetail(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.055, 0.045), M.bone)), s * 0.006, y, -0.1);
   }
 
   const toLocal = ([x, y, z]) => new THREE.Vector3(x - s * HALF_X, y - COM_Y, z);
@@ -967,6 +1122,82 @@ function spawnDummy(x, y, z) {
   return makeBody(root, samples, 'dummy', { pinned: true, halves, angK: 1.5, box });
 }
 
+// Bend a flat patch (built in XY, facing +z) back onto a convex surface of radius R so its edges don't float.
+function curvePatch(obj, R) {
+  obj.traverse((o) => {
+    if (!o.isMesh) return;
+    o.geometry = o.geometry.clone();
+    const p = o.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i) * (o.scale.x || 1) + o.position.x, y = p.getY(i) * (o.scale.y || 1) + o.position.y;
+      p.setZ(i, p.getZ(i) - (x * x + y * y) / (2 * R) / (o.scale.z || 1));
+    }
+  });
+}
+
+// A wound on a body: blood soaked into the skin around a wide ragged hole that shows grained muscle
+// (the shared flesh material) and a small pale bone. pos/normal are in parent space, R ~ surface radius.
+function addWound(parent, pos, normal, radius, R = 0.2) {
+  const g = new THREE.Group();
+  const stain = new THREE.Mesh(new THREE.PlaneGeometry(radius * 3.4, radius * 2.9, 6, 6), M.stain);
+  g.add(stain);
+  const hole = crossSection(jagged(ellipseOutline(radius, radius * 0.8, 32), 0.18, 0.08), {
+    band: 0.22, bones: [[radius * 0.15, -radius * 0.05, radius * 0.3, radius * 0.17]] });
+  curvePatch(stain, R);   // the soft stain hugs the curved skin; the hole stays flat, just in front of it
+  hole.position.z = 0.0015;
+  g.add(hole);
+  g.position.copy(pos).addScaledVector(normal, 0.002);
+  g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal.clone().normalize());
+  parent.add(g);
+  return g;
+}
+
+// A torn-off arm: fur fading into blood near the torn end, then a layered cap (skin lip, marbled
+// muscle, pale bone with a lighter rim). Built along +y with the torn end at the top.
+function buildTornLimb(look) {
+  const g = new THREE.Group();
+  const R = 0.055, L = 0.3;
+  const geo = new THREE.CylinderGeometry(R, R * 0.9, L, 16, 8, true);
+  const pos = geo.attributes.position, col = new Float32Array(pos.count * 3), c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const nearTear = THREE.MathUtils.smoothstep(pos.getY(i), L / 2 - 0.09 - Math.random() * 0.02, L / 2 - 0.01);
+    c.copy(look.fur.color).lerp(BLOOD_STAIN, nearTear * 0.92).toArray(col, i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.add(new THREE.Mesh(geo, stainedMaterial(look.fur)));
+  const cap = crossSection(jagged(ellipseOutline(R, R, 28), 0.04, 0.06), { band: 0.16, bones: [[0.004, 0, 0.019, 0.017]] });
+  cap.rotation.x = -Math.PI / 2;   // face up the arm (+y)
+  cap.position.y = L / 2;
+  g.add(cap);
+  blob(look.fur, 0, -L / 2, 0, R, R, R, g);                                        // elbow
+  const fore = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.85, R * 0.7, 0.26, 14), look.fur);
+  fore.position.set(0, -L / 2 - 0.12, 0.03);
+  fore.rotation.x = -0.25;
+  g.add(fore);
+  blob(DUMMY_SKIN, 0, -L / 2 - 0.27, 0.06, 0.032, 0.042, 0.022, g);                // hand
+  for (let k = 0; k < 4; k++) blob(DUMMY_SKIN, (k - 1.5) * 0.015, -L / 2 - 0.32, 0.065, 0.008, 0.022, 0.008, g);
+  return g;
+}
+
+// Test scene (?scene=goretest): one torn limb end on a stand and one ape with a chest wound.
+if (TEST_SCENE) addBox(-0.35, 0.3, 0.95, 0.6, 0.6, 0.45, matMetal);   // stand for the limb
+let testLimb = null;
+function spawnTestScene() {
+  const look = DUMMY_FURS[0];
+  const limb = buildTornLimb(look);
+  limb.position.set(-0.3, 0.75, 0.95);
+  // lying on the stand with the torn end tipped up toward the spawn point
+  limb.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.45, 0.35, 0.82).normalize());
+  limb.userData.baseQuat = limb.quaternion.clone();
+  limb.updateMatrixWorld(true);
+  const lbox = new THREE.Box3(new THREE.Vector3(-0.07, -0.5, -0.07), new THREE.Vector3(0.07, 0.17, 0.12));
+  testLimb = makeBody(limb, [new THREE.Vector3(0, 0.15, 0), new THREE.Vector3(0, -0.15, 0), new THREE.Vector3(0, -0.45, 0.05)], 'limb',
+                      { pinned: true, box: lbox });
+  const d = spawnDummy(0.5, 0, 0.95);
+  const right = d.halves.find((h) => h.s > 0).group.children[0];   // inner group of the +x half (dummy space)
+  addWound(right, new THREE.Vector3(0.07, 0.88, 0.148), new THREE.Vector3(0.27, 0.1, 0.96), 0.05, 0.24);
+}
+
 // ---------- Blood particles + floor decals ----------
 const MAXP = 3000;
 const pPos = new Float32Array(MAXP * 3).fill(-100);
@@ -983,33 +1214,71 @@ const blood = new THREE.Points(pGeo, new THREE.PointsMaterial({
 blood.frustumCulled = false;
 scene.add(blood);
 
-const MAXD = 450;
-const decalGeo = new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2);
-const decals = new THREE.InstancedMesh(decalGeo, new THREE.MeshLambertMaterial({
-  color: 0x4a0000, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), MAXD);
+// Blood on surfaces: one instanced, textured decal mesh with a hard cap (MAXD); the oldest is recycled.
+// Pools spread outward over a second or two and then stop; dots stay small; streaks are stretched
+// along the direction the drop was moving.
+const MAXD = 400;
+const POOL_TEX = canvasTexture(128, (c, n) => {
+  const g = c.createRadialGradient(n / 2, n / 2, 2, n / 2, n / 2, n / 2);
+  g.addColorStop(0, 'rgba(36,0,3,1)'); g.addColorStop(0.55, 'rgba(70,2,6,1)');
+  g.addColorStop(0.85, 'rgba(120,10,14,0.95)'); g.addColorStop(1, 'rgba(120,10,14,0)');
+  // irregular edge: a lumpy blob clipped to the gradient
+  c.beginPath();
+  for (let k = 0; k <= 24; k++) { const a = k / 24 * Math.PI * 2, r = n / 2 * (0.82 + Math.random() * 0.16); c.lineTo(n / 2 + Math.cos(a) * r, n / 2 + Math.sin(a) * r); }
+  c.fillStyle = g; c.fill();
+  for (let k = 0; k < 6; k++) {   // satellite splatter dots baked around the edge
+    const a = Math.random() * Math.PI * 2, r = n * 0.44;
+    c.beginPath(); c.arc(n / 2 + Math.cos(a) * r, n / 2 + Math.sin(a) * r, 2 + Math.random() * 3, 0, Math.PI * 2); c.fillStyle = 'rgba(60,0,4,1)'; c.fill();
+  }
+});
+POOL_TEX.wrapS = POOL_TEX.wrapT = THREE.ClampToEdgeWrapping;
+const decalGeo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+const decals = new THREE.InstancedMesh(decalGeo, new THREE.MeshStandardMaterial({
+  map: POOL_TEX, transparent: true, depthWrite: false, roughness: 0.25, metalness: 0,
+  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), MAXD);
 decals.frustumCulled = false;
+decals.renderOrder = 1;
 let dNext = 0;
+const growing = new Map();   // decal index -> { p, q, sx, sz, t, dur }
 const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _dp = new THREE.Vector3(), _ds = new THREE.Vector3();
 function clearDecals() {
   _dm.makeScale(0, 0, 0);
   for (let i = 0; i < MAXD; i++) decals.setMatrixAt(i, _dm);
   decals.instanceMatrix.needsUpdate = true;
+  growing.clear();
 }
 clearDecals();
 scene.add(decals);
 
-function addDecal(x, y, z, r) {
-  _dp.set(x, y + 0.002 + (dNext % 50) * 0.00002, z);
-  _dq.setFromAxisAngle(_up, Math.random() * Math.PI);
-  _ds.set(r, 1, r * (0.6 + Math.random() * 0.8));
-  _dm.compose(_dp, _dq, _ds);
-  decals.setMatrixAt(dNext, _dm);
-  decals.instanceMatrix.needsUpdate = true;
+// r: final radius (m). opts.stretch/opts.angle make a streak, opts.grow (s) makes it spread over time.
+function addDecal(x, y, z, r, opts = {}) {
+  r *= goreScale();
+  const i = dNext;
   dNext = (dNext + 1) % MAXD;
+  growing.delete(i);
+  const p = new THREE.Vector3(x, y + 0.002 + (i % 50) * 0.00002, z);
+  const q = new THREE.Quaternion().setFromAxisAngle(_up, opts.angle ?? Math.random() * Math.PI * 2);
+  const sx = r * (opts.stretch ?? 1), sz = r * (opts.stretch ? 0.35 : 0.75 + Math.random() * 0.5);
+  if (opts.grow) { growing.set(i, { p, q, sx, sz, t: 0, dur: opts.grow }); _ds.set(0.001, 1, 0.001); }
+  else _ds.set(sx, 1, sz);
+  _dm.compose(p, q, _ds);
+  decals.setMatrixAt(i, _dm);
+  decals.instanceMatrix.needsUpdate = true;
+}
+function stepDecals(dt) {
+  for (const [i, d] of growing) {
+    d.t += dt;
+    const k = Math.min(1, d.t / d.dur), e = 1 - (1 - k) * (1 - k);   // ease out: spreads, then stops
+    _dm.compose(d.p, d.q, _ds.set(d.sx * e + 0.001, 1, d.sz * e + 0.001));
+    decals.setMatrixAt(i, _dm);
+    if (k >= 1) growing.delete(i);
+  }
+  if (growing.size) decals.instanceMatrix.needsUpdate = true;
 }
 
 const _up = new THREE.Vector3(0, 1, 0);
 function emitBlood(pos, dir, count, speed, spread) {
+  count = Math.max(1, Math.round(count * goreScale()));
   for (let n = 0; n < count; n++) {
     const i = pNext; pNext = (pNext + 1) % MAXP;
     const sp = speed * (0.4 + Math.random() * 0.8);
@@ -1035,7 +1304,12 @@ function stepBlood(dt) {
     const depth = pointInCollider(_bp, _bn);
     if (depth) {
       // landed on top of something: leave a pool on that surface; hit a wall or underside: just vanish
-      if (_bn.y > 0.5 && Math.random() < 0.3) addDecal(_bp.x, _bp.y + depth, _bp.z, Math.random() < 0.08 ? 0.07 + Math.random() * 0.12 : 0.015 + Math.random() * 0.05);
+      if (_bn.y > 0.5 && Math.random() < 0.3) {
+        const hs = Math.hypot(pVel[k], pVel[k + 2]), roll = Math.random();
+        if (roll < 0.07) addDecal(_bp.x, _bp.y + depth, _bp.z, 0.08 + Math.random() * 0.14, { grow: 1.2 + Math.random() * 2 });   // pool
+        else if (hs > 0.9 && roll < 0.3) addDecal(_bp.x, _bp.y + depth, _bp.z, 0.012 + Math.random() * 0.02, { stretch: 2.5 + hs, angle: Math.atan2(-pVel[k + 2], pVel[k]) });   // streak
+        else addDecal(_bp.x, _bp.y + depth, _bp.z, 0.006 + Math.random() * 0.02);   // dot
+      }
       pLife[i] = 0;
     }
     if (pLife[i] <= 0) pPos[k + 1] = -100;
@@ -1176,7 +1450,10 @@ function release(h) {
 // ---------- Ripping ----------
 function rip(b, hA, hB) {
   b.obj.updateMatrixWorld(true);
-  b.obj.traverse((o) => { if (o.userData.stained) o.material = o.userData.stained; });   // blood soaks the fur by the cut
+  b.obj.traverse((o) => {
+    if (o.userData.stained) o.material = o.userData.stained;   // blood soaks the fur by the cut
+    if (o.userData.showOnRip) o.visible = true;                // torn skin lip around the cut face
+  });   // blood soaks the fur by the cut
   playSound('rip', b.obj.position, 1);
   let sideA = 1;
   if (hA) { _v.copy(hA.pos); b.obj.worldToLocal(_v); sideA = _v.x >= 0 ? 1 : -1; }
@@ -1337,7 +1614,9 @@ function resetDummies() {
   pLife.fill(0); pPos.fill(-100); pGeo.attributes.position.needsUpdate = true;
   clearDecals();
   for (const h of hands) h.held = null;
-  for (const [x, y, z] of DUMMY_SPOTS) spawnDummy(x, y, z);
+  GORE_DETAIL.clear();
+  if (TEST_SCENE) spawnTestScene();
+  else for (const [x, y, z] of DUMMY_SPOTS) spawnDummy(x, y, z);
 }
 resetDummies();
 
@@ -1545,8 +1824,6 @@ function stepVoice(dt) {
 }
 
 // ---------- Settings: volume + brightness (kept between visits) ----------
-const settings = { volume: 0.7, brightness: 1.0 };
-try { Object.assign(settings, JSON.parse(localStorage.getItem('ape-settings') || '{}')); } catch { /* ignore */ }
 function applySettings() {
   settings.volume = Math.round(Math.min(1, Math.max(0, settings.volume)) * 10) / 10;
   settings.brightness = Math.round(Math.min(2, Math.max(0.2, settings.brightness)) * 10) / 10;
@@ -1554,8 +1831,12 @@ function applySettings() {
   hemi.intensity = 0.9 * settings.brightness;
   lamp.intensity = 25 * settings.brightness;
   try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ }
+  applyGore();
+  const box = document.getElementById('goreLow');
+  if (box) box.checked = settings.goreLow;
   watchDirty = true;
 }
+document.getElementById('goreLow').addEventListener('change', (e) => { settings.goreLow = e.target.checked; applySettings(); });
 
 // ---------- Wrist watch (right wrist): poke - / + with the other hand's fingers ----------
 const WATCH_R = 0.035;   // m, face radius
@@ -1581,8 +1862,9 @@ let watchDirty = true;
 // buttons in face-local coordinates (canvas u,v 0..256 maps onto the face)
 const uvToLocal = (u, v) => new THREE.Vector2((u / 256 - 0.5) * 2 * WATCH_R, (0.5 - v / 256) * 2 * WATCH_R);
 const WATCH_BUTTONS = [
-  { key: 'volume', dir: -1, u: 56, v: 134 }, { key: 'volume', dir: 1, u: 200, v: 134 },
-  { key: 'brightness', dir: -1, u: 56, v: 194 }, { key: 'brightness', dir: 1, u: 200, v: 194 },
+  { key: 'volume', dir: -1, u: 56, v: 118 }, { key: 'volume', dir: 1, u: 200, v: 118 },
+  { key: 'brightness', dir: -1, u: 56, v: 170 }, { key: 'brightness', dir: 1, u: 200, v: 170 },
+  { key: 'goreLow', toggle: true, u: 128, v: 218 },
 ].map((b) => ({ ...b, at: uvToLocal(b.u, b.v), down: false, hold: 0 }));
 const BUTTON_R = 0.012;   // m, how close a fingertip must be to a button
 
@@ -1592,11 +1874,11 @@ function drawWatch() {
   c.fillStyle = '#1b2230'; c.beginPath(); c.arc(128, 128, 126, 0, Math.PI * 2); c.fill();
   c.textAlign = 'center';
   const now = new Date();
-  c.fillStyle = '#ffffff'; c.font = 'bold 46px monospace';
-  c.fillText(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, 128, 82);
+  c.fillStyle = '#ffffff'; c.font = 'bold 40px monospace';
+  c.fillText(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, 128, 66);
   const row = (label, value, max, v) => {
-    c.font = '20px monospace'; c.fillStyle = '#9aa6b8';
-    c.fillText(label, 128, v - 22);
+    c.font = '18px monospace'; c.fillStyle = '#9aa6b8';
+    c.fillText(label, 128, v - 18);
     c.fillStyle = '#333a44'; c.fillRect(84, v - 7, 88, 14);
     c.fillStyle = '#ffa531'; c.fillRect(84, v - 7, 88 * (value / max), 14);
     for (const [u, sym] of [[56, '-'], [200, '+']]) {
@@ -1607,14 +1889,21 @@ function drawWatch() {
       c.fillText(sym, u, v + 12);
     }
   };
-  row(`VOL ${Math.round(settings.volume * 100)}%`, settings.volume, 1, 134);
-  row(`LIGHT ${Math.round(settings.brightness * 100)}%`, settings.brightness, 2, 194);
+  row(`VOL ${Math.round(settings.volume * 100)}%`, settings.volume, 1, 118);
+  row(`LIGHT ${Math.round(settings.brightness * 100)}%`, settings.brightness, 2, 170);
+  // reduced-gore toggle: a pill in the middle
+  const gb = WATCH_BUTTONS.find((b) => b.toggle);
+  c.fillStyle = gb.down ? '#ffa531' : settings.goreLow ? '#3a5a3a' : '#5a1a1e';
+  c.beginPath(); c.roundRect(70, 200, 116, 36, 18); c.fill();
+  c.fillStyle = gb.down ? '#000' : '#fff'; c.font = 'bold 18px monospace';
+  c.fillText(settings.goreLow ? 'GORE LOW' : 'GORE FULL', 128, 224);
   watchTex.needsUpdate = true;
   watchDirty = false;
 }
 
 function pressWatch(b) {
-  settings[b.key] += b.dir * 0.1;
+  if (b.toggle) settings[b.key] = !settings[b.key];
+  else settings[b.key] += b.dir * 0.1;
   applySettings();
   playSound('click', _wTip, 0.7);
 }
@@ -1635,7 +1924,7 @@ function stepWatch(dt, wearer) {
     if (on && !b.down) { b.down = true; b.hold = 0; pressWatch(b); pulse(poker, 0.3, 20); pulse(wearer, 0.15, 15); watchDirty = true; }
     else if (on) {
       b.hold += dt;
-      if (b.hold > 0.45) { b.hold -= 0.15; pressWatch(b); pulse(poker, 0.2, 15); }   // hold to repeat
+      if (!b.toggle && b.hold > 0.45) { b.hold -= 0.15; pressWatch(b); pulse(poker, 0.2, 15); }   // hold to repeat
     } else if (b.down) { b.down = false; watchDirty = true; }
   }
 }
@@ -1678,8 +1967,17 @@ renderer.setAnimationLoop(() => {
     // desktop preview: slow orbit so you can see the test room
     const t = clock.elapsedTime * 0.15;
     rig.quaternion.identity();
-    rig.position.set(Math.sin(t) * 6, 0.6, Math.cos(t) * 6);
-    camera.lookAt(0, 1, -3);
+    if (TEST_SCENE) {
+      rig.position.set(0.05, 0, 1.85);
+      camera.position.set(0, 0.85, 0);
+      camera.lookAt(0.05, 0.62, 0.95);
+      if (testLimb && testLimb.pinned) {   // gentle turntable so you see the cap from a few angles
+        testLimb.obj.quaternion.setFromAxisAngle(UP, Math.sin(clock.elapsedTime * 0.5) * 0.5).multiply(testLimb.obj.userData.baseQuat);
+      }
+    } else {
+      rig.position.set(Math.sin(t) * 6, 0.6, Math.cos(t) * 6);
+      camera.lookAt(0, 1, -3);
+    }
     // show the ape standing at spawn, looking into the mirror
     updateApe(_apePos.set(SPAWN.x, APE_HEAD_HEIGHT, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2));
   }
@@ -1687,6 +1985,7 @@ renderer.setAnimationLoop(() => {
   for (const b of bodies) stepBleeding(b, dt);
   stepStrands();
   stepBlood(dt);
+  stepDecals(dt);
   renderer.render(scene, camera);
 });
 
