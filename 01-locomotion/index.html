@@ -21,6 +21,7 @@
   <b>Proto 01: hand locomotion</b><br>
   Press <b>Enter VR</b> on the headset. Push off the floor and walls with your hands.<br>
   Left trigger: back to spawn. Right trigger: cycle tuning preset.<br>
+  Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
   Wrist panel (left hand) shows FPS, speed and preset.
 </div>
 <script type="module">
@@ -40,6 +41,10 @@ const BODY_RADIUS = 0.22;      // m, sphere around the headset
 const RELEASE_DIST = 0.012;    // m, how far the hand must pull away from a surface to let go
 const VEL_HISTORY = 6;         // frames averaged for the launch velocity
 const SPAWN = new THREE.Vector3(0, 0, 2);
+const SNAP_ANGLE = 30;         // degrees per snap turn
+const SNAP_STICK = 'right';    // which controller's thumbstick turns
+const SNAP_PRESS = 0.6;        // stick x past this fires a turn...
+const SNAP_RELEASE = 0.3;      // ...and must come back inside this before the next one
 
 // ---------- Renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -58,7 +63,7 @@ scene.fog = new THREE.Fog(0x07080a, 4, 22);
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.03, 60);
 camera.position.set(0, 1.4, 0);   // desktop preview only; XR overrides it
 
-// The rig is the player root. Locomotion only ever moves the rig (translation, never rotation).
+// The rig is the player root. Locomotion translates the rig; snap turn rotates it about Y around the head.
 const rig = new THREE.Group();
 rig.position.copy(SPAWN);
 rig.add(camera);
@@ -170,8 +175,37 @@ function onTrigger(hand) {
   }
 }
 
+// Rig-local point -> world. The rig only ever has a yaw rotation, so this stays cheap.
+function rigToWorld(local, out) {
+  return out.copy(local).applyQuaternion(rig.quaternion).add(rig.position);
+}
+
 function handWorld(hand, out) {
-  return out.copy(hand.grip.position).add(rig.position);   // rig never rotates
+  return rigToWorld(hand.grip.position, out);
+}
+
+// ---------- Snap turn ----------
+const UP = new THREE.Vector3(0, 1, 0);
+const _turnQ = new THREE.Quaternion();
+const _head = new THREE.Vector3();
+let snapArmed = true;
+
+function stepSnapTurn() {
+  const hand = hands.find((h) => h.handedness === SNAP_STICK);
+  const axes = hand?.source?.gamepad?.axes;
+  if (!axes) return;
+  const x = axes.length >= 4 ? axes[2] : (axes[0] ?? 0);   // xr-standard: thumbstick is axes 2/3
+  if (Math.abs(x) < SNAP_RELEASE) { snapArmed = true; return; }
+  if (!snapArmed || Math.abs(x) < SNAP_PRESS) return;
+  snapArmed = false;
+  // Turning while a hand holds a surface would swing that hand through the world, so skip it.
+  if (hands.some((h) => h.anchor)) { pulse(hand, 0.1, 15); return; }
+  // Rotate the rig about the vertical line through the head, so the head stays put.
+  rigToWorld(camera.position, _head);
+  _turnQ.setFromAxisAngle(UP, THREE.MathUtils.degToRad(x > 0 ? -SNAP_ANGLE : SNAP_ANGLE));
+  rig.quaternion.premultiply(_turnQ);
+  rig.position.sub(_head).applyQuaternion(_turnQ).add(_head);
+  pulse(hand, 0.3, 30);
 }
 
 // ---------- Wrist HUD ----------
@@ -208,6 +242,7 @@ const _corr = new THREE.Vector3();
 
 function respawn() {
   rig.position.copy(SPAWN);
+  rig.quaternion.identity();
   velocity.set(0, 0, 0);
   moveHistory.length = 0;
   for (const h of hands) h.anchor = null;
@@ -260,7 +295,7 @@ function stepLocomotion(dt) {
   }
 
   // 3) Body sphere at the head must never enter geometry
-  const headWorld = _hw.copy(camera.position).add(rig.position);
+  const headWorld = rigToWorld(camera.position, _hw);
   const bodyHit = resolveSphere(headWorld, BODY_RADIUS);
   if (bodyHit) {
     rig.position.add(bodyHit.push);
@@ -300,6 +335,7 @@ renderer.setAnimationLoop(() => {
   if (fpsTime >= 0.5) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }
 
   if (renderer.xr.isPresenting) {
+    stepSnapTurn();
     lastSpeed = stepLocomotion(dt);
     const left = hands.find((h) => h.handedness === 'left');
     if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
@@ -308,6 +344,7 @@ renderer.setAnimationLoop(() => {
   } else {
     // desktop preview: slow orbit so you can see the test room
     const t = clock.elapsedTime * 0.15;
+    rig.quaternion.identity();
     rig.position.set(Math.sin(t) * 6, 0.6, Math.cos(t) * 6);
     camera.lookAt(0, 1, -3);
   }
