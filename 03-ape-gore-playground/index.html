@@ -1801,7 +1801,10 @@ const furLambert = (color, tex, scale) => triplanar(new THREE.MeshLambertMateria
 // tools/blender/build_ape.py), so the patch edges stay crisp whatever the triangles; 'color' is the baked
 // ambient occlusion (and the blood stains). Back faces are the dark red body lining.
 const APE_SKIN = 0xe9b98c, APE_MOUTH = 0x2c0707;
-function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH) {
+// furInside: the shell's inside faces draw as dark fur (the dummies: where a swinging arm's skin dips into
+// the body at the armpit, that reads as a crease; a torn joint gets its own cut faces). Otherwise they draw
+// as dark red flesh, for the inside of the mouth.
+function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false) {
   const mat = new THREE.MeshLambertMaterial({ color: fur, vertexColors: true, side: DS });
   mat.userData.skin = new THREE.Color(skin);
   mat.userData.skinHex = skin;
@@ -1820,19 +1823,19 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH) {
         vec2 aa = fwidth(vTone) * 0.75 + 0.002;
         float sk = smoothstep(0.5 - aa.x, 0.5 + aa.x, vTone.x), mo = smoothstep(0.5 - aa.y, 0.5 + aa.y, vTone.y);
         diffuseColor.rgb = mix(mix(diffuseColor.rgb * furT, skinCol * skinT, sk), mouthCol, mo);
-        if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.16, 0.012, 0.018);`)
+        if (!gl_FrontFacing) diffuseColor.rgb = ${furInside ? 'diffuseColor.rgb * 0.4' : 'vec3(0.16, 0.012, 0.018)'};`)
       // soft fur: a pale sheen where the fur turns away from you, so the coat reads velvety and fuzzy
       .replace('#include <opaque_fragment>', `
         float furRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.5) * (1.0 - sk) * (1.0 - mo);
         if (gl_FrontFacing) outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.3) * furRim * 0.2;
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'apeTone';
+  mat.customProgramCacheKey = () => (furInside ? 'apeToneF' : 'apeTone');
   return mat;
 }
 // dummy coats: bright cartoon colours (the player is the blue one)
 const APE_LOOKS = [0x8a5232, 0xd27a2c, 0x7d55b8, 0x2f9a8a, 0xb8433f, 0x707480].map((c) => ({
-  body: toneMat(c),
+  body: toneMat(c, APE_SKIN, APE_MOUTH, true),
   fur: furLambert(c, FUR_TEX, 7),
   skin: furLambert(APE_SKIN, SKIN_TEX, 9),
   mouth: furLambert(APE_MOUTH, SKIN_TEX, 9),
@@ -1890,7 +1893,9 @@ function splitTone(geo) {
 // a gap, each part's skin near an intact joint is shared with the part across it: at the cut both sides
 // take half of each part's move, fading to all of its own over a few cm (linear blend skinning, the two
 // parts' nodes as bones). Slot 0 is the part itself; slot k is its k-th joint (see bindSeams, cutSeam).
-const SEAM_BLEND = { neck: 0.06, shoulder: 0.07, elbow: 0.06, wrist: 0.04 };
+// The shoulder blends wider: a hanging arm folds the armpit, and a narrow blend let the skin cross itself
+// there and show the inside (Shady, Dec 11).
+const SEAM_BLEND = { neck: 0.06, shoulder: 0.11, elbow: 0.06, wrist: 0.04 };
 function seamWeights(p) {
   p.slots = p.caps.filter((c) => c.joint !== 'mid').map((c) => c.joint);
   const v = new THREE.Vector3(), r = new THREE.Vector3();
@@ -2877,10 +2882,12 @@ const _hinge = new THREE.Vector3(), _ec = new THREE.Vector3(), _e1 = new THREE.V
 const ELBOW_KEEPOUT = { c: new THREE.Vector3(0, -0.47, 0.08), r: new THREE.Vector3(0.27, 0.3, 0.22) };
 const _elbowPole = [new THREE.Vector3(), new THREE.Vector3()], _elbowPoleSet = [false, false];
 // How bad an elbow at angle a round the IK circle looks, for a hand held at grip axes _gx (palm normal)
-// and _gy (back along the forearm): a bent wrist, a forearm turned far (or past what an arm can turn,
-// where the elbow would bend the wrong way for that palm), straying from a relaxed elbow (down, out,
-// back), jumping from last frame's elbow, and an elbow inside the body. Like VR body IK, the elbow
-// comes mostly from where the hand is, nudged by how the wrist is bent and turned.
+// and _gy (back along the forearm): straying from a relaxed elbow (down, out, back), a bent wrist, a
+// forearm turned past what an arm can turn, jumping from last frame's elbow, and an elbow inside the body
+// or at the face. Like VR body IK, the elbow comes mostly from where the hand is. Turning or flexing the
+// hand only nudges it: the wrist and the forearm's twist bone take the turn (Shady, Dec 11: turning your
+// hands swung the elbows up to your face, when the wrist bend and the turn weighed more than the relaxed
+// elbow).
 function elbowCost(a, rho, wr, keepout, hasPrev) {
   _cu.copy(_e1).multiplyScalar(Math.cos(a)).addScaledVector(_e2, Math.sin(a));
   _ev.copy(_ec).addScaledVector(_cu, rho);
@@ -2893,10 +2900,12 @@ function elbowCost(a, rho, wr, keepout, hasPrev) {
   _cev.crossVectors(_gy, _cf).negate();   // (-gy) x cf
   _cx.copy(_gx).multiplyScalar(cb).add(_ct.crossVectors(_cev, _gx)).addScaledVector(_cev, _cev.dot(_gx) / Math.max(1e-4, 1 + cb));
   const tau = Math.atan2(_ct.crossVectors(_ehn, _cx).dot(_cf), _ehn.dot(_cx));
-  // a wrist folded past ~60 degrees looks broken; a forearm turned past ~120 degrees can't happen
-  const bendOver = Math.max(0, bend - 1.0), twistOver = Math.max(0, Math.abs(tau) - 2.1);
-  let c = (bend / 0.6) ** 2 + 10 * bendOver * bendOver + (tau / 2.0) ** 2 + 10 * twistOver * twistOver + 0.4 * (a / Math.PI) ** 2;
+  // a wrist folded past ~75 degrees looks broken; a forearm turned past ~160 degrees can't happen
+  const bendOver = Math.max(0, bend - 1.3), twistOver = Math.max(0, Math.abs(tau) - 2.8);
+  let c = 3 * (a / Math.PI) ** 2 + 0.5 * bend * bend + 4 * bendOver * bendOver + 0.03 * tau * tau + 4 * twistOver * twistOver;
   if (hasPrev) c += 0.3 * Math.acos(Math.max(-1, Math.min(1, _cu.dot(_prev)))) ** 2;
+  const face = Math.max(0, 0.34 - _ct.subVectors(_ev, apeTorso.position).length());   // the torso frame's origin is at your eyes
+  c += 60 * face * face;
   if (keepout) {
     const m = _ev.sub(apeTorso.position).applyQuaternion(_yawQi).sub(ELBOW_KEEPOUT.c).divide(ELBOW_KEEPOUT.r).length();
     if (m < 1) c += 40 * (1 - m);
