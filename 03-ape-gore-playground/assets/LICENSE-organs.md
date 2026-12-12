@@ -9,11 +9,12 @@ the Z-Anatomy atlas (`Startup.blend`), which is itself derived from BodyParts3D:
 
 Changes made for this game (see `tools/blender/build_organs.py`): the organs were scaled and moved to fit
 inside the ape dummy, remeshed and decimated for the Quest, split down the middle with closed cut faces,
-and given new materials. The small intestine is a procedural tube, not from the atlas.
+and given new materials. The small intestine is a procedural tube, not from the atlas. Since Dec 12 they are
+also warped to fit inside the dummy made from Shady's model (`tools/blender/build_dummy_shady.py`).
 
 As the source licenses require, `ape-organs.glb` is distributed under the same license:
 Creative Commons Attribution-ShareAlike 4.0 International (https://creativecommons.org/licenses/by-sa/4.0/),
 with the BodyParts3D part under CC BY-SA 2.1 Japan (https://creativecommons.org/licenses/by-sa/2.1/jp/deed.en).
 
-The ape body (`ape-dummy.glb`, `ape-dummy.json`) is an original model built from code in `tools/blender`
-and is not derived from Z-Anatomy.
+The ape body (`ape-dummy.glb`, `ape-dummy.json`) is Shady's own model (made with Tripo), restyled and cut up
+by code in `tools/blender`, and is not derived from Z-Anatomy.

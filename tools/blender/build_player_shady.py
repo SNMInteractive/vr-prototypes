@@ -49,7 +49,10 @@ WRIST_CUT = -0.02            # his arm ends 2 cm up from his wrist joint (its th
 def log(*a): print('[shady]', *a, flush=True)
 
 # ---------------------------------------------------------------- his model, posed and placed
-def load_his():
+def load_his(pose=None, keep_groups=False):
+    """pose: None for the player's rest pose (each arm straight, 60 degrees out from vertical), or
+    {s: (upper arm direction, forearm direction)} in our frame (s = -1 our left, +1 our right).
+    keep_groups: keep his skin weights (vertex groups named after his bones)."""
     bpy.ops.import_scene.gltf(filepath=SRC)
     for o in list(bpy.data.objects):
         if o.type == 'MESH' and len(o.data.vertices) < 100: bpy.data.objects.remove(o)
@@ -57,7 +60,20 @@ def load_his():
     body = next(o for o in bpy.data.objects if o.type == 'MESH')
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode='POSE')
+    def aim(name, child, tgt):   # turn a bone about its head so its child's head lies along tgt
+        pb = arm.pose.bones[name]
+        head = pb.head.copy()
+        cur = (arm.pose.bones[child].head - head).normalized()
+        R = Matrix.Translation(head) @ cur.rotation_difference(tgt).to_matrix().to_4x4() @ Matrix.Translation(-head)
+        pb.matrix = R @ pb.matrix
+        bpy.context.view_layer.update()
     for side, s in (('L', 1), ('R', -1)):   # his own frame: faces -y, his left at +x
+        if pose is not None:
+            his = lambda d: Vector((-d[0], -d[1], d[2])).normalized()   # ours -> his (turned 180 degrees about z)
+            du, df = pose[-s]
+            aim(f'{side}_Upperarm', f'{side}_Forearm', his(du))
+            aim(f'{side}_Forearm', f'{side}_Hand', his(df))
+            continue
         pb = arm.pose.bones[f'{side}_Upperarm']
         head = pb.bone.head_local.copy()
         cur = (arm.data.bones[f'{side}_Hand'].head_local - head).normalized()
@@ -81,7 +97,7 @@ def load_his():
     # his left is now at -x, as ours (s = -1)
     joints = {s: dict(shoulder=J[f'shoulder_{side}'], elbow=J[f'elbow_{side}'], wrist=J[f'wrist_{side}'])
               for s, side in ((-1, 'L'), (1, 'R'))}
-    body.vertex_groups.clear()
+    if not keep_groups: body.vertex_groups.clear()
     # weld the copies glTF made along his texture seams (each seam is otherwise an open edge)
     bm = bmesh.new(); bm.from_mesh(body.data); n0 = len(bm.verts)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
@@ -357,11 +373,9 @@ def make_teeth(lips):
     me.materials.append(BA.material('MAT_Ape_Teeth', (0.93, 0.9, 0.8), 0.35))
     return BA.link(bpy.data.objects.new('SM_ApePlayer_teeth', me))
 
-def main():
-    BA.reset()
-    his, J = load_his()
+def find_eyes(his):
+    """His eyes: the dark discs high on the face mask. Returns their centres {s: xyz} and mean height."""
     P = np.array([v.co[:] for v in his.data.vertices])
-    # his eyes: the dark discs high on the face mask
     lum = texture_lum(his)
     eye_c = {}
     for s in (-1, 1):
@@ -369,11 +383,12 @@ def main():
         eye_c[s] = P[m].mean(0)
     eye_z = float((eye_c[-1][2] + eye_c[1][2]) / 2)
     log('eyes', eye_c)
-    g, b = tone_his(his, eye_z)
-    set_tone(his, g, b)
+    return eye_c, eye_z
 
-    # ---- our ape: hands, finger bones, tuft (from the SDF), moved onto his wrists
-    ape = Ape('player')
+def fit_hands(his, J, ape, tris=3200):
+    """Our hands (from the SDF ape: open for the player, fists for the dummy) onto his wrists, his forearms
+    tapered into their cuffs and his own hands cut off. Returns arms {s: joints, grip, fingers}, hands, prim names."""
+    P = np.array([v.co[:] for v in his.data.vertices])
     names = [p[0] for p in ape.prims]
     arms = {}
     hands = {}
@@ -391,7 +406,7 @@ def main():
                        fingers={f: [tp(p) for p in pts] for f, pts in A['fingers'].items()},
                        hand_tip=tp(origin + Rm @ np.array([s * 0.03, -0.01, 0.0])))
         hn = [n for n in names if n.startswith((f'palm{s}', f'wrist{s}', f'index{s}_', f'big{s}_', f'thumb{s}_'))]
-        h = BP.part(ape, hn, origin - 0.2, origin + 0.2, 0.0022, 3200, f'SM_ApePlayer_hand_{side}')
+        h = BP.part(ape, hn, origin - 0.2, origin + 0.2, 0.0022, tris, f'SM_ApePlayer_hand_{side}')
         h.data.transform(T)
         hands[side] = h
         # where the hand's fur cuff ends up the arm, and how thick his forearm is there
@@ -424,6 +439,54 @@ def main():
         return False
     gone = split(his, past_wrist, 'gone'); bpy.data.objects.remove(gone)
 
+    return arms, hands, names
+
+# close the open ends (neck, wrists) and the small holes his model has here and there: from inside
+# (looking down in first person, or into a cuff) you see fur, not the inside of the model
+def cap(ob):
+    bm = bmesh.new(); bm.from_mesh(ob.data)
+    edges = [e for e in bm.edges if e.is_boundary]; seen = set(); loops = []
+    for e in edges:
+        if e.index in seen: continue
+        stack, loop = [e], []; seen.add(e.index)
+        while stack:
+            x = stack.pop(); loop.append(x)
+            for v in x.verts:
+                for n in v.link_edges:
+                    if n.is_boundary and n.index not in seen: seen.add(n.index); stack.append(n)
+        loops.append(loop)
+    for loop in loops:
+        faces = bmesh.ops.holes_fill(bm, edges=loop, sides=10000)['faces']
+        bmesh.ops.triangulate(bm, faces=faces)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)   # the caps face out like the rest
+    bm.normal_update(); bm.to_mesh(ob.data); bm.free()
+    log('capped', ob.name, len(loops), 'open ends')
+
+def add_tuft(head, ape):
+    """Our three-spike tuft on his crown, joined into the head mesh."""
+    tn = ['tuft0', 'tuft1', 'tuft2']
+    hz = ape.head_center[2]; hs = ape_sdf.HEAD_SCALE
+    tuft = BP.part(ape, tn, (-0.15, -0.12, hz + 0.05), (0.15, 0.25, hz + 0.32), 0.003, 1800, 'tuft')
+    HP = np.array([v.co[:] for v in head.data.vertices])
+    top = HP[HP[:, 2] > HP[:, 2].max() - 0.03]
+    ours_top = np.array([0, -0.01 * hs, hz + 0.16 * hs])
+    tuft.data.transform(Matrix.Translation(Vector((0, top[:, 1].mean() - ours_top[1], HP[:, 2].max() - ours_top[2] - 0.012))))
+    bpy.ops.object.select_all(action='DESELECT')
+    tuft.select_set(True); head.select_set(True); bpy.context.view_layer.objects.active = head
+    bpy.ops.object.join()
+
+
+def main():
+    BA.reset()
+    his, J = load_his()
+    eye_c, eye_z = find_eyes(his)
+    g, b = tone_his(his, eye_z)
+    set_tone(his, g, b)
+
+    # ---- our ape: hands, finger bones, tuft (from the SDF), moved onto his wrists
+    ape = Ape('player')
+    arms, hands, names = fit_hands(his, J, ape)
+
     # ---- head off at the neck
     hinge = np.array([0.0, eye_c[1][1] - 0.081, SLIT_Z])
     bm = bmesh.new(); bm.from_mesh(his.data)   # a clean cut (by face centres it was ragged, and the caps bridged the notches)
@@ -435,38 +498,10 @@ def main():
     # close the body's neck and wrist ends and the head's neck ring: from inside (looking down in first
     # person, or into a cuff) you see fur, not the inside of the model (and the small holes his model has
     # here and there)
-    def cap(ob):
-        bm = bmesh.new(); bm.from_mesh(ob.data)
-        edges = [e for e in bm.edges if e.is_boundary]; seen = set(); loops = []
-        for e in edges:
-            if e.index in seen: continue
-            stack, loop = [e], []; seen.add(e.index)
-            while stack:
-                x = stack.pop(); loop.append(x)
-                for v in x.verts:
-                    for n in v.link_edges:
-                        if n.is_boundary and n.index not in seen: seen.add(n.index); stack.append(n)
-            loops.append(loop)
-        for loop in loops:
-            faces = bmesh.ops.holes_fill(bm, edges=loop, sides=10000)['faces']
-            bmesh.ops.triangulate(bm, faces=faces)
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)   # the caps face out like the rest
-        bm.normal_update(); bm.to_mesh(ob.data); bm.free()
-        log('capped', ob.name, len(loops), 'open ends')
     cap(body)
     cap(head)
     mouth_info = cut_mouth(head)
-    # our tuft on his crown
-    tn = ['tuft0', 'tuft1', 'tuft2']
-    hz = ape.head_center[2]; hs = ape_sdf.HEAD_SCALE
-    tuft = BP.part(ape, tn, (-0.15, -0.12, hz + 0.05), (0.15, 0.25, hz + 0.32), 0.003, 1800, 'tuft')
-    HP = np.array([v.co[:] for v in head.data.vertices])
-    top = HP[HP[:, 2] > HP[:, 2].max() - 0.03]
-    ours_top = np.array([0, -0.01 * hs, hz + 0.16 * hs])
-    tuft.data.transform(Matrix.Translation(Vector((0, top[:, 1].mean() - ours_top[1], HP[:, 2].max() - ours_top[2] - 0.012))))
-    bpy.ops.object.select_all(action='DESELECT')
-    tuft.select_set(True); head.select_set(True); bpy.context.view_layer.objects.active = head
-    bpy.ops.object.join()
+    add_tuft(head, ape)
 
     # ---- eyes: ours, at his
     for s in (-1, 1):
