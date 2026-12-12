@@ -384,9 +384,12 @@ const FLESH = (() => {
   return { map: fleshTexture(full.col, true), mapLow: fleshTexture(low.col, true), normal: fleshTexture(normalFromHeight(full.hgt, 6), false) };
 })();
 // skin / muscle edge band around a cut: light pink with a little mottling
-const FAT_TEX = canvasTexture(128, (c, n) => {
-  c.fillStyle = '#d98c88'; c.fillRect(0, 0, n, n);
-  for (let i = 0; i < 300; i++) { c.fillStyle = Math.random() < 0.5 ? 'rgba(255,215,205,0.5)' : 'rgba(150,40,45,0.35)'; c.fillRect(rnd(0, n), rnd(0, n), rnd(1, 5), rnd(1, 5)); }
+const FAT_TEX = canvasTexture(256, (c, n) => {
+  c.fillStyle = '#d48682'; c.fillRect(0, 0, n, n);
+  for (let i = 0; i < 700; i++) {   // soft round lumps of fat and darker flecks (round: square flecks looked pixelated up close)
+    c.fillStyle = Math.random() < 0.5 ? 'rgba(250,214,196,0.35)' : 'rgba(140,30,38,0.25)';
+    c.beginPath(); c.ellipse(rnd(0, n), rnd(0, n), rnd(1.5, 7), rnd(1, 5), rnd(0, 3), 0, Math.PI * 2); c.fill();
+  }
 }, 2);
 // cut bone: pale ring with spongy marrow in the middle
 const BONE_TEX = canvasTexture(128, (c, n) => {
@@ -601,6 +604,20 @@ new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
   for (const p of torchParts) p.visible = flashlight.on;
   flashLight.position.z = lens.position.z - 0.004;   // the light at the lens
 }).catch((e) => console.warn('flashlight model not loaded, the simple torch stays', e));
+// Shady (Dec 12): the flashlight always points forward, where you look, whatever your hand is doing (your
+// hands are busy walking, so a light along the hand lit the floor). It stays in your hand and turns to the
+// headset's view direction, eased a little in world space so head jitter doesn't shake the beam.
+const flashAim = new THREE.Quaternion(), _faQ = new THREE.Quaternion();
+let flashAimSet = false;
+function aimFlashlight(dt) {
+  const h = flashlight.hand;
+  if (!h || torch.parent !== h.ctrl) return;
+  camera.getWorldQuaternion(_faQ);
+  if (!flashAimSet || !flashlight.on) { flashAim.copy(_faQ); flashAimSet = true; }
+  else flashAim.slerp(_faQ, 1 - Math.exp(-25 * dt));
+  h.ctrl.updateMatrixWorld();
+  torch.quaternion.copy(h.ctrl.getWorldQuaternion(_faQ).invert().multiply(flashAim));
+}
 function setFlashlight(on) {
   flashlight.on = on;
   const right = hands.find((h) => h.handedness === 'right') ?? hands[1];
@@ -738,15 +755,65 @@ function handWorld(hand, out) {
 }
 // A hand that still ends up inside something (your body can't move back, say pinned against a wall, or
 // it's held off the ground) is drawn at the surface instead of in it: the grip moves out for this frame.
-const _ko = new THREE.Vector3(), _koQ = new THREE.Quaternion();
+// Shady (Dec 12): "make the hand collision with walls and ground much better": the ball round the grip
+// let the fingers and knuckles sink into the floor and walls (an open hand reaches about 10 cm past it).
+// So the whole visible hand is kept out: its palm heel, knuckles and finger and thumb tips, taken from the
+// hand as it was posed last frame (so a fist and an open hand each keep their own shape), in grip space.
+const HAND_PT_R = { palm: 0.026, knuckle: 0.016, tip: 0.012 };   // m, the hand's thickness round each point
+const handPts = { L: [], R: [] };   // { p (grip-local), r }
+const _ko = new THREE.Vector3(), _koQ = new THREE.Quaternion(), _kp = new THREE.Vector3(), _kt = new THREE.Vector3(), _kpush = new THREE.Vector3(), _gInv = new THREE.Matrix4(), _gM = new THREE.Matrix4(), _kOne = new THREE.Vector3(1, 1, 1);
+function sampleHandPoints() {   // after the ape is posed: where the hand's parts are, relative to the grip
+  if (!PLAYER_APE || playerForm) return;
+  for (const h of hands) {
+    const S = h.handedness === 'left' ? 'L' : h.handedness === 'right' ? 'R' : null;
+    if (!S || !h.source || LOST_ARMS[S]) { if (S) handPts[S].length = 0; continue; }
+    const side = PLAYER_APE.sides[S], pts = handPts[S];
+    _gInv.copy(h.grip.matrixWorld).invert();
+    let n = 0;
+    const add = (w, r) => { const e = pts[n] ?? (pts[n] = { p: new THREE.Vector3(), r: 0 }); e.p.copy(w).applyMatrix4(_gInv); e.r = r; n++; };
+    add(side.hand.getWorldPosition(_kp), HAND_PT_R.palm);   // the heel of the palm (the wrist joint)
+    for (const f of ['index', 'big', 'thumb']) {
+      const [b0, b1, b2] = side.fingers[f].map((j) => j.bone);
+      add(b0.getWorldPosition(_kp), HAND_PT_R.knuckle);
+      add(b1.getWorldPosition(_kp), HAND_PT_R.knuckle);
+      // the tip: past the last joint by about that segment's length
+      b2.getWorldPosition(_kp); b1.getWorldPosition(_kt);
+      add(_kt.subVectors(_kp, _kt).multiplyScalar(0.85).add(_kp), HAND_PT_R.tip);
+      add(_kp, HAND_PT_R.knuckle);
+    }
+    pts.length = n;
+  }
+}
 function keepHandsOut() {
-  const r = HAND_RADIUS * playerBody.scale.x * 0.8;
+  const sc = playerBody.scale.x, r = HAND_RADIUS * sc * 0.8;
   for (const h of hands) {
     if (!h.source || h.held || h.holdingApe) continue;
-    const hit = resolveSphere(handWorld(h, _ko), r);
-    if (!hit) continue;
-    _ko.copy(hit.push).applyQuaternion(_koQ.copy(rig.quaternion).invert()).divideScalar(playerBody.scale.x);
-    h.grip.position.add(_ko);
+    const S = h.handedness === 'left' ? 'L' : h.handedness === 'right' ? 'R' : null;
+    const pts = S && !playerForm ? handPts[S] : null;
+    handWorld(h, _ko);
+    // nothing within reach of the whole hand: done (cheap, most frames)
+    if (!resolveSphere(_ko, pts?.length ? 0.16 : r)) continue;
+    _kpush.set(0, 0, 0);
+    const hit = resolveSphere(_ko, r);
+    if (hit) _kpush.copy(hit.push);
+    if (pts?.length) {
+      // a few rounds: each pushes the hand out by its deepest point, so a corner (floor and wall) clears both
+      _gM.compose(h.grip.position, h.grip.quaternion, _kOne);
+      for (let it = 0; it < 3; it++) {
+        let best = null, bestD = 0;
+        for (const e of pts) {
+          _kp.copy(e.p).applyMatrix4(_gM);   // grip-local -> playerBody-local
+          rigToWorld(_kp, _kp).add(_kpush);
+          const ph = resolveSphere(_kp, e.r * sc);
+          if (ph && ph.push.lengthSq() > bestD) { bestD = ph.push.lengthSq(); best = ph.push; }
+        }
+        if (!best) break;
+        _kpush.add(best);
+      }
+    }
+    if (_kpush.lengthSq() < 1e-10) continue;
+    _kpush.applyQuaternion(_koQ.copy(rig.quaternion).invert()).divideScalar(sc);
+    h.grip.position.add(_kpush);
     h.grip.matrix.setPosition(h.grip.position);
     h.grip.matrixWorldNeedsUpdate = true;
   }
@@ -1012,7 +1079,7 @@ function stepLocomotion(dt) {
 // Grip grabs dummies, halves and chunks. Two grips on one dummy, then pull the hands apart: it rips
 // in half down the middle. Everything uses the same (low) gravity as the player.
 const GRAB_RADIUS = 0.08;     // m, how close the hand must be to a body's bounds to grab it
-const RIP_PULL = 0.22;        // m, how much further apart the hands must pull to rip a dummy (the skin stretches first)
+const RIP_PULL = 0.3;         // m, how much further apart the hands must pull to rip a dummy (the body stretches first)
 const THROW_MULT = 1.2;       // released objects keep this much of the hand's velocity
 const BLEED_TIME = 9;         // s, how long a ripped half keeps bleeding
 const LEG_GAP = 0.3;          // m, dummy space below the hips (legless apes sit on their hips)
@@ -1023,22 +1090,149 @@ const DUMMY_SPOTS = [[-1.1, 0, 0.9], [0, 0, 0.8], [1.1, 0, 0.9], [-3, 0.5, -2], 
 
 // ---------- Materials ----------
 const DS = THREE.DoubleSide;
+// ---------- Gore shaders (Shady, Dec 12: "make the flesh look more realistic including the brain design and
+// add shaders") ----------
+// goreShader(mat, o) adds to a standard/physical material:
+//  - sss: light soaks into meat and comes back out red: lit faces wrap a little past the shadow line in red,
+//    and grazing angles glow red (cheap stand-ins for subsurface scattering);
+//  - wet: glossier on the raised meat and pale tissue, duller in the dark pockets;
+//  - brain 1 (the brain's surface): folds (gyri) and grooves (sulci) from a meandering noise field, bumped
+//    in the shader, with blood in the grooves and small vessels over the top; 2 (its cut): grey matter
+//    round the outside following the folds, white matter inside reaching into each fold; 3 (the brain
+//    tissue under the skull opening): the same pattern on a flat bed.
+// The folds are worked out in the brain's own model space, so they stay put as the head swings.
+const BRAIN_U = { brainC: { value: new THREE.Vector3() }, brainS: { value: new THREE.Vector3(0.05, 0.05, 0.05) } };
+const GORE_GLSL = `
+vec3 gHash(vec3 p) {
+  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
+  return fract(sin(p) * 43758.5453) * 2.0 - 1.0;
+}
+float gNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(dot(gHash(i), f), dot(gHash(i + vec3(1, 0, 0)), f - vec3(1, 0, 0)), u.x),
+                 mix(dot(gHash(i + vec3(0, 1, 0)), f - vec3(0, 1, 0)), dot(gHash(i + vec3(1, 1, 0)), f - vec3(1, 1, 0)), u.x), u.y),
+             mix(mix(dot(gHash(i + vec3(0, 0, 1)), f - vec3(0, 0, 1)), dot(gHash(i + vec3(1, 0, 1)), f - vec3(1, 0, 1)), u.x),
+                 mix(dot(gHash(i + vec3(0, 1, 1)), f - vec3(0, 1, 1)), dot(gHash(i + vec3(1, 1, 1)), f - vec3(1, 1, 1)), u.x), u.y), u.z);
+}
+// signed fold field: zero along the grooves
+float brainField(vec3 p) {
+  vec3 q = p + 1.7 * vec3(gNoise(p * 0.42), gNoise(p * 0.42 + 17.3), gNoise(p * 0.42 + 31.7));
+  return gNoise(q) + 0.22 * gNoise(q * 2.03 + 5.1);
+}
+`;
+const GORE_FRAG_GLSL = `
+vec3 gorePerturb(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDir) {
+  vec3 sx = normalize(dFdx(surf_pos)), sy = normalize(dFdy(surf_pos));
+  vec3 r1 = cross(sy, surf_norm), r2 = cross(surf_norm, sx);
+  float det = dot(sx, r1) * faceDir;
+  return normalize(abs(det) * surf_norm - sign(det) * (dHdxy.x * r1 + dHdxy.y * r2));
+}
+`;
+// the fold field of a brain material: 1 cerebrum, 2 its cut, 3 brain tissue under the skull opening,
+// 4 cerebellum (fine parallel folds), 5 its cut. Zero along the grooves.
+const BRAIN_GLSL = `
+uniform vec3 brainC;
+uniform vec3 brainS;
+varying vec3 vGP;
+float goreFold(vec3 vp) {
+  float k = 8.0 / max(brainS.z, 0.01);
+  #if GORE_BRAIN == 3
+    return brainField(vp * 52.0);
+  #elif GORE_BRAIN == 4
+    return 0.35 * sin((vp.y - brainC.y) * k * 9.0 + 2.5 * gNoise((vp - brainC) * k * 1.1));
+  #elif GORE_BRAIN == 5
+    return brainField((vp - brainC) * k * 2.2);
+  #else
+    return brainField((vp - brainC) * k);
+  #endif
+}
+`;
+function goreShader(mat, o = {}) {
+  const key = 'gore' + (o.sss ? 's' : '') + (o.wet ? 'w' : '') + (o.brain ?? '');
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, BRAIN_U);
+    const defs = (o.sss ? `#define GORE_SSS vec3(${o.sss.map((x) => x.toFixed(3)).join(',')})\n#define GORE_WRAP ${(o.wrap ?? 0.45).toFixed(2)}\n` : '')
+      + (o.wet ? '#define GORE_WET\n' : '') + (o.brain ? `#define GORE_BRAIN ${o.brain}\n` : '');
+    const surface = o.brain === 1 || o.brain === 4;
+    if (o.brain) sh.vertexShader = defs + sh.vertexShader
+      .replace('#include <common>', '#include <common>\n' + GORE_GLSL + BRAIN_GLSL)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vGP = position;
+        ${surface ? 'transformed += objectNormal * (smoothstep(0.02, 0.34, abs(goreFold(position))) - 0.6) * 0.006;   // the folds stand out' : ''}`);
+    sh.fragmentShader = defs + sh.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + GORE_GLSL + GORE_FRAG_GLSL + (o.brain ? BRAIN_GLSL : ''))
+      .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+        'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
+        `reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+        #ifdef GORE_SSS
+          float gWrap = saturate( ( dot( geometryNormal, directLight.direction ) + GORE_WRAP ) / ( 1.0 + GORE_WRAP ) );
+          reflectedLight.directDiffuse += max( gWrap - dotNL, 0.0 ) * directLight.color * BRDF_Lambert( material.diffuseColor ) * GORE_SSS;
+        #endif`))
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        #ifdef GORE_BRAIN
+          float gBf = goreFold(vGP);
+          float gSul = 1.0 - smoothstep(0.0, 0.07, abs(gBf));   // 1 down in a groove
+          float gGyr = smoothstep(0.02, 0.34, abs(gBf));        // round fold tops
+          ${surface ? `
+            float gVes = (1.0 - smoothstep(0.0, 0.03, abs(gNoise(vGP * 20.0 + 11.0)))) * (1.0 - gSul);   // small vessels
+            diffuseColor.rgb = mix(vec3(0.56, 0.25, 0.26), vec3(0.78, 0.42, 0.41), gGyr);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.006, 0.01), gSul * 0.9);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.008, 0.016), gVes * 0.75);` : `
+            vec2 gQ = (vGP.yz - brainC.yz) / brainS.yz;
+            float gR = GORE_BRAIN == 2 ? length(gQ) : 0.62 + 0.2 * gNoise(vGP * 12.0);
+            float gWhite = 1.0 - smoothstep(0.0, 0.05, gR - (0.42 + 0.36 * gGyr));   // white matter reaching into each fold
+            diffuseColor.rgb = mix(vec3(0.42, 0.21, 0.21), vec3(0.86, 0.73, 0.66), gWhite);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.01, 0.014), gSul * smoothstep(0.45, 0.7, gR) * 0.9);
+            #if GORE_BRAIN == 2
+              // the middle of a brain cut down the middle line: the white arch joining the halves, the dark
+              // ventricle under it and a grey lump under that
+              vec2 gA = (gQ - vec2(0.05, 0.02)) / vec2(0.36, 0.6);
+              float gE = length(gA);
+              float gArch = (1.0 - smoothstep(0.0, 0.04, abs(gE - 0.8) - 0.09)) * smoothstep(-0.45, -0.25, gA.x);
+              float gVent = (1.0 - smoothstep(0.0, 0.03, abs(gE - 0.62) - 0.05)) * smoothstep(-0.2, 0.0, gA.x);
+              float gThal = 1.0 - smoothstep(0.0, 0.06, length((gQ - vec2(-0.12, -0.02)) / vec2(0.2, 0.26)) - 0.8);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.3, 0.3), gThal);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.84, 0.78), gArch);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1, 0.012, 0.02), gVent * 0.9);
+            #endif
+            diffuseColor.rgb *= 0.92 + 0.16 * gNoise(vGP * 160.0);   // a little mottled`}
+        #endif`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        #ifdef GORE_WET
+          roughnessFactor = clamp( roughnessFactor * ( 1.3 - 2.0 * dot( diffuseColor.rgb, vec3( 0.3, 0.59, 0.11 ) ) ), 0.1, 0.9 );
+        #endif
+        ${surface ? 'roughnessFactor = mix( 0.5, 0.2, gGyr );' : ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        ${surface ? `float gH = gGyr - 0.7 * gSul;
+          normal = gorePerturb( -vViewPosition, normal, vec2( dFdx( gH ), dFdy( gH ) ) * 1.4, faceDirection );` : ''}`)
+      .replace('#include <opaque_fragment>', `#ifdef GORE_SSS
+          float gRim = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );
+          outgoingLight += diffuseColor.rgb * GORE_SSS * gRim * gRim * 0.3;
+        #endif
+        #include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => key;
+  return mat;
+}
+// meat: red light under the surface, a wet film (clearcoat) over the bumpy fibres
+const FLESH_SSS = [1.0, 0.28, 0.24];
+const meatMat = (params) => goreShader(new THREE.MeshPhysicalMaterial({ ...params, clearcoat: 0.55, clearcoatRoughness: 0.14 }), { sss: FLESH_SSS, wet: true });
 const lam = (color) => new THREE.MeshLambertMaterial({ color, side: DS });
 const wet = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.32, metalness: 0, side: DS });   // shiny organs
 const M = {
   skin: lam(0xd9b38c), cloth: lam(0x34404e), boot: lam(0x1d1d1f),
   // the one shared flesh material: dark red, wet (low roughness) with a strong normal map
-  flesh: new THREE.MeshStandardMaterial({ color: 0xffffff, map: FLESH.map, normalMap: FLESH.normal, normalScale: new THREE.Vector2(1.4, 1.4),
-                                          roughness: 0.28, metalness: 0, emissive: 0x1a0204, side: DS }),
+  flesh: meatMat({ color: 0xffffff, map: FLESH.map, normalMap: FLESH.normal, normalScale: new THREE.Vector2(1.4, 1.4),
+                   roughness: 0.3, metalness: 0, emissive: 0x1a0204, side: DS }),
   bone: new THREE.MeshLambertMaterial({ color: 0xffffff, map: BONE_TEX, side: DS }),
   // skin/muscle edge band seen in cross-section, slightly wet
   fat: new THREE.MeshStandardMaterial({ color: 0xffffff, map: FAT_TEX, roughness: 0.35, metalness: 0, side: DS }),
   boneRim: new THREE.MeshLambertMaterial({ color: 0xf0e6d0, side: DS }),
   // meat packed round the organs inside a cut body (a little darker than the cut face: it sits deeper)
-  cavity: new THREE.MeshStandardMaterial({ color: 0xa88c8c, map: FLESH.map, normalMap: FLESH.normal, normalScale: new THREE.Vector2(1.4, 1.4),
-                                           roughness: 0.25, metalness: 0, emissive: 0x140103, side: DS }),
-  meninges: new THREE.MeshStandardMaterial({ color: 0x7a1820, roughness: 0.3, metalness: 0, emissive: 0x120103, side: DS }),
-  whiteMatter: new THREE.MeshStandardMaterial({ color: 0xc08a90, roughness: 0.35, metalness: 0, emissive: 0x1a0808, side: DS }),
+  cavity: meatMat({ color: 0xa88c8c, map: FLESH.map, normalMap: FLESH.normal, normalScale: new THREE.Vector2(1.4, 1.4),
+                    roughness: 0.28, metalness: 0, emissive: 0x140103, side: DS }),
+  meninges: goreShader(new THREE.MeshPhysicalMaterial({ color: 0x7a1820, roughness: 0.3, metalness: 0, emissive: 0x120103, side: DS, clearcoat: 0.6, clearcoatRoughness: 0.12 }), { sss: FLESH_SSS }),
+  whiteMatter: goreShader(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0, emissive: 0x100404, side: DS, clearcoat: 0.4, clearcoatRoughness: 0.2 }), { sss: [0.8, 0.35, 0.3], brain: 3 }),
   boneCut: new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.55, side: DS }),        // pale bone / marrow
   boneEdge: new THREE.MeshStandardMaterial({ color: 0xfff7ea, roughness: 0.5, side: DS }),        // its lighter rim
   // blood soaked into skin around a wound: soft-edged, fades out
@@ -1049,6 +1243,11 @@ const M = {
     for (let i = 0; i < 40; i++) { c.fillStyle = 'rgba(40,0,4,0.5)'; c.beginPath(); c.arc(rnd(20, n - 20), rnd(20, n - 20), rnd(2, 7), 0, Math.PI * 2); c.fill(); }
   }), transparent: true, depthWrite: false, roughness: 0.3, side: DS }),
   tissue: new THREE.MeshStandardMaterial({ color: 0xe8d6b0, roughness: 0.4, side: DS }),          // pale fibrous strands
+  // strands pulled out of a tear (addStrand): creamy nerves, dark wet vessels, glossy white tendons, the cord
+  nerve: new THREE.MeshStandardMaterial({ color: 0xe4d2a0, roughness: 0.34, emissive: 0x140c02, side: DS }),
+  vessel: new THREE.MeshStandardMaterial({ color: 0x5a0812, roughness: 0.2, emissive: 0x120103, side: DS }),
+  tendon: new THREE.MeshStandardMaterial({ color: 0xf0e8dc, roughness: 0.26, emissive: 0x0c0a08, side: DS }),
+  spine: new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.3, emissive: 0x100806, side: DS }),
   brain: wet(0xd98c96),
   lung: wet(0xc86478), heart: wet(0x8c0a1a), liver: wet(0x4e1410),
   stomach: wet(0xc0807a), gut: wet(0xb86a5c),
@@ -1594,44 +1793,161 @@ function spawnGib(pos, vel) {
   gibs.push(b);
 }
 
-// ---------- Intestine strands between ripped halves ----------
-const strandGeo = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
+// ---------- Strands between torn parts: nerves, vessels, tendons, guts, the spinal cord ----------
+// Shady (Dec 12): "make it so the nerves come out with the body". Each strand is a soft rope (verlet points,
+// drawn as a thin tube) from a point on one cut face to a point on the other. As the parts pull apart it pays
+// out of the stump, sagging, up to its own length; then it goes taut, thins and snaps somewhere along it,
+// with a spurt, and the two ends hang from their stumps, swing and drip until the parts are cleared.
+const STRAND_KINDS = {
+  //            radius (m)       length (m) it pays out    how far past that it snaps   blood when it snaps
+  nerve:  { r: [0.0022, 0.0036], len: [0.22, 0.42], snap: [1.08, 1.25], spurt: 6 },
+  vessel: { r: [0.003, 0.0045],  len: [0.14, 0.3],  snap: [1.05, 1.2],  spurt: 30 },
+  tendon: { r: [0.0035, 0.0055], len: [0.08, 0.18], snap: [1.04, 1.12], spurt: 8 },
+  flesh:  { r: [0.004, 0.008],   len: [0.05, 0.12], snap: [1.05, 1.2],  spurt: 14 },
+  gut:    { r: [0.008, 0.016],   len: [0.4, 0.9],   snap: [1.1, 1.4],   spurt: 24 },
+  spine:  { r: [0.0055, 0.007],  len: [0.25, 0.4],  snap: [1.05, 1.15], spurt: 18 },
+};
+const STRAND_N = 10, STRAND_SIDES = 6, STRAND_MAX = 48;
+const strandIndex = (() => {
+  const idx = [];
+  for (let i = 0; i < STRAND_N - 1; i++) for (let k = 0; k < STRAND_SIDES; k++) {
+    const a = i * STRAND_SIDES + k, b = i * STRAND_SIDES + (k + 1) % STRAND_SIDES;
+    idx.push(a, b, a + STRAND_SIDES, b, b + STRAND_SIDES, a + STRAND_SIDES);   // wound so the outside faces out
+  }
+  return idx;
+})();
+const strandUV = new THREE.BufferAttribute(new Float32Array(STRAND_N * STRAND_SIDES * 2).map((_, i) => (i & 1 ? ((i >> 1) / STRAND_SIDES | 0) / (STRAND_N - 1) * 0.3 : ((i >> 1) % STRAND_SIDES) / STRAND_SIDES * 0.05)), 2);
 const strands = [];
-function addStrand(a, pa, b, pb, opts = {}) {
-  const mesh = new THREE.Mesh(strandGeo, opts.mat ?? (Math.random() < 0.7 ? M.gut : M.flesh));
-  scene.add(mesh);
-  strands.push({ mesh, a, pa, b, pb, na: opts.na ?? a.obj, nb: opts.nb ?? b.obj, r: opts.r ?? 0.008 + Math.random() * 0.01, breakLen: opts.breakLen ?? 0.5 + Math.random() * 0.8 });
+function strandMat(kind) {
+  return kind === 'nerve' ? M.nerve : kind === 'vessel' ? M.vessel : kind === 'tendon' ? M.tendon : kind === 'spine' ? M.spine
+    : kind === 'gut' ? M.gut : Math.random() < 0.5 ? M.flesh : M.tissue;
 }
-const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sd = new THREE.Vector3();
+// a, b: the bodies; pa, pb: points in the frames of na, nb (the part nodes the ends ride on)
+function addStrand(a, pa, b, pb, opts = {}) {
+  const kind = opts.kind ?? 'gut', K = STRAND_KINDS[kind];
+  while (strands.length >= STRAND_MAX) dropStrand(0);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(STRAND_N * STRAND_SIDES * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(STRAND_N * STRAND_SIDES * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('uv', strandUV);
+  geo.setIndex(strandIndex);
+  const mesh = new THREE.Mesh(geo, opts.mat ?? strandMat(kind));
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  if (kind !== 'gut') goreDetail(mesh);
+  const na = opts.na ?? a.obj, nb = opts.nb ?? b.obj;
+  na.updateMatrixWorld(); nb.updateMatrixWorld();
+  const A = pa.clone().applyMatrix4(na.matrixWorld), B = pb.clone().applyMatrix4(nb.matrixWorld);
+  const pts = [], prev = [];
+  for (let i = 0; i < STRAND_N; i++) { const p = A.clone().lerp(B, i / (STRAND_N - 1)); pts.push(p); prev.push(p.clone()); }
+  const len = A.distanceTo(B) + rnd(K.len[0], K.len[1]);   // it pays out this much more than the gap it starts across
+  strands.push({ mesh, kind, pts, prev, na, nb, pa: pa.clone(), pb: pb.clone(),
+    r: opts.r ?? rnd(K.r[0], K.r[1]), rest: Math.max(0.01, A.distanceTo(B)), len, snap: len * rnd(K.snap[0], K.snap[1]),
+    cut: -1, life: 0, drip: rnd(0.2, 0.6), side: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize() });
+}
+function dropStrand(i) {
+  const st = strands[i];
+  st.mesh.removeFromParent();
+  st.mesh.geometry.dispose();
+  GORE_DETAIL.delete(st.mesh);
+  strands.splice(i, 1);
+}
 // Still part of a live body? (a part keeps its node when its body is torn into new bodies)
 function inPlay(node) {
   let o = node;
   while (o.parent && o.parent !== scene) o = o.parent;
   return o.parent === scene && bodies.some((b) => b.obj === o);
 }
-function stepStrands() {
+const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sd = new THREE.Vector3(), _sn = new THREE.Vector3(), _sbn = new THREE.Vector3(), _sv = new THREE.Vector3();
+function stepStrands(dt) {
+  const g = P.gravity * dt * dt, damp = Math.pow(0.12, dt);
   for (let i = strands.length - 1; i >= 0; i--) {
-    const st = strands[i];
+    const st = strands[i], n = STRAND_N, pts = st.pts;
+    const liveA = inPlay(st.na), liveB = inPlay(st.nb);
+    st.life += dt;
+    // whole: goes when either part is cleared; snapped: when both are, or after a long while
+    if (st.cut < 0 ? !liveA || !liveB : (!liveA && !liveB) || st.life > 40) { dropStrand(i); continue; }
     _sa.copy(st.pa).applyMatrix4(st.na.matrixWorld);
     _sb.copy(st.pb).applyMatrix4(st.nb.matrixWorld);
-    _sd.subVectors(_sb, _sa);
-    const len = _sd.length();
-    const gone = !inPlay(st.na) || !inPlay(st.nb);
-    if (gone || len > st.breakLen) {
-      if (!gone) {
-        emitBlood(_sa, _sd.clone().normalize(), 30, 1.2, 0.8);
-        playSound('squish', _sa, 0.5, 0.8 + Math.random() * 0.4);
-        emitBlood(_sb, _sd.clone().normalize().negate(), 30, 1.2, 0.8);
+    const span = _sa.distanceTo(_sb);
+    if (st.cut < 0) {
+      // pays out of the stump while it has length left, then stretches and snaps
+      st.rest = Math.min(st.len, Math.max(st.rest, span * 1.03));
+      if (span > st.snap) {
+        st.cut = 2 + ((Math.random() * (n - 4)) | 0);   // the segment after point cut is gone
+        const at = pts[st.cut];
+        _sd.subVectors(_sb, _sa).normalize();
+        const K = STRAND_KINDS[st.kind];
+        emitBlood(at, _sd, K.spurt * 0.5, st.kind === 'vessel' ? 2.2 : 1.2, 0.6);
+        emitBlood(pts[st.cut + 1], _sd.negate(), K.spurt * 0.5, st.kind === 'vessel' ? 2.2 : 1.2, 0.6);
+        playSound('squish', at, st.kind === 'gut' || st.kind === 'spine' ? 0.6 : 0.35, 1.1 + Math.random() * 0.5);
+        st.rest *= 1.05;   // the halves spring back a little
       }
-      st.mesh.removeFromParent();
-      strands.splice(i, 1);
-      continue;
     }
-    const thin = Math.max(0.35, 1 - (len / st.breakLen) * 0.65);
-    st.mesh.position.addVectors(_sa, _sb).multiplyScalar(0.5);
-    st.mesh.quaternion.setFromUnitVectors(_up, _sd.divideScalar(Math.max(len, 1e-5)));
-    st.mesh.scale.set(st.r * thin, Math.max(len, 1e-3), st.r * thin);
+    // verlet: gravity and damping on the free points
+    for (let k = 0; k < n; k++) {
+      const p = pts[k], q = st.prev[k];
+      _sv.subVectors(p, q).multiplyScalar(damp);
+      q.copy(p);
+      p.add(_sv);
+      p.y -= g;
+    }
+    const seg = st.rest / (n - 1), pin0 = st.cut < 0 || liveA, pinN = st.cut < 0 || liveB;
+    for (let it = 0; it < 8; it++) {
+      if (pin0) pts[0].copy(_sa);
+      if (pinN) pts[n - 1].copy(_sb);
+      for (let k = 0; k < n - 1; k++) {
+        if (k === st.cut) continue;   // snapped here
+        const p = pts[k], q = pts[k + 1];
+        _sd.subVectors(q, p);
+        const d = _sd.length();
+        if (d < 1e-6) continue;
+        // a taut strand past its length stretches (thins) rather than pulling the parts
+        const want = seg, diff = (d - want) / d;
+        const pinP = k === 0 && pin0, pinQ = k + 1 === n - 1 && pinN;
+        const wp = pinP ? 0 : pinQ ? 1 : 0.5, wq = pinQ ? 0 : pinP ? 1 : 0.5;
+        if (pinP && pinQ) continue;
+        p.addScaledVector(_sd, diff * wp);
+        q.addScaledVector(_sd, -diff * wq);
+      }
+    }
+    for (let k = 0; k < n; k++) if (pts[k].y < 0.003) pts[k].y = 0.003;   // lies on the floor
+    if (st.cut >= 0) {   // the loose ends drip for a while
+      st.drip -= dt;
+      if (st.drip <= 0 && st.life < 14) {
+        st.drip = rnd(0.25, 0.9) * (1 + st.life * 0.2);
+        emitBlood(pts[Math.random() < 0.5 ? st.cut : st.cut + 1], _sv.set(0, -1, 0), 1, 0.1, 0.05);
+      }
+    } else if (span > st.len * 0.9 && Math.random() < dt * 3) emitBlood(pts[(n / 2) | 0], _sv.set(0, -1, 0), 1, 0.1, 0.05);
+    drawStrand(st, span);
   }
+}
+// the tube: rings along the points (parallel-transported so it doesn't twist), thinner when taut, pointed
+// where it snapped
+function drawStrand(st, span) {
+  const n = STRAND_N, S = STRAND_SIDES, pts = st.pts;
+  const pos = st.mesh.geometry.attributes.position.array, nor = st.mesh.geometry.attributes.normal.array;
+  const taut = st.cut < 0 ? Math.max(0.45, Math.min(1, st.len / Math.max(span, 1e-3))) : 1;
+  _sn.copy(st.side);
+  for (let k = 0; k < n; k++) {
+    _sd.subVectors(pts[Math.min(n - 1, k + 1)], pts[Math.max(0, k - 1)]);
+    if (st.cut >= 0 && (k === st.cut || k === st.cut + 1)) _sd.subVectors(k === st.cut ? pts[k] : pts[k + 1], k === st.cut ? pts[k - 1] : pts[k]);
+    _sd.normalize();
+    _sn.addScaledVector(_sd, -_sn.dot(_sd));
+    if (_sn.lengthSq() < 1e-8) _sn.set(_sd.y, -_sd.x, 0.3);
+    _sn.normalize();
+    _sbn.crossVectors(_sd, _sn);
+    let r = st.r * taut * (0.85 + 0.15 * Math.sin(k * 2.1 + st.r * 900));   // a little lumpy
+    if (st.cut >= 0 && (k === st.cut || k === st.cut + 1)) r *= 0.25;      // torn end
+    for (let j = 0; j < S; j++) {
+      const a = (j / S) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), o = (k * S + j) * 3;
+      const nx = _sn.x * c + _sbn.x * s, ny = _sn.y * c + _sbn.y * s, nz = _sn.z * c + _sbn.z * s;
+      pos[o] = pts[k].x + nx * r; pos[o + 1] = pts[k].y + ny * r; pos[o + 2] = pts[k].z + nz * r;
+      nor[o] = nx; nor[o + 1] = ny; nor[o + 2] = nz;
+    }
+  }
+  st.mesh.geometry.attributes.position.needsUpdate = true;
+  st.mesh.geometry.attributes.normal.needsUpdate = true;
 }
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _gq = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3();
@@ -1935,6 +2251,18 @@ function stepBleeding(b, dt) {
   if (b.wounds) {
     if (!b.wounds.length) return;
     const beat = 0.35 + 0.65 * Math.max(0, Math.sin(clock.elapsedTime * 7 + b.phase)) ** 2;
+    // a cut artery spurts with the heartbeat: a jet arcing out of the wound, weaker with every beat
+    const heart = clock.elapsedTime * (1.5 + 0.5 * strength) + b.phase;
+    if (Math.floor(heart) !== b.lastBeat) {
+      b.lastBeat = Math.floor(heart);
+      for (const w of b.wounds) {
+        if (!w.spurt || strength < 0.15) continue;
+        w.piece.node.localToWorld(_v.copy(w.artery ?? w.pts[0]));
+        _v2.copy(w.n).applyQuaternion(w.piece.node.getWorldQuaternion(_gq));
+        _v2.x += (Math.random() - 0.5) * 0.3; _v2.z += (Math.random() - 0.5) * 0.3; _v2.y += 0.15;
+        emitBlood(_v, _v2.normalize(), Math.round(16 * w.spurt * strength), (1.6 + 1.8 * strength) * (0.7 + 0.3 * w.spurt), 0.18);
+      }
+    }
     b.bleedAcc += dt * (10 + 100 * strength) * beat * Math.min(2, b.wounds.length);
     while (b.bleedAcc >= 1) {
       b.bleedAcc -= 1;
@@ -1958,6 +2286,7 @@ function stepBleeding(b, dt) {
 function checkRips() {
   for (const b of bodies.slice()) {
     if (b.rag) for (const J of b.rag.joints) J.slack = 0;
+    b.stretch = null;
     if ((b.kind !== 'dummy' && b.kind !== 'ape') || !b.primary || !b.secondary) continue;
     if (!HOOKS.canRip()) continue;   // the baboon map: only the baboon tears things
     const pull = b.primary.pos.distanceTo(b.secondary.pos) - b.ripStart;
@@ -1976,24 +2305,144 @@ function checkRips() {
   }
 }
 
-// The skin stretches before it tears (Shady, Dec 11): the joint that is about to give lets its two parts
-// pull apart by up to STRETCH_MAX, and the skin blended across that joint (the seams, see SEAM_BLEND)
-// stretches over the gap. The torso halves are one rigid piece until they split, so they don't stretch.
-const STRETCH_MAX = 0.12;   // m
+// The body stretches before it tears (Shady, Dec 11 and Dec 12: "the body should stretch in the direction
+// your pulling"). Every joint between the two hands gets some slack in the ragdoll (the one about to tear
+// the most), so the limb really lengthens along the pull. Then, for the picture only, the arm parts between
+// the hands stretch along their length to fill those gaps and get thinner (applyStretch), and the joint
+// about to tear keeps part of its gap, so its skin (blended across the joint, see SEAM_BLEND) necks down
+// there. A torso pulled by its two halves widens along the pull. The torso and head halves are one rigid
+// piece in the ragdoll until they split, so that stretch is in the picture alone.
+const STRETCH_CAP = { wrist: 0.16, elbow: 0.11, shoulder: 0.13, neck: 0.12 };   // m of slack at full pull, joint about to tear
+const STRETCH_SIDE = 0.45;    // the other joints on the way get this much of their cap
 function stretchJoint(b, pull) {
   const pA = b.primary.piece, pB = b.secondary.piece;
-  if (!pA || !pB || pA === pB) return;
+  if (!pA || !pB) return;
+  const k = Math.min(1, (pull - 0.02) / (RIP_PULL - 0.02));
+  b.stretch = { k, mid: null };
+  if (pA === pB) return;
   const path = apePath(b, pA, pB);
   if (!path?.length) return;
   let pick;
   if (pA.kind === pB.kind && (pA.kind === 'torso' || pA.kind === 'head')) pick = path.find((j) => j.kind === 'mid') ?? path[0];
   else { const order = APE_RANK[pA.kind] > APE_RANK[pB.kind] ? path : path.slice().reverse(); pick = order.find((j) => j.kind !== 'mid') ?? order[0]; }
-  if (!pick || pick.kind === 'mid') return;
-  const R = b.rag, A = R.linkByPiece.get(pick.a), B = R.linkByPiece.get(pick.b);
-  const slack = Math.min(STRETCH_MAX, (pull - 0.02) * 0.75);
-  for (const J of R.joints) if ((J.A === A && J.B === B) || (J.A === B && J.B === A)) J.slack = slack;
+  if (!pick) return;
+  const R = b.rag;
+  let most = 0;
+  if (pick.kind === 'mid') {   // the torso (or head) pulled by its halves
+    b.stretch.mid = R.linkByPiece.get(pick.a);
+    most = 0.06 * k;
+  }
+  for (const j of path) {
+    if (j.kind === 'mid') continue;
+    const A = R.linkByPiece.get(j.a), B = R.linkByPiece.get(j.b);
+    const slack = k * (STRETCH_CAP[j.kind] ?? 0.1) * (j === pick ? 1 : STRETCH_SIDE);
+    for (const J of R.joints) if ((J.A === A && J.B === B) || (J.A === B && J.B === A)) J.slack = slack;
+    most = Math.max(most, slack);
+  }
   b.stretchT = (b.stretchT ?? 0) - 1;
-  if (b.stretchT <= 0 && slack > 0.01) { b.stretchT = 14; playSound('stretch', pA.node.getWorldPosition(_v), 0.35 + slack * 4, 0.8 + slack * 3); }
+  if (b.stretchT <= 0 && most > 0.01) { b.stretchT = 14; playSound('stretch', pA.node.getWorldPosition(_v), 0.35 + most * 4, 0.8 + most * 3); }
+}
+
+// The picture of the stretch (each frame before drawing; unstretch puts the parts back first thing next
+// frame and before anything reads them). It is worked out from the ragdoll's joint gaps, not from the hands,
+// so other players see it too (their copy of the body has the same gaps from the net poses).
+const STRETCHY = { upperarm: true, forearm: true };
+const ENDS = { upperarm: ['shoulder', 'elbow'], forearm: ['elbow', 'wrist'] };
+const STRETCH_NECK = 0.4;     // share of the gap left open at the joint about to tear (that skin necks down)
+const _stW = [new THREE.Vector3(), new THREE.Vector3()], _stL = [new THREE.Vector3(), new THREE.Vector3()];
+const _stA = new THREE.Vector3(), _stB = new THREE.Vector3(), _stD = new THREE.Vector3(), _stE = new THREE.Vector3();
+const _stQ = new THREE.Quaternion(), _stM = new THREE.Matrix4(), _stS = new THREE.Matrix4(), _stInv = new THREE.Matrix4();
+function jointEnds(J) {   // world pivots on the A and B side
+  _stA.copy(J.rA).applyQuaternion(J.A.q).add(J.A.x);
+  _stB.copy(J.rB).applyQuaternion(J.B.q).add(J.B.x);
+}
+function unstretch(b) {
+  if (!b.stretched) return;
+  for (const p of b.stretched) p.node.matrixAutoUpdate = true;
+  b.stretched = null;
+  b.obj.updateMatrixWorld(true);
+}
+function applyStretch(b) {
+  unstretch(b);
+  const R = b.rag;
+  if (!R || b.sleeping || !b.obj.visible) { b.stretch = null; return; }
+  // the joint gaps; the biggest is the one about to tear
+  let top = null, topGap = 0.02, any = false;
+  for (const J of R.joints) {
+    jointEnds(J);
+    J.gap = _stA.distanceTo(_stB);
+    if (J.gap > 0.004) any = true;
+    if (J.gap > topGap) { topGap = J.gap; top = J; }
+  }
+  const mid = b.stretch?.mid && R.links.includes(b.stretch.mid) && b.primary && b.secondary ? b.stretch : null;
+  if (!any && !mid) { b.stretch = null; return; }
+  const held = (p) => p === b.primary?.piece || p === b.secondary?.piece;
+  const canStretch = (L) => L.parts.length === 1 && STRETCHY[L.kind] && !held(L.parts[0].piece);
+  const out = [];
+  b.obj.updateMatrixWorld();
+  _stInv.copy(b.obj.matrixWorld).invert();
+  for (const L of R.links) {
+    if (!canStretch(L)) continue;
+    const p = L.parts[0].piece, off = L.parts[0].off;
+    // its two ends (the joint pivots, or the cap where a joint already tore): where they are now, and
+    // where they go to fill the gaps
+    let moved = false;
+    ENDS[p.kind].forEach((kind, e) => {
+      const c = p.kit.caps.find((c_) => c_.joint === kind);
+      const J = R.joints.find((J_) => J_.kind === kind && (J_.A === L || J_.B === L));
+      const lp = _stL[e], tp = _stW[e];
+      if (J) {
+        lp.copy(J.A === L ? J.rA : J.rB).sub(off);   // node-local pivot
+        jointEnds(J);
+        const own = J.A === L ? _stA : _stB, other = J.A === L ? _stB : _stA;
+        const f = (J === top ? 1 - STRETCH_NECK : 1) * (canStretch(J.A === L ? J.B : J.A) ? 0.5 : 1);
+        tp.copy(own).lerp(other, J.gap > 0.004 ? f : 0);
+        if (J.gap > 0.004) moved = true;
+      } else {
+        lp.copy(c ? (c.pivot ?? c.origin) : p.kit.center).sub(p.kit.center);
+        tp.copy(lp).add(off).applyQuaternion(L.q).add(L.x);
+      }
+    });
+    if (!moved) continue;
+    const len0 = _stL[0].distanceTo(_stL[1]), len1 = _stW[0].distanceTo(_stW[1]);
+    if (len0 < 1e-3) continue;
+    const s = THREE.MathUtils.clamp(len1 / len0, 1, 1.8), r = 1 / Math.sqrt(s);
+    _stD.subVectors(_stL[1], _stL[0]).divideScalar(len0);                // the part's axis, node-local
+    _stE.copy(_stD).applyQuaternion(L.q);                               // ... in the world now
+    _stQ.setFromUnitVectors(_stE, _stB.subVectors(_stW[1], _stW[0]).normalize()).multiply(L.q);
+    setAxisScale(_stS, _stD, s, r);
+    _stM.makeRotationFromQuaternion(_stQ).multiply(_stS);
+    _stA.copy(_stL[0]).applyMatrix4(_stM);
+    _stM.setPosition(_stW[0].x - _stA.x, _stW[0].y - _stA.y, _stW[0].z - _stA.z);
+    out.push([p, _stM.clone()]);
+  }
+  if (mid) {   // the torso pulled by its halves widens along the pull, about its middle
+    const s = 1 + 0.2 * mid.k, r = 1 / Math.sqrt(s);
+    _stD.subVectors(b.primary.pos, b.secondary.pos);
+    if (_stD.lengthSq() > 1e-6) {
+      _stD.normalize();
+      setAxisScale(_stS, _stD, s, r);
+      _stS.setPosition(_stE.copy(mid.mid.x).sub(_stA.copy(mid.mid.x).applyMatrix4(_stS)));
+      for (const pc of mid.mid.parts) out.push([pc.piece, _stS.clone().multiply(pc.piece.node.matrixWorld)]);
+    }
+  }
+  if (!out.length) return;
+  b.stretched = [];
+  for (const [p, M] of out) {
+    p.node.matrixAutoUpdate = false;
+    p.node.matrix.multiplyMatrices(_stInv, M);
+    p.node.updateMatrixWorld(true);
+    b.stretched.push(p);
+  }
+}
+// m = scale s along the unit axis a and r across it
+function setAxisScale(m, a, s, r) {
+  const k = s - r;
+  m.set(r + k * a.x * a.x, k * a.x * a.y, k * a.x * a.z, 0,
+        k * a.y * a.x, r + k * a.y * a.y, k * a.y * a.z, 0,
+        k * a.z * a.x, k * a.z * a.y, r + k * a.z * a.z, 0,
+        0, 0, 0, 1);
+  return m;
 }
 
 // ---------- Ape dummies from the Blender model ----------
@@ -2089,16 +2538,69 @@ function apeLook(color) {
 const EYE_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0 });
 
 // Organs: wet, a little glossy; their own cut faces use the shared marbled flesh, tinted per organ.
-const organWet = (color, rough = 0.3) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0, side: DS, emissive: new THREE.Color(color).multiplyScalar(0.06) });
+const organWet = (color, rough = 0.3, brain) => goreShader(new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0, side: DS,
+  emissive: new THREE.Color(color).multiplyScalar(0.06), clearcoat: 0.6, clearcoatRoughness: 0.12 }), { sss: [0.9, 0.3, 0.28], wrap: 0.5, brain });
 const organCut = (color) => triplanar(new THREE.MeshStandardMaterial({ color, roughness: 0.25, metalness: 0, side: DS, emissive: 0x120102 }), FLESH.map, 4);
 const ORGAN_MATS = {
   Heart: organWet(0x8c1a22, 0.28), Lung: organWet(0xd27a88, 0.4), Liver: organWet(0x5a1a12, 0.22), Gall: organWet(0x3d6b2a, 0.2),
   Stomach: organWet(0xd08a7e), Spleen: organWet(0x5a1530), Pancreas: organWet(0xe0b08a, 0.45), Kidney: organWet(0x7a2418, 0.25),
   Gut: organWet(0xd89a88), SmallIntestine: organWet(0xe0a090), Colon: organWet(0xc88a78), Bladder: organWet(0xe0b0a0),
   Trachea: organWet(0xe8d0c0, 0.45), Bone: new THREE.MeshLambertMaterial({ color: 0xe2d4b6, side: DS }), Cartilage: organWet(0xd8dcd8, 0.35),
-  Brain: organWet(0xd29a9e, 0.35),
+  Brain: organWet(0xffffff, 0.35, 1),
 };
-const ORGAN_CUT = { Bone: M.boneCut, Brain: organWet(0xc08890, 0.35), default: organCut(0xffffff) };
+const ORGAN_CUT = { Bone: M.boneCut, Brain: organWet(0xffffff, 0.4, 2), default: organCut(0xffffff) };
+ORGAN_MATS.Brain.emissive.setHex(0x120304); ORGAN_CUT.Brain.emissive.setHex(0x120606);
+const BRAIN_CEREBELLUM = organWet(0xffffff, 0.35, 4), BRAIN_CEREBELLUM_CUT = organWet(0xffffff, 0.4, 5);
+BRAIN_CEREBELLUM.emissive.setHex(0x120304); BRAIN_CEREBELLUM_CUT.emissive.setHex(0x120606);
+// One half of the brain (or cerebellum) in the box the anatomy model gave it: a half egg whose flat side is
+// the middle line (the split), rounder in front, flatter underneath. The folds are the shader's (goreShader):
+// it bumps this smooth shape along them. Returns [surface, flat cut face], model space, dummy facing.
+function halfBrain(box, lobe) {
+  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  const mx = Math.abs(box.min.x) < Math.abs(box.max.x) ? box.min.x : box.max.x;   // the middle line side
+  const lat = Math.sign(c.x - mx) || 1, rx = size.x, ry = size.y / 2, rz = size.z / 2;
+  const NT = lobe === 'cerebrum' ? 36 : 20, NP = lobe === 'cerebrum' ? 120 : 64;
+  const shape = (y, z) => {   // flatter underneath, a little pointed at the back
+    const yy = y < 0 ? y * 0.78 : y;
+    return [yy, z * (1 - 0.08 * Math.max(0, -y))];
+  };
+  const pos = [], idx = [];
+  for (let i = 0; i <= NT; i++) {
+    const t = (i / NT) * Math.PI / 2;   // 0 at the outer pole, pi/2 at the middle line
+    for (let j = 0; j < NP; j++) {
+      const ph = (j / NP) * Math.PI * 2;
+      const [y, z] = shape(Math.sin(t) * Math.cos(ph), Math.sin(t) * Math.sin(ph));
+      pos.push(mx + lat * rx * Math.cos(t) * 0.999, c.y + ry * y, c.z + rz * z);
+    }
+  }
+  for (let i = 0; i < NT; i++) for (let j = 0; j < NP; j++) {
+    const a = i * NP + j, b = i * NP + (j + 1) % NP, a2 = a + NP, b2 = b + NP;
+    if (lat > 0) idx.push(a, a2, b, b, a2, b2); else idx.push(a, b, a2, b, b2, a2);
+  }
+  pos.push(mx + lat * rx, c.y, c.z);   // the outer pole (ring 0 is a point: fine)
+  const skin = new THREE.BufferGeometry();
+  skin.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  skin.setIndex(idx);
+  skin.computeVertexNormals();
+  // the cut face: rings in the middle plane, just inside the rim
+  const cp = [mx + lat * 0.0006, c.y, c.z], ci = [], NR = 14;
+  for (let r = 1; r <= NR; r++) for (let j = 0; j < NP; j++) {
+    const ph = (j / NP) * Math.PI * 2, k = r / NR;
+    const [y, z] = shape(k * Math.cos(ph), k * Math.sin(ph));
+    cp.push(mx + lat * 0.0006, c.y + ry * y, c.z + rz * z);
+  }
+  for (let j = 0; j < NP; j++) { const b = (j + 1) % NP; if (lat > 0) ci.push(0, 1 + b, 1 + j); else ci.push(0, 1 + j, 1 + b); }
+  for (let r = 0; r < NR - 1; r++) for (let j = 0; j < NP; j++) {
+    const a = 1 + r * NP + j, b = 1 + r * NP + (j + 1) % NP;
+    if (lat > 0) ci.push(a, b, a + NP, b, b + NP, a + NP); else ci.push(a, a + NP, b, b, a + NP, b + NP);
+  }
+  const cut = new THREE.BufferGeometry();
+  cut.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3));
+  cut.setIndex(ci);
+  cut.computeVertexNormals();
+  for (const g of [skin, cut]) g.userData.shared = true;
+  return [skin, cut];
+}
 const organMaterial = (name) => {
   const key = name.replace('MAT_Organ_', '');
   if (key.endsWith('_Cut')) return ORGAN_CUT[key.slice(0, -4)] ?? ORGAN_CUT.default;
@@ -2247,8 +2749,29 @@ function prepareApeKit(bodyScene, organScene, info) {
     const side = o.name.match(/_([LR])(\.\d+)?$/)?.[1];
     if (!side) return;
     const head = /brain|cerebellum/.test(o.name);
-    pieces[`${head ? 'head' : 'torso'}_${side}`].organs.push({ geo: bake(m), mat: organMaterial(m.material.name) });
+    const geo = bake(m);
+    // the cerebrum and cerebellum are drawn as our own half brains (halfBrain), fitted to where these sit
+    const lobe = /brain_[lr]/i.test(o.name) ? 'cerebrum' : /cerebellum/i.test(o.name) ? 'cerebellum' : null;
+    if (lobe) {
+      geo.computeBoundingBox();
+      const P_ = pieces[`head_${side}`];
+      P_.lobes = P_.lobes ?? {};
+      P_.lobes[lobe] = (P_.lobes[lobe] ?? new THREE.Box3()).union(geo.boundingBox);
+      return;
+    }
+    pieces[`${head ? 'head' : 'torso'}_${side}`].organs.push({ geo, mat: organMaterial(m.material.name) });
   });
+  for (const s_ of ['L', 'R']) {
+    const P_ = pieces[`head_${s_}`];
+    for (const [lobe, box] of Object.entries(P_?.lobes ?? {})) {
+      const [skin, cut] = halfBrain(box, lobe);
+      P_.organs.push({ geo: skin, mat: lobe === 'cerebrum' ? ORGAN_MATS.Brain : BRAIN_CEREBELLUM }, { geo: cut, mat: lobe === 'cerebrum' ? ORGAN_CUT.Brain : BRAIN_CEREBELLUM_CUT });
+    }
+  }
+  // the brain's middle and half-size, for the folds and the grey/white matter (goreShader)
+  const brainBox = new THREE.Box3();
+  for (const s of ['L', 'R']) for (const o of pieces[`head_${s}`]?.organs ?? []) { o.geo.computeBoundingBox(); brainBox.union(o.geo.boundingBox); }
+  if (!brainBox.isEmpty()) { brainBox.getCenter(BRAIN_U.brainC.value); brainBox.getSize(BRAIN_U.brainS.value).multiplyScalar(0.5); }
   // the skull opening hugs the brain (an ellipse just outside the brain's outline in the cut plane)
   for (const s of ['L', 'R']) {
     const p = pieces[`head_${s}`], cap = p.caps.find((c) => c.joint === 'mid');
@@ -2564,6 +3087,7 @@ function buildRag(b, prev = null) {
 
 // Link poses from the part nodes (after the body was placed or re-parented).
 function ragFromNodes(b, R = b.rag) {
+  unstretch(b);
   b.obj.updateMatrixWorld(true);
   for (const L of R.links) {
     const pc = L.parts[0];
@@ -2895,9 +3419,64 @@ function stainNear(piece, cap) {
   }
 }
 
+// A broken bone end sticking out of a cut face (in the cap's frame: z out of the cut): a tube a little
+// thinner than the bone's section, its top snapped off jagged with one sharp splinter, bloody at the base.
+const STUB_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.42, side: DS });
+const _stubC = new THREE.Color(), _stubBlood = new THREE.Color(0x5a080c), _stubBone = new THREE.Color(0xeee2c8);
+function boneStub([x, y, rx, ry], long) {
+  const len = long ? rnd(0.03, 0.055) : rnd(0.008, 0.016);
+  const geo = new THREE.CylinderGeometry(0.78, 0.86, 1, 10, 4, true);
+  geo.translate(0, 0.5, 0);
+  const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
+  const tip = (Math.random() * 10) | 0;   // the splinter's top vertex
+  for (let i = 0; i < pos.count; i++) {
+    let h = pos.getY(i);
+    const a = Math.atan2(pos.getZ(i), pos.getX(i)), k = Math.round((a / (Math.PI * 2)) * 10 + 10) % 10;
+    if (h > 0.99) h = k === tip ? 1.35 : 0.45 + 0.55 * Math.abs(Math.sin(k * 2.7 + len * 300));   // jagged break
+    else if (h > 0.7) h *= 0.9 + 0.1 * Math.sin(k * 1.9);
+    const thin = h > 1 ? 0.35 : 1 - 0.15 * h;   // the splinter narrows
+    pos.setXYZ(i, pos.getX(i) * thin, h, pos.getZ(i) * thin);
+    _stubC.copy(_stubBone).lerp(_stubBlood, Math.max(0, 1 - h * (1.6 + Math.sin(a * 3) * 0.6)) ** 0.7);
+    col.set([_stubC.r, _stubC.g, _stubC.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  geo.rotateX(Math.PI / 2);   // y up -> z out of the cut
+  const m = new THREE.Mesh(geo, STUB_MAT);
+  m.scale.set(rx, ry, len);
+  m.position.set(x, y, -0.006);
+  return m;
+}
+
+// At the wrist the parts overlap: the fist's fur cuff reaches 5 cm up over the forearm and the forearm's
+// skin reaches 4 cm into the cuff (that hides the joint while it holds). Torn, that skin stood out past the
+// cut and covered the wound with a fur cap. Fold whatever is past the cut (inside its outline) to just
+// under the cut face.
+function trimPastCut(p, cap) {
+  const rmax = Math.max(...cap.outline.map((q) => q.length())) * 1.15;
+  for (const mesh of p.node.children) {
+    if (!mesh.isSkinnedMesh) continue;   // the part's skin (cut faces and eyes are plain meshes)
+    const pos = mesh.geometry.attributes.position, hit = [];
+    for (let i = 0; i < pos.count; i++) {
+      _sp.fromBufferAttribute(pos, i).sub(cap.origin);
+      const d = _sp.dot(cap.n);
+      if (d > 0.0005 && d < 0.08 && _sp.addScaledVector(cap.n, -d).length() < rmax) hit.push(i, d);
+    }
+    if (!hit.length) continue;
+    if (mesh.geometry.userData.shared) { mesh.geometry = mesh.geometry.clone(); mesh.geometry.userData.shared = false; }
+    const at = mesh.geometry.attributes.position;
+    for (let k = 0; k < hit.length; k += 2) {
+      _sp.fromBufferAttribute(at, hit[k]).addScaledVector(cap.n, -(hit[k + 1] + 0.002));
+      at.setXYZ(hit[k], _sp.x, _sp.y, _sp.z);
+    }
+    at.needsUpdate = true;
+  }
+}
+
 // Open a torn joint on both of its parts: show the cut faces, organs (middle cut), stain, start bleeding.
 function openJoint(j) {
   const capName = j.kind === 'mid' ? 'mid' : j.kind;
+  j.splinter = Math.random() < 0.6;   // the torn-off part gets the long splinter (else the stump does)
   for (const p of [j.a, j.b]) {
     cutSeam(p, j.kind);
     for (const cap of p.kit.caps.filter((c) => c.joint === capName)) {
@@ -2905,6 +3484,7 @@ function openJoint(j) {
       g.position.sub(p.kit.center);
       p.node.add(g);
       stainNear(p, cap);
+      trimPastCut(p, cap);
       // points on the cut where blood comes out, part-local
       const c2 = cap.outline.reduce((a, q) => a.add(q), new THREE.Vector2()).divideScalar(cap.outline.length);
       const pts = [];
@@ -2912,7 +3492,12 @@ function openJoint(j) {
         const q = cap.outline[(Math.random() * cap.outline.length) | 0].clone().lerp(c2, rnd(0.15, 0.9));
         pts.push(cap.origin.clone().addScaledVector(cap.u, q.x).addScaledVector(cap.v, q.y).sub(p.kit.center));
       }
-      p.wounds.push({ piece: p, pts, n: cap.n.clone(), big: j.kind === 'mid' });
+      // the artery: beside the bone, or somewhere in the cut
+      const bn = cap.bones?.[0], ang = Math.random() * Math.PI * 2;
+      const artery = bn ? cap.origin.clone().addScaledVector(cap.u, bn[0] + Math.cos(ang) * bn[2] * 1.6).addScaledVector(cap.v, bn[1] + Math.sin(ang) * bn[3] * 1.6).sub(p.kit.center) : pts[0].clone();
+      p.wounds.push({ piece: p, pts, artery, n: cap.n.clone(), big: j.kind === 'mid' });
+      // broken bone ends: a long splinter out of one side, a short jagged stump on the other
+      if (j.kind !== 'mid') for (const b_ of cap.bones ?? []) g.add(goreDetail(boneStub(b_, p === j.b ? j.splinter : !j.splinter)));
     }
     if (j.kind === 'mid' && !p.organsShown) {
       p.organsShown = true;
@@ -2927,6 +3512,7 @@ function openJoint(j) {
 
 // Split an ape body into the groups of parts still joined together; each becomes its own body.
 function splitApe(b) {
+  unstretch(b);
   const comp = new Map();
   let n = 0;
   for (const p of b.pieces) {
@@ -2964,9 +3550,39 @@ function splitApe(b) {
   return parts;
 }
 
+// What comes out of a tear and stretches across it (see addStrand): nerves, vessels and tendons from a limb,
+// the spinal cord, big vessels and nerves from the neck, guts (and some vessels) from the middle. Both ends
+// start on the same spot of the body (one on each part), so they pay out from where they were joined.
+const TEAR_STRANDS = {
+  mid: [['gut', 5], ['vessel', 2], ['flesh', 2]],
+  neck: [['spine', 1], ['vessel', 2], ['nerve', 2], ['tendon', 1], ['flesh', 2]],
+  shoulder: [['nerve', 3], ['vessel', 2], ['tendon', 2], ['flesh', 2]],
+  elbow: [['nerve', 3], ['vessel', 2], ['tendon', 2], ['flesh', 1]],
+  wrist: [['nerve', 3], ['vessel', 1], ['tendon', 3], ['flesh', 1]],
+};
+function tearStrands(j, A, B, wa, once) {
+  const capA = j.a.kit.caps.find((c) => c.joint === (j.kind === 'mid' ? 'mid' : j.kind));
+  const shift = j.a.kit.center.clone().sub(j.b.kit.center);   // part a's frame to part b's, as they were joined
+  const on = { na: j.a.node, nb: j.b.node };
+  for (const [kind, count] of TEAR_STRANDS[j.kind] ?? []) {
+    if (kind === 'spine') { if (once.has('spine')) continue; once.add('spine'); }
+    for (let k = 0; k < count; k++) {
+      let pa;
+      const bone = capA?.bones?.[0];
+      if (kind === 'spine' && bone) pa = capA.origin.clone().addScaledVector(capA.u, bone[0]).addScaledVector(capA.v, bone[1]).sub(j.a.kit.center);
+      else if (bone && (kind === 'nerve' || kind === 'vessel') && Math.random() < 0.6) {   // they run beside the bone
+        const a = Math.random() * Math.PI * 2, d = 1.4 + Math.random() * 0.8;
+        pa = capA.origin.clone().addScaledVector(capA.u, bone[0] + Math.cos(a) * bone[2] * d).addScaledVector(capA.v, bone[1] + Math.sin(a) * bone[3] * d).sub(j.a.kit.center);
+      } else pa = wa.pts[(Math.random() * wa.pts.length) | 0].clone();
+      addStrand(A, pa, B, pa.clone().add(shift), { ...on, kind });
+    }
+  }
+}
+
 // Tear the joints between parts pA and pB. hA/hB: the hands holding them (null for the desktop click).
 // opts.remote: another player tore it (no fling, not sent back); opts.quiet: catching up on join (no gush).
 function ripApe(b, hA, hB, pA, pB, opts = {}) {
+  unstretch(b);
   const torn = chooseTears(b, pA, pB);
   if (!torn.length) return false;
   if (!opts.remote) NET.onRip?.(b.ape.id, pA.name, pB.name);
@@ -2975,6 +3591,11 @@ function ripApe(b, hA, hB, pA, pB, opts = {}) {
   const parts = splitApe(b);
   const bodyOf = (p) => parts.find((x) => x.pieces.includes(p));
   for (const nb of parts) { nb.wounds = nb.pieces.flatMap((p) => p.wounds); if (nb.wounds.length && !opts.quiet) nb.bleed = BLEED_TIME; }
+  // the side still joined to the chest spurts hard (the heart is there), the torn-off side only a little
+  for (const j of torn) for (const p of [j.a, j.b]) {
+    const w = p.wounds.at(-1);
+    if (w) w.spurt = bodyOf(p)?.pieces.some((q) => q.kind === 'torso') ? 1 : 0.3;
+  }
   const big = torn.some((j) => j.kind === 'mid');
   if (!opts.quiet) playSound('rip', b.obj.position, big ? 1 : 0.8, big ? 1 : 1.15);
   if (hA && hB) {
@@ -2990,7 +3611,8 @@ function ripApe(b, hA, hB, pA, pB, opts = {}) {
       ragSetVel(nb, _v, _v2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(5));
     }
   }
-  // a gush of blood from every new cut, chunks of meat, and gut or tendon strands across the gap
+  // a gush of blood from every new cut, chunks of meat, and nerves, vessels, tendons and guts across the gap
+  const once = new Set();
   for (const j of opts.quiet ? [] : torn) {
     for (const p of [j.a, j.b]) {
       const w = p.wounds.at(-1);
@@ -2998,19 +3620,15 @@ function ripApe(b, hA, hB, pA, pB, opts = {}) {
       p.node.updateMatrixWorld(true);
       const n = w.n.clone().applyQuaternion(p.node.getWorldQuaternion(_gq));
       for (const pt of w.pts) emitBlood(p.node.localToWorld(_v.copy(pt)), n, w.big ? 12 : 7, w.big ? 2.4 : 1.8, 0.7);
-      for (let k = 0; k < (w.big ? 4 : 1); k++) {
+      emitBlood(p.node.localToWorld(_v.copy(w.pts[0])), n, w.big ? 40 : 24, 3.4, 1.6);   // a fine spray
+      for (let k = 0; k < (w.big ? 7 : 2); k++) {
         spawnGib(p.node.localToWorld(_v.copy(w.pts[k % w.pts.length])),
                  n.clone().multiplyScalar(1 + Math.random() * 2).add(_v2.set(Math.random() - 0.5, Math.random(), Math.random() - 0.5)));
       }
     }
     const A = bodyOf(j.a), B = bodyOf(j.b), wa = j.a.wounds.at(-1), wb = j.b.wounds.at(-1);
     if (!A || !B || A === B || !wa || !wb) continue;
-    for (let k = 0; k < (j.kind === 'mid' ? 5 : 2); k++) {   // strand ends ride on the parts (they swing)
-      const pa = wa.pts[(Math.random() * wa.pts.length) | 0].clone(), pb = wb.pts[(Math.random() * wb.pts.length) | 0].clone();
-      const on = { na: j.a.node, nb: j.b.node };
-      if (j.kind === 'mid') addStrand(A, pa, B, pb, on);
-      else addStrand(A, pa, B, pb, { ...on, mat: Math.random() < 0.5 ? M.tissue : M.flesh, r: 0.003 + Math.random() * 0.004, breakLen: 0.12 + Math.random() * 0.25 });
-    }
+    tearStrands(j, A, B, wa, once);
   }
   return true;
 }
@@ -3037,8 +3655,7 @@ function disposeApe(b) {
 function clearBodies() {
   for (const b of bodies.slice()) { if (b.pieces) disposeApe(b); removeBody(b); }
   gibs.length = 0;
-  for (const st of strands) st.mesh.removeFromParent();
-  strands.length = 0;
+  while (strands.length) dropStrand(strands.length - 1);
   pLife.fill(0); pPos.fill(-100); pGeo.instanceCount = 0;
   clearDecals();
   for (const h of hands) h.held = null;
@@ -3048,8 +3665,7 @@ function resetDummies() {
   if (currentMap !== 'playground') return;   // no dummies on the baboon map
   for (const b of bodies.slice()) { if (b.pieces) disposeApe(b); removeBody(b); }
   gibs.length = 0;
-  for (const st of strands) st.mesh.removeFromParent();
-  strands.length = 0;
+  while (strands.length) dropStrand(strands.length - 1);
   pLife.fill(0); pPos.fill(-100); pGeo.instanceCount = 0;
   clearDecals();
   for (const h of hands) h.held = null;
@@ -3080,7 +3696,7 @@ renderer.domElement.addEventListener('click', (e) => {
   const pB = pA.kind === 'torso' ? pick(`torso_${other}`) : (pick(`torso_${side}`) ?? pick(`torso_${other}`) ?? b.pieces.find((p) => p !== pA));
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { keepHandsOut, sampleHandPoints, handPts, aimFlashlight, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -4275,6 +4891,7 @@ let frames = 0, fpsTime = 0, fps = 0, hudTimer = 0, lastSpeed = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   frames++; fpsTime += dt;
+  for (const b of bodies) unstretch(b);   // the parts as the ragdoll has them (applyStretch, before drawing)
   if (fpsTime >= 0.5) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }
 
   if (renderer.xr.isPresenting) {
@@ -4291,6 +4908,8 @@ renderer.setAnimationLoop(() => {
     checkRips();
     camera.updateMatrixWorld();
     updateApe(camera.getWorldPosition(_apePos), camera.getWorldQuaternion(_apeQuat), dt);
+    sampleHandPoints();
+    aimFlashlight(dt);
     const talkLevel = stepVoice(dt);
     if (PLAYER_APE) PLAYER_APE.talk(talkLevel);   // the mouth stretches open, the tongue comes out, the eyes grow
     else apeJaw.rotation.x = -0.5 * talkLevel;    // (procedural head: the chin drops; the face looks down -z)
@@ -4327,7 +4946,7 @@ renderer.setAnimationLoop(() => {
   }
   for (const b of bodies.slice()) stepBody(b, dt);
   for (const b of bodies) stepBleeding(b, dt);
-  stepStrands();
+  stepStrands(dt);
   stepBlood(dt);
   stepDecals(dt);
   stepMapButtons(dt);
@@ -4335,6 +4954,7 @@ renderer.setAnimationLoop(() => {
   if (currentMap === 'baboon') baboonGame?.step(dt);
   NET.step?.(dt);
   if (currentMap === 'baboon') baboonGame?.afterNet(dt);   // held apes sit in the baboon's hand
+  for (const b of bodies) if (b.rag) applyStretch(b);
   renderer.render(scene, camera);
 });
 

@@ -1053,31 +1053,46 @@ export async function createBaboonGame(G) {
       } else look = ai.sees ? _me : ai.state === 'look' ? ai.heard : ai.seen;
     } else if (st === 'idle' || st === 'walk') look = null;
     else if (st === 'run' && ai.lostT > 0.4) look = ai.seen;
-    ai.m.pose({ mode: 'ai', state: st, look, attack: ai.attack, roar: ai.state === 'notice' ? Math.min(1, ai.t / AI.roarTime) : 0 }, dt);
+    const J = ai.state === 'jump' ? ai.jump : null;
+    const jump = J && { phase: J.phase, k: J.phase === 'air' ? J.t : J.phase === 'pre' ? Math.min(1, J.pt / JUMP_PRE) : J.first ? 0 : Math.min(1, J.pt / JUMP_LAND), first: J.first };
+    ai.m.pose({ mode: 'ai', state: st, look, attack: ai.attack, roar: ai.state === 'notice' ? Math.min(1, ai.t / AI.roarTime) : 0, jump }, dt);
     if (ai.state !== 'idle') drip(ai.m, dt);
   }
-  // a leap onto higher ground: a high arc to the spot, no walls on the way
+  // a leap onto higher ground: a high arc to the spot, no walls on the way. It crouches first (JUMP_PRE s),
+  // flies, and lands on its knuckles, sinking into it (JUMP_LAND s) before it runs on (monster.js JUMP)
+  const JUMP_PRE = 0.26, JUMP_LAND = 0.3;
   function startJump(to) {
     if (map.inSafe(to.x, to.z, 0.8)) return false;
     const h = Math.max(0, to.y - ai.pos.y);
-    ai.jump = { from: ai.pos.clone(), to: to.clone(), t: 0, dur: 0.5 + 0.07 * h, top: Math.max(ai.pos.y, to.y) + 1.1 };
+    ai.jump = { from: ai.pos.clone(), to: to.clone(), phase: 'pre', pt: 0, t: 0, dur: 0.5 + 0.07 * h, top: Math.max(ai.pos.y, to.y) + 1.1, first: false };
     ai.state = 'jump';
     ai.yaw = Math.atan2(to.x - ai.pos.x, to.z - ai.pos.z);
-    sound('roar', ai.m.eyeWorld(_v), 2.6, 1.15);
+    ai.vel.set(0, 0, 0);
+    sound('roar', ai.m.eyeWorld(_v), 1.6, 1.15, 4);
     return true;
   }
   function stepJump(dt) {
     const J = ai.jump;
-    J.t = Math.min(1, J.t + dt / J.dur);
-    const k = J.t, c = 2 * J.top - (J.from.y + J.to.y) / 2;   // a parabola through the top
-    const prev = ai.pos.clone();
-    ai.pos.set(J.from.x + (J.to.x - J.from.x) * k, (1 - k) * (1 - k) * J.from.y + 2 * (1 - k) * k * c + k * k * J.to.y, J.from.z + (J.to.z - J.from.z) * k);
-    ai.vel.subVectors(ai.pos, prev).divideScalar(Math.max(dt, 1e-3));
-    if (k >= 1) {
-      ai.vel.set(0, 0, 0);
-      ai.state = 'run'; ai.t = 0; ai.stuck = 0;
-      sound('stomp', ai.pos, 0.9, 0.8, 2.5);
-      G.addDecal(ai.pos.x, ai.pos.y, ai.pos.z, 0.4, { grow: 0.6 });
+    J.first = false;
+    if (J.phase === 'pre') {   // crouching, gathering itself
+      J.pt += dt;
+      if (J.pt >= JUMP_PRE) { J.phase = 'air'; J.pt = 0; sound('whoosh', ai.pos, 0.8, 0.7, 2); }
+    } else if (J.phase === 'air') {
+      J.t = Math.min(1, J.t + dt / J.dur);
+      const k = J.t, c = 2 * J.top - (J.from.y + J.to.y) / 2;   // a parabola through the top
+      const prev = ai.pos.clone();
+      ai.pos.set(J.from.x + (J.to.x - J.from.x) * k, (1 - k) * (1 - k) * J.from.y + 2 * (1 - k) * k * c + k * k * J.to.y, J.from.z + (J.to.z - J.from.z) * k);
+      ai.vel.subVectors(ai.pos, prev).divideScalar(Math.max(dt, 1e-3));
+      if (k >= 1) {
+        ai.pos.copy(J.to);
+        ai.vel.set(0, 0, 0);
+        J.phase = 'land'; J.pt = 0; J.first = true;
+        sound('stomp', ai.pos, 0.9, 0.8, 2.5);
+        G.addDecal(ai.pos.x, ai.pos.y, ai.pos.z, 0.4, { grow: 0.6 });
+      }
+    } else {   // landed: sinks into it, then runs on
+      J.pt += dt;
+      if (J.pt >= JUMP_LAND) { ai.state = 'run'; ai.t = 0; ai.stuck = 0; ai.jump = null; }
     }
     poseAI(dt);
   }

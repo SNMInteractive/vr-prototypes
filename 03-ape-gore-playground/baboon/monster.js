@@ -40,6 +40,22 @@ const GALLOP = {
   pitch: [[0, 0.05], [0.06, 0.07], [0.25, -0.06], [0.45, -0.1], [0.72, 0.0], [0.9, 0.05]],
   arch: [[0, 0.0], [0.2, -0.15], [0.48, -0.08], [0.8, 0.08]],
 };
+// The leap onto high ground (Shady: "add a jumping animation to bonegrin"), in three parts (in.jump
+// {phase, k 0..1}): 'pre' it crouches low over its planted hands, head down, gathering itself; 'air' it
+// springs nose up with its arms swinging forward and up and its legs kicked back, then tucks its legs
+// under it and reaches down with its claws for the landing, nose down; 'land' it lands on its knuckles,
+// the body sinks into the landing and comes back up. Heights in m, angles in rad (+ nose down, + lean).
+const JUMP = {
+  crouch: 0.16, crouchLean: 0.3,
+  pitch: [[0, -0.45], [0.35, -0.2], [0.75, 0.15], [1, 0.3]],   // over the flight
+  lean: [[0, 0.05], [0.5, 0.3], [1, 0.55]],
+  squash: 0.18, landLean: 0.2,
+};
+const ramp = (keys, k) => {   // piecewise smooth through (k, value) keys, k 0..1
+  if (k <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) if (k <= keys[i][0]) { const [a, va] = keys[i - 1], [b, vb] = keys[i], u = (k - a) / (b - a); return va + (vb - va) * u * u * (3 - 2 * u); }
+  return keys[keys.length - 1][1];
+};
 // the roar on spotting you: up over the first 30 %, held, back down on its knuckles over the last 25 %
 const rearOf = (k) => { const a = THREE.MathUtils.smoothstep(k, 0, 0.3), b = THREE.MathUtils.smoothstep(k, 0.75, 1); return a * (1 - b); };
 // a smooth closed curve through (phase, value) keys over a stride (Hermite with Catmull-Rom slopes)
@@ -280,7 +296,7 @@ export function createBaboon(kit, opts = {}) {
   }
 
   // ---------- posing ----------
-  let firstPerson = false, breathT = Math.random() * 10, lean = 0.2, bob = 0, galOn = false, galK = 0;
+  let firstPerson = false, breathT = Math.random() * 10, lean = 0.2, bob = 0, galOn = false, galK = 0, jumpTuck = 0;
   const headNode = B('Head');
   function setFirstPerson(on) { firstPerson = on; headNode.scale.setScalar(on ? 0.02 : 1); }
   const RY_PI = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
@@ -294,7 +310,8 @@ export function createBaboon(kit, opts = {}) {
   //                   in.handQ {L, R} (controller grip rotations, world), in.curls {L, R} ({index, big, thumb} 0..1)
   // in.mode 'ai':     root already placed (root.position, root.rotation.y); in.state: idle|walk|run|attack|feast|roar,
   //                   in.look (world point or null), in.attack {side, t 0..1, at (world)}; state jump: in the air;
-  //                   roar: it has spotted you: rears up, claws up and out, in.roar 0..1
+  //                   roar: it has spotted you: rears up, claws up and out, in.roar 0..1;
+  //                   jump: in.jump {phase 'pre'|'air'|'land', k 0..1} (see JUMP)
   function pose(inp, dt) {
     breathT += dt;
     curMode = inp.mode;
@@ -321,8 +338,12 @@ export function createBaboon(kit, opts = {}) {
       state = lift > 0.25 ? 'air' : speed > 0.4 ? 'walk' : 'idle';
     } else {
       const roarUp = state === 'roar' ? rearOf(inp.roar ?? 0) : 0;
-      const target = state === 'run' ? 0.62 : state === 'walk' ? 0.32 : state === 'attack' ? 0.45 : state === 'feast' ? 0.8 : state === 'roar' ? 0.3 - 0.5 * roarUp : 0.22;
-      lean += (target - lean) * Math.min(1, dt * (state === 'roar' ? 12 : 6));
+      let target = state === 'run' ? 0.62 : state === 'walk' ? 0.32 : state === 'attack' ? 0.45 : state === 'feast' ? 0.8 : state === 'roar' ? 0.3 - 0.5 * roarUp : 0.22;
+      if (state === 'jump') {
+        const j = inp.jump ?? { phase: 'air', k: 0.5 }, c = j.k * j.k * (3 - 2 * j.k);
+        target = j.phase === 'pre' ? 0.62 + JUMP.crouchLean * c : j.phase === 'air' ? ramp(JUMP.lean, j.k) : 0.62 + JUMP.landLean * Math.sin(Math.PI * j.k);
+      }
+      lean += (target - lean) * Math.min(1, dt * (state === 'roar' || state === 'jump' ? 14 : 6));
     }
     root.updateMatrixWorld(true);
     // the gallop takes over from the walk once it is going fast (and lets go a little slower: no flicker)
@@ -333,10 +354,18 @@ export function createBaboon(kit, opts = {}) {
     // body: bounds with the gallop (GALLOP: up over its arms, nose up, then long and low in the air),
     // leans at the waist, breathes in the chest
     bob += ((gk > 0.01 ? gk * loopCurve(GALLOP.bob, ph) : 0) - bob) * Math.min(1, dt * 30);
-    const rootOff = _v.set(0, (bob - (state === 'feast' ? 0.12 : 0)) / S, 0);
+    // the leap: down into the crouch, nose up then down over the flight, sinking into the landing
+    let jumpY = 0, jumpPitch = 0;
+    if (inp.mode === 'ai' && state === 'jump') {
+      const j = inp.jump ?? { phase: 'air', k: 0.5 }, c = j.k * j.k * (3 - 2 * j.k);
+      if (j.phase === 'pre') { jumpY = -JUMP.crouch * c; jumpPitch = 0.12 * c; }
+      else if (j.phase === 'air') { jumpY = -JUMP.crouch * Math.max(0, 1 - j.k * 6) ** 2; jumpPitch = ramp(JUMP.pitch, j.k); }
+      else { const d = Math.sin(Math.PI * Math.min(1, j.k * 1.4)) * (1 - 0.3 * j.k); jumpY = -JUMP.squash * d; jumpPitch = 0.3 * (1 - j.k) + 0.1 * d; }
+    }
+    const rootOff = _v.set(0, (bob + jumpY - (state === 'feast' ? 0.12 : 0)) / S, 0);
     if (!inp.skip?.includes('root')) {
       B('BoneRoot').position.copy(R(B('BoneRoot')).lp).add(rootOff.applyQuaternion(modelQ(B('BoneRoot').parent, _q).invert()));
-      if (gk > 0.01) setDelta(B('BoneRoot'), _q.setFromEuler(_e.set(gk * loopCurve(GALLOP.pitch, ph), 0, 0)));
+      if (gk > 0.01 || jumpPitch) setDelta(B('BoneRoot'), _q.setFromEuler(_e.set(gk * loopCurve(GALLOP.pitch, ph) + jumpPitch, 0, 0)));
     }
     const idleK = state === 'idle' || state === 'feast' ? 1 : 0.35;
     if (!inp.skip?.includes('spine')) {
@@ -366,8 +395,12 @@ export function createBaboon(kit, opts = {}) {
     if (inp.mode === 'player') {
       if (state === 'air') hangLimbs(vel);
       else stepGait(dt, vel, { use: ['l', 'r'], groups: [['l'], ['r']], dur: 0.28, footLift: 0.12, min: 0.18 });
+    } else if (state === 'jump' && inp.jump?.phase !== 'air') {
+      // crouching to spring, or just landed: on its hands and feet (planted where it landed)
+      if (inp.jump?.phase === 'land' && inp.jump.first) for (const l of limbs) { l.sw = null; l.plant = homeOf(l, _v.set(0, 0, 0), 0, l.hand ? GALLOP.reach : 0).clone(); l.cur.copy(l.plant); opts.onPlant?.(l.hand ? 'hand' : 'foot', l.plant, 3, l.k, curMode); }
+      stepGait(dt, _v.set(0, 0, 0), { use: ['L', 'R', 'l', 'r'], groups: [['L', 'r'], ['R', 'l']], dur: 0.32, handLift: 0.18, footLift: 0.1, min: 0.4 });
     } else if (state === 'jump') {
-      hangLimbs(vel);   // mid-leap: hands and feet tucked under it
+      hangLimbs(vel);   // mid-leap: no plants (the arms and legs are posed below)
     } else if (galOn) {
       stepGallop(dt, vel);
     } else {
@@ -397,6 +430,13 @@ export function createBaboon(kit, opts = {}) {
         world.lerp(_v, up);
         dir = _hd.set(A.sign * 0.5 * up, -0.55 + 0.9 * up, 0.8);
       }
+      else if (state === 'jump' && inp.jump?.phase === 'air') {
+        // swings forward and up off the ground, then reaches out and down for where it lands
+        const k = inp.jump.k, up = Math.sin(Math.PI * Math.min(1, k / 0.7)), down = THREE.MathUtils.smoothstep(k, 0.45, 1);
+        _v.set(A.sign * (0.2 + 0.04 * up), 0.1 + 0.2 * up - 0.12 * down, 0.22 + 0.2 * up + 0.12 * down).multiplyScalar(S);
+        world = root.localToWorld(_v3.copy(_v));
+        dir = _hd.set(0, 0.3 * up - 0.9 * down, 1);
+      }
       else if (state === 'attack' && inp.attack?.side === s) {
         // swipe: claws up and back, then down across what it hits
         const k = inp.attack.t, up = Math.sin(Math.min(1, k / 0.45) * Math.PI / 2), down = Math.max(0, (k - 0.45) / 0.55);
@@ -413,8 +453,17 @@ export function createBaboon(kit, opts = {}) {
       if (!inp.skip?.includes('arms')) poseArm(A, body.worldToLocal(_v2.copy(world)), dir, pole, hq);
       poseFingers(A, inp.mode === 'player' ? inp.curls?.[s] : null);
     }
+    const airborne = (inp.mode === 'ai' && state === 'jump' && inp.jump?.phase === 'air') || (inp.mode === 'player' && state === 'air');
+    jumpTuck += ((airborne ? 1 : 0) - jumpTuck) * Math.min(1, dt * 10);
     for (const k of ['l', 'r']) {
       const l = byK[k];
+      if (jumpTuck > 0.01 && !l.plant && !l.sw) {
+        const jk = inp.mode === 'ai' ? inp.jump?.k ?? 0.5 : 0.5, kick = Math.max(0, 1 - jk / 0.25), land = THREE.MathUtils.smoothstep(jk, 0.7, 1);
+        _v.copy(HOME[k]).add(V(0, 0.07 * (1 - land) - 0.03 * kick, -0.12 * kick + 0.1 * (1 - kick) * (1 - land) + 0.02 * land));
+        _v.lerp(_v2.copy(HOME[k]).add(V(0, -0.05, 0)), 1 - jumpTuck).multiplyScalar(S).applyQuaternion(root.quaternion).add(root.position);
+        if (!inp.skip?.includes('legs')) poseLeg(legs[k], body.worldToLocal(_v2.copy(_v)));
+        continue;
+      }
       _v2.copy(l.plant || l.sw ? l.cur : _v.copy(HOME[k]).multiplyScalar(S).add(V(0, -0.05, 0)).applyQuaternion(root.quaternion).add(root.position));
       if (!inp.skip?.includes('legs')) poseLeg(legs[k], body.worldToLocal(_v2));
     }
