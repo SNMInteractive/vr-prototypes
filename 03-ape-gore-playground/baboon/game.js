@@ -41,6 +41,7 @@ export async function createBaboonGame(G) {
   const kit = await loadBaboonKit('assets/baboon.glb', G.envMap);
   const map = buildBaboonMap(G.scene);
   map.loadPiles();   // skull piles show up when their model is in; colliders are there from the start
+  map.loadStatues();   // the same for the stone statues
   const coatOf = (nr) => COATS[(nr - 1) % COATS.length];
   const myNr = () => G.NET.roster?.()?.me ?? 0;
 

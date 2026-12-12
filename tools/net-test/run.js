@@ -334,7 +334,8 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   ok(await B.evaluate(() => window.__net.G.NET.lookSeed) === 4 && await jointState(B) === await jointState(A), 'reset shared');
 
   // ---------- the baboon map: A and B (room 42) go there together, C goes alone ----------
-  for (const p of [A, B, C]) await p.evaluate(async () => { window.__netSendAlways = true; await window.__proto.setMap('baboon'); });
+  // C first: A and B's game clock starts once both are in, and a slow map load on C after that could let the wheel finish before we look
+  for (const p of [C, A, B]) await p.evaluate(async () => { window.__netSendAlways = true; await window.__proto.setMap('baboon'); });
   await sleep(1000);
   const live = [...rooms].filter(([, r]) => r.members.size).map(([n, r]) => `${n}:${r.members.size}`).join(' ');
   console.log('  rooms', live);
