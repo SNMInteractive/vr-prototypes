@@ -43,6 +43,7 @@ export function createRemoteApes(G) {
     fetch('assets/ape-player.json').then((r) => r.json()),
   ]).then(([gltf, info]) => {
     // the vertex colours become (AO grey, tone) once, on the shared geometry every clone uses
+    gltf.scene.traverse((o) => { if (o.isSkinnedMesh && /^SM_ApePlayer_hand_[LR]$/.test(o.name)) G.taperWristCuff?.(o); });   // (no fur ball at the wrist)
     gltf.scene.traverse((o) => { if (o.isMesh && o.geometry.attributes.color && !o.name.startsWith('SM_ApeEye') && !o.parent?.name?.startsWith('SM_ApeEye') && o.material.name !== 'MAT_Ape_Mouth') G.splitTone(o.geometry); });
     G.setApeHead?.(info);   // the head's mouth and neck sizes (the same model as yours)
     kit = { scene: gltf.scene, info, mouthMat: G.furLambert(G.APE_MOUTH, G.SKIN_TEX, 9) };
@@ -106,7 +107,7 @@ export function createRemoteApes(G) {
     const V = (a) => new THREE.Vector3(...a);
     const eyes = V(info.eyes), hinge = V(info.jaw_hinge);
     const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
-    const body = G.toneMat(p.color);
+    const body = G.toneMat(p.color), bodyIn = G.toneMat(p.color, undefined, undefined, true);
     const bones = {};
     root.traverse((o) => {
       if (o.isBone) bones[o.name] = o;
@@ -114,7 +115,7 @@ export function createRemoteApes(G) {
       if (o.material.name === 'MAT_Ape_Mouth') { o.material = kit.mouthMat; return; }
       if (o.material.name === 'MAT_Ape_Teeth') { o.material = G.TEETH_MAT; return; }
       if (o.name === 'SM_ApePlayer_body') G.flattenBodyNeck(o.geometry);   // keeps the body's neck out of the mouth
-      o.material = body;
+      o.material = o.name === 'SM_ApePlayer_body' ? bodyIn : body;   // (dark fur inside the open wrist ends)
       if (o.isSkinnedMesh) o.frustumCulled = false;
     });
     const headG = p.head;
@@ -157,7 +158,7 @@ export function createRemoteApes(G) {
     const headSk = G.skinApeNeck(head, bones.chest, chestRel, jaw);   // the neck bends between the head and the body
     const talk = G.makeTalk ? G.makeTalk(headG, jawG, mouthParts, headSk) : null;   // the mouth stretches open as they talk
     const cos = G.dressApe ? G.dressApe({ headG, chestBone: bones.chest, chestRel }) : null;   // hat, glasses, badge (cosmetics.js)
-    return { sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, cos };
+    return { sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, bodyIn, cos };
   }
 
   // ---------- posing: copy the sender's bone matrices, curl the fingers ----------
@@ -299,8 +300,9 @@ export function createRemoteApes(G) {
       if (!p.ape) return;
       p.ape.rig.visible = !p.look.hidden;
       for (const c of p.head.children) c.visible = !p.look.hidden;   // (the voice hangs here too: hiding it doesn't mute it)
-      const m = p.ape.bodyMat;   // this ape's own coat: see-through for a ghost
-      m.transparent = p.look.ghost; m.opacity = p.look.ghost ? 0.28 : 1; m.depthWrite = !p.look.ghost; m.needsUpdate = true;
+      for (const m of [p.ape.bodyMat, p.ape.bodyIn]) {   // this ape's own coat: see-through for a ghost
+        m.transparent = p.look.ghost; m.opacity = p.look.ghost ? 0.28 : 1; m.depthWrite = !p.look.ghost; m.needsUpdate = true;
+      }
       p.tag.visible = !p.look.hidden;
     };
     apply();
@@ -310,7 +312,7 @@ export function createRemoteApes(G) {
   // a new coat colour: the body material and the name tag
   function setColor(p, color) {
     p.color = color;
-    if (p.ape) p.ape.bodyMat.color.setHex(color);
+    if (p.ape) { p.ape.bodyMat.color.setHex(color); p.ape.bodyIn.color.setHex(color); }
     const tag = label(p.nr, color);
     tag.position.copy(p.tag.position);
     tag.visible = p.tag.visible;

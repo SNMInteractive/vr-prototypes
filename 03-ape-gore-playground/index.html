@@ -23,8 +23,8 @@
 <body>
 <div id="info">
   <b>Ape gore playground</b><br>
-  <b>The lobby</b> is where you start: the computer on the left wall joins a room by code, the board above it lists every ape in this lobby, and at the dye station on the right you dip a hand in a paint bucket to change your coat (everyone sees it; it is kept for next time), with a mirror to see it. The hall north has a side hall to the <b>mode room</b> (push a button: PLAYGROUND or BONEGRIN) and ends at the cosmetics store, closed for now (coming soon). Climb the logs in the back corner to the ledge. Each map has a gold LOBBY button to come back. <code>?map=playground</code> or <code>?map=baboon</code> start on those maps.<br>
-  Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is Earth's (the floaty preset, B, keeps the old low gravity).<br>
+  <b>The lobby</b> is where you start: the computer on the left wall joins a room by code, the board above it lists every ape in this lobby, and at the dye station on the right you dip a hand in a paint bucket to change your coat (everyone sees it; it is kept for next time), with a mirror to see it. The hall north has a side hall to the <b>mode room</b> (push a button: PLAYGROUND or BONEGRIN) and ends at the cosmetics store, closed for now (coming soon). Climb the log stairs in the back corner to the ledge. Shady's boombox by the back wall plays his music: poke (or click) its buttons to pause, play on, or skip to the next song; everyone in the room hears the same, and it gets quieter as you walk away. Each map has a gold LOBBY button to come back. <code>?map=playground</code> or <code>?map=baboon</code> start on those maps.<br>
+  Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is 7.5 m/s² (a bit lighter than Earth's; the floaty preset, B, keeps the old low gravity).<br>
   Grip: grab an ape dummy. Grab two parts of it with both grips and pull your hands apart: the joint between them tears. Grab a hand and the body and the hand comes off; the head comes off at the neck, arms at the shoulder or elbow; both halves of the body split it down the middle. The skin stretches before it tears. Parts and chunks can be thrown. What you hold stays on top of the floor (you can't push it in); push it into a wall or a box and let go and it pops back out.<br>
   Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
   Watch on the back of your right wrist: poke - / + with your left index finger (keep the left trigger released) for volume, brightness and height (lower it if your hands can't reach the floor).<br>
@@ -40,7 +40,7 @@
   Values are kept in the page URL (e.g. <code>?preset=floaty&amp;gravity=7</code>), so reload or bookmark to keep them.
   <label style="display:block;margin-top:6px"><input type="checkbox" id="goreLow"> Reduced gore (also on the watch, or <code>?gore=low</code>)</label>
   Gore test scene: <a href="?scene=goretest" style="color:#ffa531">?scene=goretest</a> (one torn limb end and one body wound).<br>
-  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (restyled with our eyes, hands and tuft), Bonegrin (the monster), flashlight, skull pile, statue (restyled to our stone, moss and blood) and cosmetics (top hat, blue glasses, DEV badge) models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>, <code>assets/statue.glb</code>, <code>assets/cosmetics.glb</code>). Wear them with <code>?wear=hat,glasses,badge</code> (or <code>all</code> / <code>none</code>).</small>
+  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (restyled with our eyes, hands and tuft), Bonegrin (the monster), flashlight, skull pile, statue (restyled to our stone, moss and blood) and cosmetics (top hat, blue glasses, DEV badge) models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>, <code>assets/statue.glb</code>, <code>assets/cosmetics.glb</code>). Wear them with <code>?wear=hat,glasses,badge</code> (or <code>all</code> / <code>none</code>). The lobby boombox: model and music by Shady (model made with Tripo; <code>assets/boombox.glb</code>, <code>assets/radio/</code>).</small>
   <div id="tune"></div>
 </div>
 <script type="module">
@@ -58,7 +58,7 @@ import { buildLobby } from './lobby/lobby.js';
 const PRESETS = [
   // gravity drives you, the dummies, gore and blood. Earth's (9.8) by default (Shady, Dec 11: the old 3.5
   // was too low); floaty keeps the old low gravity
-  { name: 'default', jumpMult: 1.1, maxSpeed: 6.5, airDamping: 0.15, wallSlip: 0.25, gravity: 9.8 },
+  { name: 'default', jumpMult: 1.1, maxSpeed: 6.5, airDamping: 0.15, wallSlip: 0.25, gravity: 7.5 },   // 7.5: Shady, Dec 12
   { name: 'floaty',  jumpMult: 1.3, maxSpeed: 8.0, airDamping: 0.05, wallSlip: 0.10, gravity: 3.5 },
   { name: 'heavy',   jumpMult: 1.0, maxSpeed: 5.0, airDamping: 0.30, wallSlip: 0.50, gravity: 14 },
 ];
@@ -92,8 +92,14 @@ const SNAP_RELEASE = 0.3;      // ...and must come back inside this before the n
 
 // ---------- Player settings (kept between visits). URL: ?gore=low|full, ?scene=goretest ----------
 const URLQ = new URLSearchParams(location.search);
-const settings = { volume: 0.7, brightness: 1.0, goreLow: false, height: 0.68, color: 0x5a7ec0 };   // color: your coat (the lobby's dye station)   // height: your ape head above the floor (m)
-try { Object.assign(settings, JSON.parse(localStorage.getItem('ape-settings') || '{}')); } catch { /* ignore */ }
+// height: your ape head above the floor (m; 0.8 since Shady's Dec 12 playtest: 0.68 was too short); color: your coat (the lobby's dye station)
+const HEIGHT_DEFAULT = 0.8;
+const settings = { volume: 0.7, brightness: 1.0, goreLow: false, height: HEIGHT_DEFAULT, color: 0x5a7ec0, v: 2 };
+try {
+  const saved = JSON.parse(localStorage.getItem('ape-settings') || '{}');
+  if (!(saved.v >= 2)) { delete saved.height; saved.v = 2; }   // settings from before the new default height: take the new one
+  Object.assign(settings, saved);
+} catch { /* ignore */ }
 if (URLQ.get('gore') === 'low') settings.goreLow = true;
 if (URLQ.get('gore') === 'full') settings.goreLow = false;
 const TEST_SCENE = URLQ.get('scene') === 'goretest';   // one torn limb end + one body wound to inspect
@@ -570,7 +576,7 @@ const torchParts = [];
   torch.add(body, lens, flashLight, flashTarget);
   torchParts.push(body, lens);
   for (const m of torchParts) m.visible = false;   // (the group stays visible: a hidden light would change the light count)
-  flashLight.position.z = -0.07;
+  flashLight.position.set(0, 0, -0.07);   // (a SpotLight starts 1 m up: the beam came from above the torch and pointed down)
   torch.position.set(0, -0.02, -0.02);
 }
 scene.add(torch);   // until a right hand shows up
@@ -959,7 +965,10 @@ function stepLocomotion(dt) {
         for (let k = 1; k < n && !hit; k++) {
           _sw.lerpVectors(h.lastW, _hw, k / n);
           const sh = resolveSphere(_sw, hr);
-          if (sh) hit = { push: _sw.add(sh.push).sub(_hw), normal: sh.normal };
+          // only a hand moving INTO the surface counts: one leaving it (a push-off, the floor dropping away
+          // under a jump) touched it at the start of the sweep and yanked you back down (Shady's
+          // "invisible roof" on the first jump, Dec 12)
+          if (sh && _d.copy(_hw).sub(h.lastW).dot(sh.normal) < 0) hit = { push: _sw.add(sh.push).sub(_hw), normal: sh.normal };
         }
       }
       if (hit) {
@@ -3460,6 +3469,31 @@ function makeTalk(headG, jawG, mouthParts, headMesh) {
 
 // The body mesh's neck reaches up inside the head, into the mouth: flatten it at the top of the head's neck
 // skin blend, where the head's neck always covers it (model heights; the body's bind pose is the model's).
+// The hand mesh's wrist end is a round fur cuff, fatter than the end of the forearm: when the wrist bent,
+// it swung out of the sleeve as a ball (Shady's playtest, Dec 12). Taper it in the hand bone's frame
+// (+y toward the fingers, the forearm along -y): behind the wrist it shrinks and pulls in, so it stays
+// inside the sleeve; the back of the hand eases back to full size 7 cm past the wrist. Once per geometry.
+function taperWristCuff(o) {
+  const g = o.geometry;
+  if (g.userData.wristTapered || !o.skeleton) return;
+  const S = o.name.slice(-1), hi = o.skeleton.bones.findIndex((b) => b.name === `hand_${S}`);
+  if (hi < 0) return;
+  g.userData.wristTapered = true;
+  const toHand = new THREE.Matrix4().multiplyMatrices(o.skeleton.boneInverses[hi], o.bindMatrix), back = toHand.clone().invert();
+  const p = g.attributes.position, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).applyMatrix4(toHand);
+    if (v.y > 0.07) continue;
+    const k = v.y < 0 ? 0.55 : 0.55 + 0.45 * Math.min(1, v.y / 0.07) ** 1.5;   // radius scale
+    v.x *= k; v.z *= k;
+    if (v.y < 0) v.y *= 0.35;   // the cuff's tail comes in close behind the wrist
+    v.applyMatrix4(back);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  p.needsUpdate = true;
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+}
 function flattenBodyNeck(g) {
   if (g.userData.neckFlat || APE_HEAD.neckFlatY == null) return;
   const pos = g.attributes.position, top = APE_HEAD.neckFlatY;
@@ -3609,6 +3643,7 @@ function buildPlayerApe(root, info) {
   // forward under the head than in the model, so your shoulders sit nearer where your real ones are
   const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
   const body = toneMat(APE.fur.color.getHex()), mouthMat = furLambert(APE_MOUTH, SKIN_TEX, 9);
+  const bodyIn = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, true);   // the body: its inside reads as dark fur (the open wrist ends), not mouth red
   const bones = {}, palms = {};
   root.traverse((o) => {
     if (o.isBone) bones[o.name] = o;
@@ -3616,12 +3651,13 @@ function buildPlayerApe(root, info) {
     if (o.material.name === 'MAT_Ape_Mouth') { o.material = mouthMat; return; }
     if (o.material.name === 'MAT_Ape_Teeth') { o.material = TEETH_MAT; return; }
     if (o.name === 'SM_ApePlayer_body') flattenBodyNeck(o.geometry);
+    if (/^SM_ApePlayer_hand_[LR]$/.test(o.name)) taperWristCuff(o);
     splitTone(o.geometry);
     let p = o; while (p && !/^SM_ApePlayer_hand_[LR]$/.test(p.name)) p = p.parent;
     if (p) {   // each hand has its own material: its palm and fingers tint while it holds a surface
       o.material = toneMat(APE.fur.color.getHex());
       palms[p.name.slice(-1)] = o;
-    } else o.material = body;
+    } else o.material = o.name === 'SM_ApePlayer_body' ? bodyIn : body;
     if (o.isSkinnedMesh) o.frustumCulled = false;
   });
   // head (and jaw) and mouth, in the head group (origin between the eyes), on the head layer
@@ -3911,7 +3947,7 @@ function stepVoice(dt) {
 function applySettings() {
   settings.volume = Math.round(Math.min(1, Math.max(0, settings.volume)) * 10) / 10;
   settings.brightness = Math.round(Math.min(2, Math.max(0.2, settings.brightness)) * 10) / 10;
-  settings.height = Math.round(Math.min(0.9, Math.max(0.5, Number(settings.height) || 0.68)) * 100) / 100;
+  settings.height = Math.round(Math.min(0.9, Math.max(0.5, Number(settings.height) || HEIGHT_DEFAULT)) * 100) / 100;
   applyHeight();
   fitApeBody();
   listener.setMasterVolume(settings.volume);
@@ -4144,7 +4180,7 @@ function teleport(pos, yaw) {
 const G = {
   NET, scene, camera, renderer, hands, bodies, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, pulse, ripApe, resetDummies, ragNetPose, ragNetApply,
   toneMat, splitTone, furLambert, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
-  skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
+  skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
   makeMirror, makeMapButton, setMap: (n) => setMap(n), lamp,
@@ -4162,7 +4198,10 @@ function loadBaboon() {
   });
   return baboonLoading;
 }
-NET.onGame = (d, from) => baboonGame?.onMessage(d, from);
+// game messages: the lobby boombox's buttons ({ radio }), else the baboon game's
+NET.onGame = (d, from) => (d?.radio ? lobby?.radio?.onNet(d.radio) : baboonGame?.onMessage(d, from));
+NET.radioState = () => lobby?.radio?.netState();   // sent with the room state to someone who joins (net.js)
+NET.onRadio = (r) => lobby?.radio?.onNet(r);
 async function setMap(name) {
   if (name === currentMap || mapBusy) return;
   mapBusy = true;

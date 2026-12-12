@@ -5,7 +5,8 @@
 //     big buttons take you to the playground or Bonegrin's map;
 //   - at the end of the north hall, the cosmetics store: closed for now, a sticky note on its door says
 //     COMING SOON, with barriers and scaffolding in front.
-// Decoration: torches, vines, crates, barrels, skull piles (Shady's model), wanted posters, a log climb
+// Shady's boombox by the south wall plays his music (lobby/boombox.js).
+// Decoration: torches, vines, crates, barrels, skull piles (Shady's model), wanted posters, log stairs
 // to a ledge, jungle plants, a rug, and a placeholder Christmas tree where Shady's tree model will go.
 // The look is the game's own: chunky low-poly shapes, flat Lambert colours, canvas textures, no assets
 // but the skull pile. Every collider is an axis-aligned box like the other maps'. Static pieces are
@@ -14,6 +15,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { buildBoombox } from './boombox.js';
 
 // ---- layout (m) ----
 const LOBBY = { x0: -8, x1: 8, z0: -7, z1: 7, h: 5 };
@@ -144,11 +146,14 @@ export function buildLobby(G) {
   // gaps: { n|s|e|w: [[from, to, height], ...] } along the wall (x for n/s, z for e/w); skip: sides with no wall
   function room(r, floorMat, gaps = {}, skip = []) {
     box2(r.x0, -1, r.z0, r.x1, 0, r.z1, floorMat);
-    box2(r.x0 - T, r.h, r.z0 - T, r.x1 + T, r.h + T, r.z1 + T, MAT.beam);
+    // (a side with no wall: the ceiling and the other walls stop at the room's edge there, so nothing pokes
+    // into the next room or hall: those stubs z-fought with the door frames, Shady's playtest, Dec 12)
+    const ext = (side) => (skip.includes(side) ? 0 : T);
+    box2(r.x0 - ext('w'), r.h, r.z0 - ext('n'), r.x1 + ext('e'), r.h + T, r.z1 + ext('s'), MAT.beam);
     const wall = (side) => {
       if (skip.includes(side)) return;
       const alongX = side === 'n' || side === 's';
-      const a0 = alongX ? r.x0 - T : r.z0 - T, a1 = alongX ? r.x1 + T : r.z1 + T;
+      const a0 = alongX ? r.x0 - ext('w') : r.z0 - ext('n'), a1 = alongX ? r.x1 + ext('e') : r.z1 + ext('s');
       const fixed = { n: [r.z0 - T, r.z0], s: [r.z1, r.z1 + T], w: [r.x0 - T, r.x0], e: [r.x1, r.x1 + T] }[side];
       const seg = (b0, b1, y0, y1) => {
         if (b1 - b0 < 1e-3 || y1 - y0 < 1e-3) return;
@@ -181,8 +186,10 @@ export function buildLobby(G) {
   for (let z = HALL.z0 + 1; z < HALL.z1; z += 2.5) box2(HALL.x0, H - 0.25, z - 0.12, HALL.x1, H, z + 0.12, MAT.woodDark, false);
   for (let x = SIDE.x0 + 1; x < SIDE.x1; x += 2.5) box2(x - 0.12, H - 0.25, SIDE.z0, x + 0.12, H, SIDE.z1, MAT.woodDark, false);
   // wooden door frames where the halls meet the rooms
-  const frameZ = (z, x0, x1, h) => { box2(x0 - 0.18, 0, z - 0.25, x0, h, z + 0.25, MAT.wood, false); box2(x1, 0, z - 0.25, x1 + 0.18, h, z + 0.25, MAT.wood, false); box2(x0 - 0.18, h - 0.2, z - 0.25, x1 + 0.18, h, z + 0.25, MAT.wood, false); };
-  const frameX = (x, z0, z1, h) => { box2(x - 0.25, 0, z0 - 0.18, x + 0.25, h, z0, MAT.wood, false); box2(x - 0.25, 0, z1, x + 0.25, h, z1 + 0.18, MAT.wood, false); box2(x - 0.25, h - 0.2, z0 - 0.18, x + 0.25, h, z1 + 0.18, MAT.wood, false); };
+  // (posts and lintel sit inside the opening and stand 3 cm proud of both wall faces: no face shares a plane with the stone)
+  const FW = 0.14, FD = T / 2 + 0.03;
+  const frameZ = (z, x0, x1, h) => { box2(x0, 0, z - FD, x0 + FW, h, z + FD, MAT.wood); box2(x1 - FW, 0, z - FD, x1, h, z + FD, MAT.wood); box2(x0, h - 0.18, z - FD, x1, h, z + FD, MAT.wood); };
+  const frameX = (x, z0, z1, h) => { box2(x - FD, 0, z0, x + FD, h, z0 + FW, MAT.wood); box2(x - FD, 0, z1 - FW, x + FD, h, z1, MAT.wood); box2(x - FD, h - 0.18, z0, x + FD, h, z1, MAT.wood); };
   frameZ(LOBBY.z0 - T / 2, HALL.x0, HALL.x1, H);
   frameZ(FOYER.z1 + T / 2, HALL.x0, HALL.x1, H);
   frameX(MODE.x1 + T / 2, SIDE.z0, SIDE.z1, H);
@@ -267,29 +274,29 @@ export function buildLobby(G) {
     }
   }
   let vs = 1;
-  for (let x = LOBBY.x0 + 0.7; x < LOBBY.x1; x += 1.1 + R() * 1.4) { vine(x, LOBBY.h, LOBBY.z1 - 0.2, 0.8 + R() * 1.4, vs++); vine(x + 0.4, LOBBY.h, LOBBY.z0 + 0.2, 0.6 + R() * 1.2, vs++); }
+  for (let x = LOBBY.x0 + 0.7; x < LOBBY.x1; x += 1.1 + R() * 1.4) { vine(x, LOBBY.h, LOBBY.z1 - 0.2, 0.8 + R() * 1.4, vs++); const vl = 0.6 + R() * 1.2; if (Math.abs(x + 0.4) > 3.2) vine(x + 0.4, LOBBY.h, LOBBY.z0 + 0.2, vl, vs++); }   // (none over the big sign)
   for (let z = LOBBY.z0 + 0.8; z < LOBBY.z1; z += 1.3 + R() * 1.6) { vine(LOBBY.x0 + 0.2, LOBBY.h, z, 0.7 + R() * 1.3, vs++); vine(LOBBY.x1 - 0.2, LOBBY.h, z + 0.5, 0.7 + R() * 1.3, vs++); }
   for (let z = HALL.z0 + 0.5; z < HALL.z1; z += 1.6 + R()) vine(R() < 0.5 ? HALL.x0 + 0.15 : HALL.x1 - 0.15, H, z, 0.4 + R() * 0.8, vs++);
   for (let x = SIDE.x0 + 0.5; x < SIDE.x1; x += 1.6 + R()) vine(x, H, R() < 0.5 ? SIDE.z0 + 0.15 : SIDE.z1 - 0.15, 0.4 + R() * 0.8, vs++);
   for (let x = MODE.x0 + 0.8; x < MODE.x1; x += 1.4 + R() * 1.4) { vine(x, MODE.h, MODE.z0 + 0.2, 0.8 + R() * 1.5, vs++); vine(x + 0.5, MODE.h, MODE.z1 - 0.2, 0.8 + R() * 1.5, vs++); }
 
   // ---- props ----
-  function crate(x, z, s = 0.7, y = 0, ry = 0) {
-    put(uvWorld(new THREE.BoxGeometry(s, s, s), s), MAT.crate, x, y + s / 2, z, ry);
-    const hw = s * 0.5 * (Math.abs(Math.cos(ry)) + Math.abs(Math.sin(ry)));
-    collide(x - hw, y, z - hw, x + hw, y + s, z + hw);
+  // Colliders follow each prop's shape (Shady, Dec 12: they were too big): crates stand square to the walls
+  // (a turned crate's box was bigger than the crate), round things get a cross of two boxes inside the circle.
+  function crate(x, z, s = 0.7, y = 0) {
+    put(uvWorld(new THREE.BoxGeometry(s, s, s), s), MAT.crate, x, y + s / 2, z);
+    collide(x - s / 2, y, z - s / 2, x + s / 2, y + s, z + s / 2);
+  }
+  function round(x, z, r, y0, y1) {   // a cylinder as two crossed boxes (their corners stay inside it)
+    const a = r * 0.92, b = r * 0.4;
+    collide(x - a, y0, z - b, x + a, y1, z + b);
+    collide(x - b, y0, z - a, x + b, y1, z + a);
+    collide(x - r * 0.7, y0, z - r * 0.7, x + r * 0.7, y1, z + r * 0.7);
   }
   function barrel(x, z, y = 0) {
     put(new THREE.CylinderGeometry(0.3, 0.3, 0.85, 10), MAT.wood, x, y + 0.425, z);
     for (const hy of [0.15, 0.7]) put(new THREE.CylinderGeometry(0.31, 0.31, 0.05, 10), MAT.iron, x, y + hy, z);
-    collide(x - 0.3, y, z - 0.3, x + 0.3, y + 0.85, z + 0.3);
-  }
-  function rock(x, z, s, seed) {
-    const g = new THREE.DodecahedronGeometry(s, 0), r = seeded(seed), p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (0.85 + r() * 0.3), p.getY(i) * (0.6 + r() * 0.2), p.getZ(i) * (0.85 + r() * 0.3));
-    g.computeVertexNormals();
-    put(g, MAT.rock, x, s * 0.4, z, r() * 6);
-    collide(x - s * 0.8, 0, z - s * 0.8, x + s * 0.8, s * 0.9, z + s * 0.8);
+    round(x, z, 0.3, y, y + 0.85);
   }
   function plant(x, z, s = 1, seed = 1) {   // a jungle plant in a clay pot
     const r = seeded(seed);
@@ -297,7 +304,7 @@ export function buildLobby(G) {
     put(new THREE.CylinderGeometry(0.3 * s, 0.3 * s, 0.07 * s, 8), MAT.pot, x, 0.45 * s, z);
     const blade = new THREE.ConeGeometry(0.12, 1, 4).scale(1, 1, 0.25).translate(0, 0.5, 0);
     for (let i = 0; i < 9; i++) put(blade, i % 2 ? MAT.leaf : MAT.leafDark, x, 0.42 * s, z, (i / 9) * Math.PI * 2 + r(), 0.35 + r() * 0.5, 0, s * (0.8 + r() * 0.6));
-    collide(x - 0.28 * s, 0, z - 0.28 * s, x + 0.28 * s, 0.48 * s, z + 0.28 * s);
+    round(x, z, 0.26 * s, 0, 0.48 * s);   // the pot (the leaves are soft)
   }
   const boneGeo = new THREE.CapsuleGeometry(0.025, 0.28, 2, 6), skullGeo = new THREE.SphereGeometry(0.09, 7, 5);
   function bones(x, z, n, seed) {
@@ -324,30 +331,39 @@ export function buildLobby(G) {
   poster(-3.3, 1.8, LOBBY.z0 + 0.02, FACE.south, 'BONEGRIN', 'DEAD OR DEAD', 7);
   poster(3.3, 1.8, LOBBY.z0 + 0.02, FACE.south, 'BONEGRIN', 'DO NOT FEED', 19);
   plant(-2.2, LOBBY.z0 + 0.55, 1.1, 3); plant(2.2, LOBBY.z0 + 0.55, 1.1, 5);
-  crate(-6.9, -6.2, 0.75); crate(-6.1, -6.25, 0.6, 0, 0.3); crate(-6.85, -6.15, 0.55, 0.75, 0.6); barrel(-5.2, -6.35);
-  rock(-4.4, -6.3, 0.35, 11);
+  crate(-6.9, -6.2, 0.75); crate(-6.1, -6.25, 0.6); crate(-6.85, -6.15, 0.55, 0.75); barrel(-5.2, -6.35);
   // skull piles: north-east corner of the lobby and in the mode room next to Bonegrin's button
-  const piles = [{ x: 6.6, z: -5.7, s: 1.5, ry: 0.6 }, { x: -22.8, z: -18.9, s: 1.4, ry: 2.2 }];
-  for (const p of piles) collide(p.x - 0.54 * p.s, 0, p.z - 0.54 * p.s, p.x + 0.54 * p.s, Math.min(0.36 * p.s, 0.66), p.z + 0.54 * p.s);
+  // (turned in quarter turns so a box can follow them; the box takes the model's own size once it loads)
+  const piles = [{ x: 6.6, z: -5.7, s: 1.5, ry: Math.PI / 2 }, { x: -22.8, z: -18.9, s: 1.4, ry: Math.PI }];
+  for (const p of piles) { p.col = { min: new THREE.Vector3(p.x - 0.3 * p.s, 0, p.z - 0.3 * p.s), max: new THREE.Vector3(p.x + 0.3 * p.s, 0.3 * p.s, p.z + 0.3 * p.s) }; colliders.push(p.col); }
   bones(5.6, -6.1, 8, 31); bones(7.2, -4.6, 6, 37);
   // the round rug in the middle
   const rug = new THREE.Mesh(new THREE.CircleGeometry(2.4, 40), new THREE.MeshLambertMaterial({ map: TEX.rug, transparent: true }));
   rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.006, 0.3); group.add(rug);
 
-  // south-west corner: a stack of logs to climb up to a plank ledge
+  // south-west corner: log stairs up to a plank ledge. The ledge is 40 cm thick, so a jump from under it
+  // can't pop you through to the top (Shady: "the ceiling of the plank platform has no collision")
   const LEDGE = { x0: LOBBY.x0, x1: LOBBY.x0 + 3.6, z0: LOBBY.z1 - 2.2, z1: LOBBY.z1, y: 2.4 };
-  box2(LEDGE.x0, LEDGE.y - 0.14, LEDGE.z0, LEDGE.x1, LEDGE.y, LEDGE.z1, MAT.wood);
-  for (let x = LEDGE.x0 + 0.1; x < LEDGE.x1; x += 0.24) box2(x, LEDGE.y, LEDGE.z0, x + 0.03, LEDGE.y + 0.004, LEDGE.z1, MAT.woodDark, false);
-  for (const x of [LEDGE.x1 - 0.12]) for (const z of [LEDGE.z0 + 0.12]) box(x, LEDGE.y / 2, z, 0.18, LEDGE.y, 0.18, MAT.woodDark);
-  box2(LEDGE.x0, LEDGE.y, LEDGE.z0 - 0.04, LEDGE.x1, LEDGE.y + 0.5, LEDGE.z0, MAT.wood, false);   // a low rail on its edge
-  for (const [i, y] of [[0, 0.22], [1, 0.75], [2, 1.3], [3, 1.85]].map(([i, y]) => [i, y])) {   // logs along x, each further from the ledge corner
-    const r = 0.22, len = 2.2 - i * 0.25, cx = LEDGE.x1 + 0.6 + (3 - i) * 0.0, cz = LEDGE.z0 - 0.35 - (3 - i) * 0.55;
-    put(new THREE.CylinderGeometry(r, r, len, 9), MAT.bark, cx - len / 2 + 0.6, y, cz, 0, 0, Math.PI / 2);
-    put(new THREE.CircleGeometry(r * 0.92, 9), MAT.wood, cx + 0.6 + 0.001, y, cz, Math.PI / 2);
-    collide(cx - len + 0.6, y - r, cz - r, cx + 0.6, y + r, cz + r);
-    if (i < 3) box(cx + 0.35, y / 2, cz, 0.16, y, 0.16, MAT.woodDark);   // a post under each log's end
+  box2(LEDGE.x0, LEDGE.y - 0.4, LEDGE.z0, LEDGE.x1, LEDGE.y, LEDGE.z1, MAT.wood);
+  box2(LEDGE.x0, LEDGE.y - 0.4, LEDGE.z0 - 0.02, LEDGE.x1, LEDGE.y - 0.3, LEDGE.z0, MAT.woodDark, false);   // a dark beam along its edge
+  for (let x = LEDGE.x0 + 0.1; x < LEDGE.x1; x += 0.24) box2(x, LEDGE.y, LEDGE.z0, x + 0.03, LEDGE.y + 0.012, LEDGE.z1, MAT.woodDark, false);
+  box(LEDGE.x1 - 0.12, (LEDGE.y - 0.4) / 2, LEDGE.z0 + 0.12, 0.18, LEDGE.y - 0.4, 0.18, MAT.woodDark);   // its corner post
+  // the stairs: six steps, each a block of planks with a log half sunk into its front edge. Each block
+  // stands against the next and the top one against the ledge, so they climb all the way up as one staircase
+  const STAIR = { x0: LEDGE.x1 - 2.1, x1: LEDGE.x1 - 0.25, n: 6, run: 0.42 };
+  const rise = LEDGE.y / STAIR.n, logR = 0.13, len = STAIR.x1 - STAIR.x0;
+  for (let i = 0; i < STAIR.n; i++) {
+    const top = (i + 1) * rise, zf = LEDGE.z0 - (STAIR.n - i) * STAIR.run;   // the log's front at zf
+    const z0 = zf + logR, z1 = i === STAIR.n - 1 ? LEDGE.z0 : z0 + STAIR.run;   // the block: from the log's middle back to the next block
+    box2(STAIR.x0, 0, z0, STAIR.x1, top, z1, MAT.wood);
+    box2(STAIR.x0 - 0.05, 0, z0, STAIR.x0, top - 0.04, z1, MAT.woodDark, false);   // dark side boards
+    box2(STAIR.x1, 0, z0, STAIR.x1 + 0.05, top - 0.04, z1, MAT.woodDark, false);
+    put(new THREE.CylinderGeometry(logR, logR, len + 0.06, 9), MAT.bark, (STAIR.x0 + STAIR.x1) / 2, top - logR, z0, 0, 0, Math.PI / 2);
+    for (const [x, ry] of [[STAIR.x0 - 0.036, -Math.PI / 2], [STAIR.x1 + 0.036, Math.PI / 2]]) put(new THREE.CircleGeometry(logR * 0.85, 9), MAT.wood, x, top - logR, z0, ry);   // end grain
+    collide(STAIR.x0, top - 2 * logR, zf, STAIR.x1, top, z0);   // the log's front half
   }
-  barrel(LEDGE.x0 + 0.5, LEDGE.z1 - 0.5, LEDGE.y); crate(LEDGE.x0 + 1.3, LEDGE.z1 - 0.45, 0.55, LEDGE.y, 0.4);
+  box2(LEDGE.x0, LEDGE.y, LEDGE.z0 - 0.04, STAIR.x0, LEDGE.y + 0.5, LEDGE.z0, MAT.wood);   // a low rail on the ledge edge, beside the stairs
+  barrel(LEDGE.x0 + 0.5, LEDGE.z1 - 0.5, LEDGE.y); crate(LEDGE.x0 + 1.3, LEDGE.z1 - 0.45, 0.55, LEDGE.y);
 
   // south-east corner: the Christmas tree (a placeholder until Shady's model) with presents
   const TREE = new THREE.Vector3(LOBBY.x1 - 1.6, 0, LOBBY.z1 - 1.6);
@@ -369,7 +385,9 @@ export function buildLobby(G) {
       add(new THREE.BoxGeometry(s * 1.02, s * 0.82, s * 0.18), MAT.gold, x, s * 0.4, z);
     }
   }
-  collide(TREE.x - 0.45, 0, TREE.z - 0.45, TREE.x + 0.45, 3.1, TREE.z + 0.45);
+  // the tree's collider: the pot, then a box inside each layer of branches, narrower as it goes up
+  round(TREE.x, TREE.z, 0.4, 0, 0.55);
+  for (const [r, y0, y1] of [[0.72, 0.55, 1.15], [0.55, 1.15, 1.75], [0.4, 1.75, 2.35], [0.24, 2.35, 2.9]]) round(TREE.x, TREE.z, r, y0, y1);
   // swap in Shady's tree model when he has it: G.lobby.setTree(gltfScene) (scaled to about 3.3 m tall)
   function setTree(obj) {
     treeParts.visible = false;
@@ -415,7 +433,7 @@ export function buildLobby(G) {
     buckets.push({ g, paint, color, ripple: 0, cool: 0 });
   });
   // the mirror next to it (a Reflector, from index.html, with your head shown in it)
-  G.makeMirror?.(group, new THREE.Vector3(LOBBY.x1 - 0.08, 1.3, 1.4), FACE.west, 1.6, 2.3);
+  G.makeMirror?.(group, new THREE.Vector3(LOBBY.x1 - 0.1, 1.3, 1.4), FACE.west, 1.6, 2.3);   // 2 cm in front of its frame (it z-fought with it)
   box2(LOBBY.x1 - 0.08, 0.1, 0.5, LOBBY.x1, 2.55, 2.3, MAT.woodDark, false);
   place(sign([{ text: 'LOOKING GOOD', size: 46 }], 1.2, 0.24), LOBBY.x1 - 0.07, 2.66, 1.4, FACE.west);
   const dyeLabel = sign([{ text: 'YOUR COAT: BLUE', size: 52 }], 1.8, 0.3, { bg: '#2a1a0e' });
@@ -430,6 +448,11 @@ export function buildLobby(G) {
     dyeLabel.material.map.needsUpdate = true;
   }
   drawDyeLabel(G.myColor);
+
+  // ---- Shady's boombox (south wall, behind you at spawn): his music, PAUSE / PLAY / NEXT buttons on its top ----
+  const radioSign = place(sign([], 1.8, 0.55, { flat: true, bg: '#1a120c' }), 0.5, 1.25, LOBBY.z1 - 0.02, FACE.north);
+  box2(0.5 - 0.96, 1.25 - 0.33, LOBBY.z1 - 0.018, 0.5 + 0.96, 1.25 + 0.33, LOBBY.z1, MAT.woodDark, false);   // its frame
+  const radio = buildBoombox(G, { parent: group, colliders, pos: new THREE.Vector3(0.5, 0, LOBBY.z1 - 0.25), yaw: FACE.north, sign: radioSign });
 
   // ---- the leaderboard (west wall, over the computer): every ape in this lobby ----
   const BOARD_W = 3.2, BOARD_H = 1.75;   // 819 x 448 px: two columns of six apes
@@ -491,8 +514,8 @@ export function buildLobby(G) {
   }
   place(sign([{ text: 'NEW MODE', size: 84, color: '#a8a8a8' }, { text: 'COMING SOON', size: 36, color: '#e8b81c' }], 2.3, 0.75), MODE.x0 + 0.03, 2.75, -16.8, FACE.east);
   bones(-22.6, -17.2, 10, 41); bones(-20.5, -19.2, 6, 43);
-  crate(-13, -19.3, 0.7, 0, 0.2); crate(-13.8, -19.35, 0.55); barrel(-13.1, -8.7);
-  plant(-12.7, -10.8, 1.0, 9); plant(-12.7, -17.2, 1.0, 13); rock(-18, -8.6, 0.4, 17); rock(-23.4, -8.7, 0.3, 19);
+  crate(-13, -19.3, 0.7); crate(-13.8, -19.35, 0.55); barrel(-13.1, -8.7);
+  plant(-12.7, -10.8, 1.0, 9); plant(-12.7, -17.2, 1.0, 13);
   poster(-17, 1.9, MODE.z0 + 0.02, FACE.south, 'BONEGRIN', 'SEEN IN THE WOODS', 23);
   const rug2 = new THREE.Mesh(new THREE.CircleGeometry(2.0, 40), rug.material);
   rug2.rotation.x = -Math.PI / 2; rug2.position.set(-17.5, 0.006, -14); group.add(rug2);
@@ -522,10 +545,10 @@ export function buildLobby(G) {
     const at = (lx, ly, lz) => new THREE.Vector3(lx, ly, lz).applyMatrix4(o.matrix);
     for (const y of [0.55, 0.9]) { const p = at(0, y, 0); put(uvWorld(new THREE.BoxGeometry(1.5, 0.14, 0.04), 0.5), MAT.stripes, p.x, p.y, p.z, ry); }
     for (const lx of [-0.65, 0.65]) for (const s of [-1, 1]) { const p = at(lx, 0.47, s * 0.12); put(new THREE.BoxGeometry(0.05, 0.98, 0.05), MAT.white, p.x, p.y, p.z, ry, s * 0.25); }
-    const hw = 0.75 * Math.abs(Math.cos(ry)) + 0.2 * Math.abs(Math.sin(ry)), hd = 0.75 * Math.abs(Math.sin(ry)) + 0.2 * Math.abs(Math.cos(ry));
-    collide(x - hw, 0, z - hd, x + hw, 0.97, z + hd);
+    collide(x - 0.75, 0.48, z - 0.04, x + 0.75, 0.97, z + 0.04);   // the two rails
+    for (const lx of [-0.65, 0.65]) collide(x + lx - 0.04, 0, z - 0.2, x + lx + 0.04, 0.5, z + 0.2);   // the splayed legs
   }
-  barrier(-1.1, FOYER.z0 + 1.6, 0.12); barrier(1.15, FOYER.z0 + 1.7, -0.15);
+  barrier(-1.1, FOYER.z0 + 1.6, 0); barrier(1.15, FOYER.z0 + 1.7, 0);
   for (const [x, z] of [[-2.4, -24.0], [2.5, -24.2], [0.05, -23.2], [-3.6, -22.0]]) {
     put(new THREE.ConeGeometry(0.15, 0.5, 8), MAT.cone, x, 0.29, z);
     put(new THREE.CylinderGeometry(0.11, 0.12, 0.06, 8), MAT.white, x, 0.3, z);
@@ -535,7 +558,8 @@ export function buildLobby(G) {
   const scaf = { x0: -4.6, x1: -1.6, z0: FOYER.z0 + 0.05, z1: FOYER.z0 + 1.15 };
   for (const x of [scaf.x0, (scaf.x0 + scaf.x1) / 2, scaf.x1]) for (const z of [scaf.z0 + 0.05, scaf.z1]) box(x, 1.9, z, 0.06, 3.8, 0.06, MAT.scaffold, false);
   for (const y of [1.3, 2.6]) {
-    box2(scaf.x0, y - 0.06, scaf.z0, scaf.x1, y, scaf.z1, MAT.wood);   // decks you can stand on
+    box2(scaf.x0, y - 0.1, scaf.z0, scaf.x1, y, scaf.z1, MAT.wood, false);   // decks you can stand on
+    collide(scaf.x0, y - 0.3, scaf.z0, scaf.x1, y, scaf.z1);   // (thicker than they look, so you can't jump up through one)
     box2(scaf.x0, y + 0.95, scaf.z1 - 0.03, scaf.x1, y + 1.0, scaf.z1 + 0.03, MAT.scaffold, false);   // guard rail
   }
   for (const y of [0.3, 0.75]) box2(scaf.x0, y, scaf.z1 - 0.03, scaf.x1, y + 0.05, scaf.z1 + 0.03, MAT.scaffold, false);
@@ -544,7 +568,7 @@ export function buildLobby(G) {
   for (const x of [scaf.x1 + 0.1, scaf.x1 + 0.6]) box2(x - 0.03, 0, scaf.z1 + 0.04, x + 0.03, 2.7, scaf.z1 + 0.11, MAT.wood, false);
   collide(scaf.x1 + 0.07, 0, scaf.z1 + 0.04, scaf.x1 + 0.63, 2.7, scaf.z1 + 0.12);   // the ladder: climb it like a wall
   // a paint tin and planks on the scaffold, a tarp-covered pile on the other side
-  crate(3.6, FOYER.z0 + 0.6, 0.7, 0, 0.15); crate(3.9, FOYER.z0 + 1.45, 0.5, 0, 0.5); crate(3.6, FOYER.z0 + 0.6, 0.5, 0.7, 0.4);
+  crate(3.6, FOYER.z0 + 0.6, 0.7); crate(3.9, FOYER.z0 + 1.45, 0.5); crate(3.6, FOYER.z0 + 0.6, 0.5, 0.7);
   for (let i = 0; i < 4; i++) put(new THREE.BoxGeometry(2.2, 0.04, 0.22), MAT.wood, 2.7, 0.02 + i * 0.045, FOYER.z1 - 0.8 - i * 0.03, 0.2 + i * 0.05);
   place(sign([{ text: 'UNDER', size: 60, color: '#1c1c1c' }, { text: 'CONSTRUCTION', size: 46, color: '#1c1c1c' }], 1.5, 0.5, { bg: '#e8b81c' }), 0, 0.74, FOYER.z0 + 1.68, FACE.south).rotation.z = 0.04;
 
@@ -581,7 +605,13 @@ export function buildLobby(G) {
     const near = gltf.scene.getObjectByName('SkullPile');
     if (!near) return;
     const mat = new THREE.MeshLambertMaterial({ map: near.material.map, normalMap: near.material.normalMap });
-    for (const p of piles) { const m = new THREE.Mesh(near.geometry, mat); m.position.set(p.x, 0, p.z); m.rotation.y = p.ry; m.scale.setScalar(p.s); group.add(m); }
+    for (const p of piles) {
+      const m = new THREE.Mesh(near.geometry, mat); m.position.set(p.x, 0, p.z); m.rotation.y = p.ry; m.scale.setScalar(p.s); group.add(m);
+      m.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(m), c = b.getCenter(new THREE.Vector3()), sz = b.getSize(new THREE.Vector3());
+      // a mound: the box covers its middle 80% and two thirds of its height (the top is loose skulls)
+      p.col.min.set(c.x - sz.x * 0.4, 0, c.z - sz.z * 0.4); p.col.max.set(c.x + sz.x * 0.4, b.max.y * 0.66, c.z + sz.z * 0.4);
+    }
   }).catch((e) => console.warn('lobby skull piles failed to load', e));
 
   // ---- each frame: flames, the dye buckets, the board ----
@@ -624,6 +654,7 @@ export function buildLobby(G) {
     }
     boardT += dt;
     if (boardT > 0.5) { boardT = 0; drawBoard(); }
+    radio.step(dt);
   }
   // desktop page: click a bucket
   const ray = new THREE.Raycaster();
@@ -639,10 +670,11 @@ export function buildLobby(G) {
     group.visible = on;
     for (const l of extraLights) l.intensity = on ? 22 * brightness : 0;
     lampBase = 0;
+    radio.setActive(on);
   }
 
   return {
-    group, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, setTree, buckets, dip, drawBoard,
+    group, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, setTree, buckets, dip, drawBoard, radio,
     terminal: { pos: new THREE.Vector3(LOBBY.x0 + 0.75, 0, -1.0), yaw: Math.PI / 2 },   // its front faces east, into the room
     env: { background: 0x0c0a08, fog: [10, 48], hemi: 1.15, hemiColors: [0xd8c8b0, 0x3a2a1c], lamp: 30, lampPos: new THREE.Vector3(0, LOBBY.h - 0.9, 0) },
     rooms: { LOBBY, HALL, SIDE, MODE, FOYER },
