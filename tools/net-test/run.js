@@ -334,15 +334,18 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   ok(await B.evaluate(() => window.__net.G.NET.lookSeed) === 4 && await jointState(B) === await jointState(A), 'reset shared');
 
   // ---------- the baboon map: A and B (room 42) go there together, C goes alone ----------
-  for (const p of [A, B, C]) await p.evaluate(async () => { window.__netSendAlways = true; await window.__proto.setMap('baboon'); });
+  // C first: A and B's game clock starts once both are in, and a slow map load on C after that could let the wheel finish before we look
+  for (const p of [C, A, B]) await p.evaluate(async () => { window.__netSendAlways = true; await window.__proto.setMap('baboon'); });
   await sleep(1000);
   const live = [...rooms].filter(([, r]) => r.members.size).map(([n, r]) => `${n}:${r.members.size}`).join(' ');
   console.log('  rooms', live);
   ok(rooms.get('baboon-code-42')?.members.size === 2 && rooms.get('baboon-public-1')?.members.size === 1 && !rooms.get('ape-code-42')?.members.size, 'baboon map rooms: A and B keep code 42, C alone in a public one');
   const gs = (p) => p.evaluate(() => { const g = window.__proto.baboon; return { ph: g.game.ph, pick: g.game.pick, order: g.game.order, dead: [...g.game.dead], me: window.__net.net.myNr, baboon: g.iAmBaboon, iDied: g.dead, rip: window.__proto.HOOKS.canRip(), map: window.__proto.currentMap }; });
   ok((await gs(C)).ph === 'solo' && await C.evaluate(() => window.__proto.baboon.ai.m.root.visible), 'C alone: the computer baboon hunts');
-  const w0 = await gs(A);
-  ok(['wait', 'spin'].includes(w0.ph) && !w0.rip && !(await gs(B)).rip, 'A and B: the game starts (wait, then the wheel), nobody can rip yet');
+  // the master starts the wait once it sees both apes in the room; on a busy machine that can take a few seconds
+  await A.waitForFunction(() => ['wait', 'spin'].includes(window.__proto.baboon.game.ph), null, { timeout: 12000 }).catch(() => {});
+  const w0 = await gs(A), w0b = await gs(B);
+  ok(['wait', 'spin'].includes(w0.ph) && !w0.rip && !w0b.rip, 'A and B: the game starts (wait, then the wheel), nobody can rip yet' + (['wait', 'spin'].includes(w0.ph) ? '' : ` (A ${w0.ph}, B ${w0b.ph}, rip ${w0.rip}/${w0b.rip})`));
   await A.waitForFunction(() => window.__proto.baboon.game.ph === 'spin', null, { timeout: 9000 });
   await sleep(400);
   const sA = await gs(A), sB = await gs(B);
