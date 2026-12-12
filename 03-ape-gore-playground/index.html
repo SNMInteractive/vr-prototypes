@@ -38,7 +38,7 @@
   Values are kept in the page URL (e.g. <code>?preset=floaty&amp;gravity=7</code>), so reload or bookmark to keep them.
   <label style="display:block;margin-top:6px"><input type="checkbox" id="goreLow"> Reduced gore (also on the watch, or <code>?gore=low</code>)</label>
   Gore test scene: <a href="?scene=goretest" style="color:#ffa531">?scene=goretest</a> (one torn limb end and one body wound).<br>
-  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape (restyled with our eyes, hands and tuft), Bonegrin (the monster), flashlight and skull pile models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>).</small>
+  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (restyled with our eyes, hands and tuft), Bonegrin (the monster), flashlight and skull pile models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>).</small>
   <div id="tune"></div>
 </div>
 <script type="module">
@@ -1388,7 +1388,8 @@ function spawnTestScene() {
   const d = spawnApe(0.5, 0, 0.95);
   d.obj.updateMatrixWorld(true);
   const chest = d.pieces.find((p) => p.name === 'torso_L');   // the ape's left = +x in dummy space
-  const ray = new THREE.Raycaster(d.obj.localToWorld(new THREE.Vector3(0.07, 0.56 - APE_KIT.com.y, 0.6)), new THREE.Vector3(0, 0, -1).transformDirection(d.obj.matrixWorld));
+  const chestY = chest.kit.center.y + 0.6 * (chest.kit.caps.find((c) => c.joint === 'neck').origin.y - chest.kit.center.y);   // up the chest, below the neck
+  const ray = new THREE.Raycaster(d.obj.localToWorld(new THREE.Vector3(0.07, chestY - APE_KIT.com.y, 0.6)), new THREE.Vector3(0, 0, -1).transformDirection(d.obj.matrixWorld));
   const hit = ray.intersectObjects(chest.node.children, false)[0];
   if (hit) {
     const n = hit.face.normal.clone();
@@ -1943,8 +1944,9 @@ function stretchJoint(b, pull) {
 }
 
 // ---------- Ape dummies from the Blender model ----------
-// One seamless ape (assets/ape-dummy.glb) cut into ten parts: head and torso halves, upper arms, forearms
-// and hands. assets/ape-dummy.json has each part's cut faces (outline, holes, bones) and the joints;
+// Shady's own ape (assets/ape-dummy.glb, made with Tripo; tools/blender/build_dummy_shady.py, so the dummies
+// and the torn bodies of players look like the player) cut into ten parts: head and torso halves, upper arms,
+// forearms and hands. assets/ape-dummy.json has each part's cut faces (outline, holes, bones) and the joints;
 // assets/ape-organs.glb has the organs (Z-Anatomy, CC BY-SA 4.0: see assets/LICENSE-organs.md).
 // Built by tools/blender. Two grips on two different parts, then pull: the joint between them tears
 // (grab a hand and the body: the hand comes off). Torso half + torso half splits it down the middle.
@@ -2148,7 +2150,7 @@ function prepareApeKit(bodyScene, organScene, info) {
   for (const name of Object.keys(info.pieces)) {
     const pj = info.pieces[name];
     pieces[name] = { name, kind: name.split('_')[0], side: name.slice(-1), center: flipV(pj.center), meshes: [], eyes: [], organs: [],
-      caps: pj.caps.map((c) => ({ joint: c.joint, origin: flipV(c.origin), u: flipV(c.u), v: flipV(c.v), n: flipV(c.n),
+      caps: pj.caps.map((c) => ({ joint: c.joint, origin: flipV(c.origin), pivot: c.pivot ? flipV(c.pivot) : null, u: flipV(c.u), v: flipV(c.v), n: flipV(c.n),
         outline: c.outline.map(([x, y]) => new THREE.Vector2(x, y)), holes: c.holes.map((h) => h.map(([x, y]) => new THREE.Vector2(x, y))),
         bones: c.bones, ring: c.ring })) };
   }
@@ -2296,6 +2298,9 @@ function spawnApe(x, y, z, id = 0, opts = {}) {
 // and a torn-off piece keeps its own joints.
 // To sync (multiplayer): ragState(b) / setRagState(b, a): 13 floats per link (x, q, v, w), links in a
 // fixed order (by their first part's name), so every client lays them out the same way.
+// how much of its bounding box each part fills (mass): the big round cartoon head much less than the rest,
+// so a body held up by one hand hangs head up, below the shoulder
+const RAG_FILL = { head: 0.3 };
 const RAG = { sub: 8, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, holdK: 4000, holdDamp: 12, density: 450 };
 const RAG_LIMITS = {   // radians
   neck: { swing: 0.45, twist: 0.6 },
@@ -2423,7 +2428,7 @@ function buildRag(b, prev = null) {
     // mass and inertia from the parts' boxes
     let mass = 0;
     const cm = new THREE.Vector3(), size = new THREE.Vector3();
-    const pm = parts.map((p) => { p.kit.box.getSize(size); const m = size.x * size.y * size.z * RAG.density * 0.55; mass += m; cm.addScaledVector(p.kit.center, m); return m; });
+    const pm = parts.map((p) => { p.kit.box.getSize(size); const m = size.x * size.y * size.z * RAG.density * (RAG_FILL[p.kind] ?? 0.55); mass += m; cm.addScaledVector(p.kit.center, m); return m; });
     cm.divideScalar(mass);
     const I = new THREE.Vector3();
     parts.forEach((p, i) => {
@@ -2444,7 +2449,8 @@ function buildRag(b, prev = null) {
   for (const L of links) for (const pc of L.parts) linkByPiece.set(pc.piece, L);
   // joints between links (both necks join the same two links: one joint between them)
   const joints = [];
-  const capAt = (p, kind) => p.kit.caps.find((c) => c.joint === kind)?.origin;
+  // where the joint turns: the cap's pivot (the joint itself, when the cut is off it, as at the shoulder) or its middle
+  const capAt = (p, kind) => { const c = p.kit.caps.find((c_) => c_.joint === kind); return c && (c.pivot ?? c.origin); };
   for (const j of b.ape.joints) {
     if (!j.intact || j.kind === 'mid' || !pieces.includes(j.a) || !pieces.includes(j.b)) continue;
     const A = linkByPiece.get(j.a), B = linkByPiece.get(j.b);

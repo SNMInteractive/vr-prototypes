@@ -7,6 +7,8 @@ cut into rippable pieces: head and torso (each split down the middle), and on ea
 arm, forearm and hand. Every cut is planar; the cut outlines go to the .json so the game can close
 them with its layered flesh caps.
 Naming follows the repo's Blender skills: SM_ for meshes, MAT_ for materials.
+The game's dummy is now made from Shady's model by build_dummy_shady.py (which uses make_caps, add_eyes and
+the helpers here); running this script overwrites it with this SDF ape.
 """
 import bpy, bmesh, sys, os, json, math, time
 import numpy as np
@@ -233,8 +235,12 @@ def build_dummy():
     meta['arms'] = {('L' if s < 0 else 'R'): {k: ape.arms[s][k].tolist() for k in ('shoulder', 'elbow', 'wrist')} for s in (-1, 1)}
     return objs, meta, ape
 
-def make_caps(ape, J):
-    """Cut faces as 2D polygons (outline + holes) in each cut plane, for each piece on each side of it."""
+def make_caps(ape, J, section=None, mid_p=(0.0, 0.0, 0.55), brain_center=None, centroid_bones=False, cavity_inset=0.045):
+    """Cut faces as 2D polygons (outline + holes) in each cut plane, for each piece on each side of it.
+    section(p, u, v, half): the body's inside in that plane, in its (u, v) coordinates (default: from the SDF;
+    build_dummy_shady.py passes the mesh's). mid_p: a point near the middle of the body on the x = 0 plane.
+    centroid_bones: put the bones in the middle of each section (default: at the joint's point).
+    cavity_inset: how far inside the torso's outline its cavity (the organs' opening) starts."""
     from skimage import measure
     from shapely.geometry import Polygon, Point, box
     from shapely.ops import unary_union
@@ -243,7 +249,7 @@ def make_caps(ape, J):
         u = np.asarray(up_hint, float); u = u - n * (u @ n); u /= np.linalg.norm(u)
         v = np.cross(n, u)
         return u, v, n
-    def section(p, u, v, half=0.7, step=0.002):
+    def sdf_section(p, u, v, half=0.7, step=0.002):
         us = np.arange(-half, half + step, step)
         U, V = np.meshgrid(us, us, indexing='ij')
         P = p + U.reshape(-1, 1) * u + V.reshape(-1, 1) * v
@@ -287,21 +293,22 @@ def make_caps(ape, J):
                             outline=[list(map(float, xy)) for xy in np.array(poly.exterior.coords)[:-1]], holes=holes,
                             bones=[list(map(float, b)) for b in bones], ring=ring))
         return out
+    section = section or sdf_section
     caps = []
     nk = J['neck']
     # middle line: torso and head halves; the torso is hollow (organs sit in the cavity), the head has a skull cavity
     for side, sx in (('L', -1), ('R', 1)):
         n = np.array([-sx, 0.0, 0.0])          # each half's cut faces the other half
         u, v, n = basis(n, (0, 0, 1))
-        p = np.array([0.0, 0.0, 0.55])   # centre of the sampling square (the plane itself is x = 0)
+        p = np.array(mid_p, float)   # centre of the sampling square (the plane itself is x = 0)
         S = section(p, u, v)
         below = halfplane(p, u, v, nk['p'], nk['n'])
         above = halfplane(p, u, v, nk['p'], -nk['n'])
-        hc = ape.brain['center']
+        hc = np.asarray(brain_center if brain_center is not None else ape.brain['center'], float)
         cu, cv = (hc - p) @ u, (hc - p) @ v
         skull = Point(cu, cv).buffer(0.125)   # the game refits this opening round the brain
         caps += emit(f'torso_{side}', 'mid', p, u, v, n, S.intersection(below),
-                     holes_inset=lambda poly: poly.buffer(-0.045).intersection(halfplane(p, u, v, nk['p'] - nk['n'] * 0.02, nk['n'])))
+                     holes_inset=lambda poly: poly.buffer(-cavity_inset).intersection(halfplane(p, u, v, nk['p'] - nk['n'] * 0.02, nk['n'])))
         caps += emit(f'head_{side}', 'mid', p, u, v, n, S.intersection(above),
                      holes_inset=lambda poly: poly.buffer(-0.018).intersection(skull), ring=True)
     # neck: head halves face down, torso halves face up
@@ -312,6 +319,10 @@ def make_caps(ape, J):
             S = section(p, u, v, half=0.25).intersection(Point(0, 0).buffer(nk['r']))
             S = S.intersection(halfplane(p, u, v, np.zeros(3), np.array([-sx, 0, 0.0])))   # keep this side (x * sx > 0)
             spine = (np.array([0, -0.035, 0]) @ u, np.array([0, -0.035, 0]) @ v)
+            if centroid_bones and not S.is_empty:   # 3.5 cm behind the middle of the neck (the half's straight edge)
+                full = section(p, u, v, half=0.25).intersection(Point(0, 0).buffer(nk['r']))
+                c = full.centroid if not full.is_empty else Point(0, 0)
+                spine = (c.x + spine[0], c.y + spine[1])
             caps += emit(piece, 'neck', p, u, v, n, S, bones=[(spine[0], spine[1], 0.022, 0.02)])
     # arm joints: the distal piece's cap faces back toward the body, the proximal piece's faces out
     chain = {'shoulder': ('torso', 'upperarm'), 'elbow': ('upperarm', 'forearm'), 'wrist': ('forearm', 'hand')}
@@ -323,7 +334,8 @@ def make_caps(ape, J):
                 S = section(j['p'], u, v, half=0.2).intersection(Point(0, 0).buffer(j['r']))
                 best = max(polys(S), key=lambda g: -g.distance(Point(0, 0))) if polys(S) else S
                 r = np.sqrt(best.area / np.pi) if not best.is_empty else 0.03
-                caps += emit(piece, jn, j['p'], u, v, n, best, bones=[(0.0, 0.0, r * 0.34, r * 0.3)])
+                c = best.centroid if centroid_bones and not best.is_empty else Point(0, 0)
+                caps += emit(piece, jn, j['p'], u, v, n, best, bones=[(c.x, c.y, r * 0.34, r * 0.3)])
     return caps
 
 def chain_edges(bm, es):
