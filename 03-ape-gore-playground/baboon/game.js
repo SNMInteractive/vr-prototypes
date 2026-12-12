@@ -190,8 +190,10 @@ export async function createBaboonGame(G) {
   board.position.copy(map.board).add(_v.set(0, 1.6, 0));
   board.rotation.y = -0.5;
   map.group.add(board);
-  const boardPost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.2, 0.12), wm.metal);
-  boardPost.position.copy(map.board).add(_v.set(0, 0.6, 0));
+  // its post stands behind it, up to the top (it used to stand in front of the bottom line: Shady couldn't
+  // read the little words)
+  const boardPost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.0, 0.12), wm.metal);
+  boardPost.position.copy(map.board).add(_v.set(-Math.sin(board.rotation.y) * 0.09, 1.0, -Math.cos(board.rotation.y) * 0.09));
   map.group.add(boardPost);
   function drawBoard() {
     const c = boardCanvas.getContext('2d');
@@ -210,8 +212,13 @@ export async function createBaboonGame(G) {
       lines.push(`BONEGRIN: ${wheelLabel(game.pick)}`, `${alive} APES STILL WHOLE`, `TIME ${Math.floor(game.tLeft / 60)}:${String(Math.floor(game.tLeft % 60)).padStart(2, '0')}`);
     } else if (game.ph === 'end') lines.push(game.win === 'baboon' ? 'BONEGRIN WINS' : 'THE APES SURVIVED', `NEXT SPIN IN ${Math.ceil(game.tLeft)}`);
     lines.forEach((l, i) => c.fillText(l, 256, 130 + i * 52));
-    c.font = '18px monospace'; c.fillStyle = '#8a7060';
-    c.fillText('A: FLASHLIGHT   ONLY BONEGRIN CAN RIP', 256, 296);
+    // the little words at the bottom: big and bright enough to read from the spawn
+    c.fillStyle = '#5a1010'; c.fillRect(8, 262, 496, 4);
+    c.font = 'bold 24px monospace'; c.fillStyle = '#ffd9a8';
+    const tip = 'A: FLASHLIGHT  ONLY BONEGRIN CAN RIP';
+    const w = c.measureText(tip).width;
+    if (w > 480) c.font = `bold ${Math.floor(24 * 480 / w)}px monospace`;
+    c.fillText(tip, 256, 298);
     boardTex.needsUpdate = true;
   }
 
@@ -816,9 +823,11 @@ export async function createBaboonGame(G) {
       if (map.groundAt(ai.to.x, ai.to.z, 0.7) <= 0.05 && Math.hypot(ai.to.x - map.safe.x, ai.to.z - map.safe.z) > keep) return;
     }
   }
-  function aiTurn(x, z, dt, rate = 6) {   // turn on the spot toward a point
-    const yaw = Math.atan2(x - ai.pos.x, z - ai.pos.z), d = Math.atan2(Math.sin(yaw - ai.yaw), Math.cos(yaw - ai.yaw));
-    ai.yaw += d * Math.min(1, dt * rate);
+  // turn on the spot toward a point, at most maxW rad/s so its hands can step round with it
+  function aiTurn(x, z, dt, rate = 6, maxW = 3) { aiTurnTo(Math.atan2(x - ai.pos.x, z - ai.pos.z), dt, rate, maxW); }
+  function aiTurnTo(yaw, dt, rate, maxW) {
+    const d = Math.atan2(Math.sin(yaw - ai.yaw), Math.cos(yaw - ai.yaw));
+    ai.yaw += THREE.MathUtils.clamp(d * Math.min(1, dt * rate), -maxW * dt, maxW * dt);
   }
   // nothing solid (the map's boxes) on the line from a to b
   const _dir = new THREE.Vector3();
@@ -885,6 +894,13 @@ export async function createBaboonGame(G) {
   }
   function aiMove(dir, speed, dt) {
     _v.copy(dir).setY(0);
+    // walking off somewhere behind it: it turns round on the spot first, stepping its hands round, instead
+    // of setting off while it swings round (that left a hand planted behind it)
+    let turning = false;
+    if (speed > 0 && speed < 3 && _v.lengthSq() > 1e-6) {
+      const want = Math.atan2(_v.x, _v.z);
+      if (Math.abs(Math.atan2(Math.sin(want - ai.yaw), Math.cos(want - ai.yaw))) > 1.0) { turning = true; speed = 0; aiTurnTo(want, dt, 6, 2); }
+    }
     if (_v.lengthSq() > 1e-6) _v.normalize().multiplyScalar(speed);
     ai.vel.x += (_v.x - ai.vel.x) * Math.min(1, dt * 5);
     ai.vel.z += (_v.z - ai.vel.z) * Math.min(1, dt * 5);
@@ -906,9 +922,10 @@ export async function createBaboonGame(G) {
     const g = map.groundAt(ai.pos.x, ai.pos.z, ai.pos.y + 0.7);
     if (g > ai.pos.y) ai.pos.y = Math.min(g, ai.pos.y + dt * 4);
     else { ai.vel.y -= 14 * dt; ai.pos.y = Math.max(g, ai.pos.y + ai.vel.y * dt); if (ai.pos.y === g) ai.vel.y = 0; }
-    if (Math.hypot(ai.vel.x, ai.vel.z) > 0.3) {
+    const sp = Math.hypot(ai.vel.x, ai.vel.z);
+    if (sp > 0.3 && !turning) {   // turns quickly charging, more slowly walking (its hands keep up with the turn)
       const yaw = Math.atan2(ai.vel.x, ai.vel.z), d = Math.atan2(Math.sin(yaw - ai.yaw), Math.cos(yaw - ai.yaw));
-      ai.yaw += d * Math.min(1, dt * 7);
+      ai.yaw += d * Math.min(1, dt * (sp > 2.5 ? 7 : 3.5));
     }
   }
   const _me = new THREE.Vector3();
@@ -950,7 +967,7 @@ export async function createBaboonGame(G) {
       else if (inSafe || ai.alert <= 0 || (ai.arrived && ai.t > 3.5 && !sensed)) { ai.state = 'walk'; ai.t = 0; aiPick(inSafe); }
     } else if (ai.state === 'notice') {
       aiMove(_v2.set(0, 0, 0), 0, dt);
-      aiTurn(_me.x, _me.z, dt, 9);
+      aiTurn(_me.x, _me.z, dt, 9, 4.5);
       if (inSafe || myDead) aiGiveUp();
       else if (ai.t >= AI.roarTime) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; ai.roarT = 6; ai.seen.copy(_me); }
     } else if (ai.state === 'search') {   // lost you: to where it last saw you, then a look round
