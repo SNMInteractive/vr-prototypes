@@ -41,7 +41,7 @@ export async function createBaboonGame(G) {
   const kit = await loadBaboonKit('assets/baboon.glb', G.envMap);
   const map = buildBaboonMap(G.scene);
   map.loadPiles();   // skull piles show up when their model is in; colliders are there from the start
-  const coatOf = (nr) => COATS[(nr - 1) % COATS.length];
+  const coatOf = (nr) => G.NET.remote?.(nr)?.color ?? COATS[(nr - 1) % COATS.length];   // their own coat (the lobby's dye station)
   const myNr = () => G.NET.roster?.()?.me ?? 0;
 
   // ---------- sound: made from noise (no files) ----------
