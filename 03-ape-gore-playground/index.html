@@ -23,6 +23,7 @@
 <body>
 <div id="info">
   <b>Ape gore playground</b><br>
+  <b>The lobby</b> is where you start: the computer on the left wall joins a room by code, the board above it lists every ape in this lobby, and at the dye station on the right you dip a hand in a paint bucket to change your coat (everyone sees it; it is kept for next time), with a mirror to see it. The hall north has a side hall to the <b>mode room</b> (push a button: PLAYGROUND or BONEGRIN) and ends at the cosmetics store, closed for now (coming soon). Climb the logs in the back corner to the ledge. Each map has a gold LOBBY button to come back. <code>?map=playground</code> or <code>?map=baboon</code> start on those maps.<br>
   Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is Earth's (the floaty preset, B, keeps the old low gravity).<br>
   Grip: grab an ape dummy. Grab two parts of it with both grips and pull your hands apart: the joint between them tears. Grab a hand and the body and the hand comes off; the head comes off at the neck, arms at the shoulder or elbow; both halves of the body split it down the middle. The skin stretches before it tears. Parts and chunks can be thrown. Push something you hold into the floor (or a wall) and let go: it shoots out, faster the deeper it was.<br>
   Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
@@ -30,8 +31,8 @@
   Look in the mirror next to spawn to see yourself: the same ape as the dummies, with your head, arms, hands and fingers following you.<br>
   You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). B: cycle tuning preset. Y: reset dummies.<br>
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
-  <b>Online:</b> you join the public room on your own, and other players' apes show up with their heads, hands, fingers and talking mouths; you hear them from their ape (voice needs the mic you allow when entering VR). Tears, carried and thrown parts and Y resets are shared. The computer left of spawn joins a room by code: poke the digits with a straight index finger, then JOIN (PUB: back to the public room, MIC: mute). Same code = same room. <code>?offline=1</code> plays alone, <code>?region=us</code> picks another Photon region (everyone has to use the same one).<br>
-  <b>Bonegrin's map:</b> the red BONEGRIN button next to spawn takes you to a dark map (its green PLAYGROUND button brings you back; <code>?map=baboon</code> starts there). A: flashlight (F on desktop). The green ring at spawn is a safe zone Bonegrin can't enter. Alone, Bonegrin hunts you: it has to see you (in front of it, nothing in the way) or hear you (close by, or running near it), then it comes to look, rears up roaring and charges. It leaps onto roofs and throws a baseball that knocks you down. With 2 to 20 players a wheel picks one of you to be Bonegrin: a big, loud monster that runs on its knuckles and leaves blood behind it. Only Bonegrin can rip apes apart: pick one up with one hand, grab with both and pull. Losing an arm leaves you alive; losing your head or body kills you. As Bonegrin, take the baseball from your left wrist with your right hand and throw it with your arm (20 s cooldown); a hit knocks an ape down for half a second. The apes win if anyone is still alive after 3 minutes. The map has its own online rooms; a room code carries over.<br>
+  <b>Online:</b> you join the public room on your own, and other players' apes show up with their heads, hands, fingers and talking mouths; you hear them from their ape (voice needs the mic you allow when entering VR). Tears, carried and thrown parts and Y resets are shared. The computer in the lobby (and left of spawn in the playground) joins a room by code: poke the digits with a straight index finger, then JOIN (PUB: back to the public room, MIC: mute). Same code = same room, on every map (the lobby, the playground and Bonegrin's map each have their own rooms). <code>?offline=1</code> plays alone, <code>?region=us</code> picks another Photon region (everyone has to use the same one).<br>
+  <b>Bonegrin's map:</b> the red BONEGRIN button in the mode room takes you to a dark map (its LOBBY button brings you back). A: flashlight (F on desktop). The green ring at spawn is a safe zone Bonegrin can't enter. Alone, Bonegrin hunts you: it has to see you (in front of it, nothing in the way) or hear you (close by, or running near it), then it comes to look, rears up roaring and charges. It leaps onto roofs and throws a baseball that knocks you down. With 2 to 20 players a wheel picks one of you to be Bonegrin: a big, loud monster that runs on its knuckles and leaves blood behind it. Only Bonegrin can rip apes apart: pick one up with one hand, grab with both and pull. Losing an arm leaves you alive; losing your head or body kills you. As Bonegrin, take the baseball from your left wrist with your right hand and throw it with your arm (20 s cooldown); a hit knocks an ape down for half a second. The apes win if anyone is still alive after 3 minutes. The map has its own online rooms; a room code carries over.<br>
   <b>Cosmetics (preview, the store is coming soon):</b> <a href="?wear=all" style="color:#ffa531">wear everything</a>, <a href="?wear=hat" style="color:#ffa531">top hat</a>, <a href="?wear=glasses" style="color:#ffa531">blue glasses</a>, <a href="?wear=badge" style="color:#ffa531">DEV badge</a>, <a href="?wear=none" style="color:#ffa531">nothing</a> (mix them: <code>?wear=hat,glasses</code>). Your choice is kept, and other players see it.<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
   Left thumbstick: up/down picks a value on the wrist panel, left/right changes it.<br>
@@ -49,6 +50,7 @@ import { Reflector } from 'three/addons/objects/Reflector.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
+import { buildLobby } from './lobby/lobby.js';
 
 // ---------- Tuning ----------
 // Presets are the starting points. Every value can be changed live (wrist panel or page sliders)
@@ -80,7 +82,9 @@ const RELEASE_DIST = 0.012;    // m, how far the hand must pull away from a surf
 const VEL_HISTORY = 6;         // frames averaged for the launch velocity
 const SPAWN = new THREE.Vector3(0, 0, 2);
 let spawnPoint = SPAWN, spawnYaw = 0;   // where respawn puts you: the playground's spawn, or the current map's
-let currentMap = 'playground';          // 'playground' or 'baboon' (see Maps, near the end)
+// 'lobby' (where you start), 'playground' or 'baboon' (see Maps, near the end); ?scene=goretest is in the playground
+let currentMap = new URLSearchParams(location.search).get('scene') === 'goretest' ? 'playground' : 'lobby';
+let lobby = null;                       // the lobby map (lobby/lobby.js), built near the end
 const SNAP_ANGLE = 30;         // degrees per snap turn
 const SNAP_STICK = 'right';    // which controller's thumbstick turns
 const SNAP_PRESS = 0.6;        // stick x past this fires a turn...
@@ -88,7 +92,7 @@ const SNAP_RELEASE = 0.3;      // ...and must come back inside this before the n
 
 // ---------- Player settings (kept between visits). URL: ?gore=low|full, ?scene=goretest ----------
 const URLQ = new URLSearchParams(location.search);
-const settings = { volume: 0.7, brightness: 1.0, goreLow: false, height: 0.68 };   // height: your ape head above the floor (m)
+const settings = { volume: 0.7, brightness: 1.0, goreLow: false, height: 0.68, color: 0x5a7ec0 };   // color: your coat (the lobby's dye station)   // height: your ape head above the floor (m)
 try { Object.assign(settings, JSON.parse(localStorage.getItem('ape-settings') || '{}')); } catch { /* ignore */ }
 if (URLQ.get('gore') === 'low') settings.goreLow = true;
 if (URLQ.get('gore') === 'full') settings.goreLow = false;
@@ -164,7 +168,8 @@ const ENV = {
   playground: { background: 0x07080a, fog: [4, 22], hemi: 0.9, hemiColors: [0x9aa6b8, 0x1a1210], lamp: 25 },
 };
 let envNow = ENV.playground;
-lamp.position.set(0, 4.5, 0);
+const LAMP_POS = new THREE.Vector3(0, 4.5, 0);
+lamp.position.copy(LAMP_POS);
 scene.add(lamp);
 
 // ---------- World: floor + boxes (all colliders are axis-aligned boxes) ----------
@@ -384,6 +389,8 @@ const APE = {
   iris: new THREE.MeshLambertMaterial({ color: 0xe8961e, emissive: 0x2a1200 }),
   shine: new THREE.MeshBasicMaterial({ color: 0xffffff }),
 };
+// your coat colour, kept between visits (the dye station in the lobby changes it: setMyColor)
+if (Number.isFinite(Number(settings.color))) { APE.fur.color.setHex(Number(settings.color)); APE.furDark.color.setHex(Number(settings.color)).multiplyScalar(0.78); }
 
 // The ape face, described once for the right side (x >= 0) in head space: head centre at the origin,
 // facing -z. Parts at x = 0 sit on the middle line (split in half on dummies); the rest are mirrored.
@@ -3743,20 +3750,25 @@ function posePlayerArm(S, sh, el, wr, hinge, h, k = 1) {
 
 
 // ---------- Mirror next to spawn, so you can see your ape ----------
-const mirror = new Reflector(new THREE.PlaneGeometry(1.4, 2.2), { textureWidth: 512, textureHeight: 800, color: 0xb8c0c8 });
-mirror.position.set(SPAWN.x + 2.2, 1.15, SPAWN.z);
-mirror.rotation.y = -Math.PI / 2;   // faces -x, toward spawn
-mirror.camera.layers.enable(HEAD_LAYER);
-world.add(mirror);
-// In VR your own head is drawn only in the mirror: the head layer already keeps it out of your eyes,
-// and the head is also switched off for the main view and back on just for the mirror's render.
-const mirrorBeforeRender = mirror.onBeforeRender;
-mirror.onBeforeRender = function (...args) {
-  const was = apeHead.visible;
-  apeHead.visible = true;
-  mirrorBeforeRender.apply(this, args);
-  apeHead.visible = was;
-};
+// (the lobby's dye station has one too: makeMirror is in G)
+function makeMirror(parent, pos, yaw, w = 1.4, h = 2.2) {
+  const m = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 512, textureHeight: Math.round(512 * h / w), color: 0xb8c0c8 });
+  m.position.copy(pos);
+  m.rotation.y = yaw;
+  m.camera.layers.enable(HEAD_LAYER);
+  parent.add(m);
+  // In VR your own head is drawn only in the mirror: the head layer already keeps it out of your eyes,
+  // and the head is also switched off for the main view and back on just for the mirror's render.
+  const before = m.onBeforeRender;
+  m.onBeforeRender = function (...args) {
+    const was = apeHead.visible;
+    apeHead.visible = true;
+    before.apply(this, args);
+    apeHead.visible = was;
+  };
+  return m;
+}
+makeMirror(world, new THREE.Vector3(SPAWN.x + 2.2, 1.15, SPAWN.z), -Math.PI / 2);   // faces -x, toward spawn
 addBox(SPAWN.x + 2.28, 1.15, SPAWN.z, 0.12, 2.4, 1.6, matMetal);   // frame (and a wall to push off)
 
 // ---------- Sound: small procedural effects (no audio files), positional, behind a master volume ----------
@@ -3861,6 +3873,8 @@ function applySettings() {
   listener.setMasterVolume(settings.volume);
   hemi.intensity = envNow.hemi * settings.brightness;
   lamp.intensity = envNow.lamp * settings.brightness;
+  lamp.position.copy(envNow.lampPos ?? LAMP_POS);
+  lobby?.setActive(currentMap === 'lobby', settings.brightness);
   try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ }
   applyGore();
   const box = document.getElementById('goreLow');
@@ -4050,13 +4064,22 @@ renderer.domElement.addEventListener('click', (e) => {
   const b = hit && mapButtons.find((m) => m.cap === hit.object);
   if (b) pressMapButton(b);
 });
-// in the playground, behind you and to the left of spawn
-const BABOON_BUTTON = new THREE.Vector3(SPAWN.x - 1.0, 0, SPAWN.z + 1.5);
-makeMapButton(world, BABOON_BUTTON, Math.atan2(SPAWN.x - BABOON_BUTTON.x, SPAWN.z - BABOON_BUTTON.z), 'BONEGRIN', 'THE DARK MAP. 2-20 APES', 0xd02020, () => setMap('baboon'), playgroundColliders);
+// in the playground, behind you and to the left of spawn: back to the lobby (the mode room there has the others)
+const LOBBY_BUTTON = new THREE.Vector3(SPAWN.x - 1.0, 0, SPAWN.z + 1.5);
+makeMapButton(world, LOBBY_BUTTON, Math.atan2(SPAWN.x - LOBBY_BUTTON.x, SPAWN.z - LOBBY_BUTTON.z), 'LOBBY', 'BACK TO THE LOBBY', 0xd8a040, () => setMap('lobby'), playgroundColliders);
 
 // You, as the baboon game needs you: your look, your size, putting you somewhere
 const _tp = new THREE.Vector3();
 function setPlayerForm(form) { playerForm = form; applyHeight(); }
+// your coat colour: your ape, its hands, and what the others see (net.js sends it)
+function setMyColor(hex) {
+  hex = Number(hex);
+  APE.fur.color.setHex(hex);
+  APE.furDark.color.setHex(hex).multiplyScalar(0.78);
+  ape.traverse((o) => { if (o.isMesh && o.material?.userData?.skin) o.material.color.setHex(hex); });   // the coat and each hand's own material
+  settings.color = hex;
+  try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ }
+}
 const ghostMats = new Set();
 function setPlayerLook({ visible = true, ghost = false } = {}) {
   ape.visible = visible;
@@ -4079,7 +4102,8 @@ const G = {
   toneMat, splitTone, furLambert, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
-  addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, myColor: APE.fur.color.getHex(),
+  addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
+  makeMirror, makeMapButton, setMap: (n) => setMap(n), lamp,
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); }, COSMETICS, dressApe,
@@ -4088,7 +4112,7 @@ let baboonGame = null, baboonLoading = null, mapBusy = false;
 function loadBaboon() {
   baboonLoading ??= import('./baboon/game.js').then((m) => m.createBaboonGame(G)).then((game) => {
     const m = game.map;
-    makeMapButton(m.group, m.button, Math.atan2(m.spawn.x - m.button.x, m.spawn.z - m.button.z), 'PLAYGROUND', 'BACK TO THE LIGHT', 0x30c060, () => setMap('playground'), game.map.colliders);
+    makeMapButton(m.group, m.button, Math.atan2(m.spawn.x - m.button.x, m.spawn.z - m.button.z), 'LOBBY', 'BACK TO THE LIGHT', 0xd8a040, () => setMap('lobby'), game.map.colliders);
     baboonGame = game;
     return game;
   });
@@ -4100,47 +4124,63 @@ async function setMap(name) {
   mapBusy = true;
   try {
     const game = name === 'baboon' ? await loadBaboon() : baboonGame;
-    for (const h of hands) release(h);
-    clearBodies();
-    if (name === 'baboon') {
-      world.visible = false;
-      colliders = game.map.colliders;
-      spawnPoint = game.map.spawn; spawnYaw = game.map.spawnYaw;
-      const e = game.map.env;
-      envNow = { background: e.background, fog: [0.5, 1 / e.fog], hemi: e.hemi[2], hemiColors: [e.hemi[0], e.hemi[1]], lamp: 0 };
-      currentMap = 'baboon';
-      HOOKS.canRip = game.canRip;
-      HOOKS.onGrab = game.onGrab;
-      HOOKS.onRelease = game.onRelease;
-      game.enter();
-    } else {
-      game?.leave();
-      HOOKS.canRip = () => true;
-      HOOKS.onGrab = null;
-      HOOKS.onRelease = null;
-      HOOKS.carried = false;
-      LOST_ARMS.L = LOST_ARMS.R = false;
-      world.visible = true;
-      colliders = playgroundColliders;
-      spawnPoint = SPAWN; spawnYaw = 0;
-      envNow = ENV.playground;
-      currentMap = 'playground';
-      resetDummies();
-    }
-    scene.background.setHex(envNow.background);
-    scene.fog.color.setHex(envNow.background);
-    scene.fog.near = envNow.fog[0]; scene.fog.far = envNow.fog[1];
-    hemi.color.setHex(envNow.hemiColors[0]); hemi.groundColor.setHex(envNow.hemiColors[1]);
-    applySettings();
-    NET.map = name;
-    NET.setMap?.(name);   // the online rooms of that map
-    teleport(spawnPoint, spawnYaw);
+    applyMap(name, game);
   } catch (e) {
     console.warn('map change failed', e);
   } finally { mapBusy = false; }
 }
-NET.map = 'playground';
-if (URLQ.get('map') === 'baboon') setMap('baboon');
+// puts you on a map: its group shown (the others hidden), its colliders, light, fog, spawn and rooms
+function applyMap(name, game) {
+  for (const h of hands) release(h);
+  clearBodies();
+  if (currentMap === 'baboon' && name !== 'baboon') game?.leave();
+  world.visible = name === 'playground';
+  if (name === 'baboon') {
+    colliders = game.map.colliders;
+    spawnPoint = game.map.spawn; spawnYaw = game.map.spawnYaw;
+    const e = game.map.env;
+    envNow = { background: e.background, fog: [0.5, 1 / e.fog], hemi: e.hemi[2], hemiColors: [e.hemi[0], e.hemi[1]], lamp: 0 };
+    HOOKS.canRip = game.canRip;
+    HOOKS.onGrab = game.onGrab;
+    HOOKS.onRelease = game.onRelease;
+  } else {
+    HOOKS.canRip = () => true;
+    HOOKS.onGrab = null;
+    HOOKS.onRelease = null;
+    HOOKS.carried = false;
+    LOST_ARMS.L = LOST_ARMS.R = false;
+    if (name === 'lobby') {
+      colliders = lobby.colliders;
+      spawnPoint = lobby.spawn; spawnYaw = lobby.spawnYaw;
+      envNow = lobby.env;
+    } else {
+      colliders = playgroundColliders;
+      spawnPoint = SPAWN; spawnYaw = 0;
+      envNow = ENV.playground;
+    }
+  }
+  currentMap = name;
+  if (name === 'baboon') game.enter();
+  if (name === 'playground') resetDummies();
+  scene.background.setHex(envNow.background);
+  scene.fog.color.setHex(envNow.background);
+  scene.fog.near = envNow.fog[0]; scene.fog.far = envNow.fog[1];
+  hemi.color.setHex(envNow.hemiColors[0]); hemi.groundColor.setHex(envNow.hemiColors[1]);
+  applySettings();
+  NET.map = name;
+  NET.setMap?.(name);   // the online rooms of that map
+  teleport(spawnPoint, spawnYaw);
+}
+lobby = buildLobby(G);
+G.lobby = lobby;
+{   // where you start: the lobby; ?map=playground or ?map=baboon start on those maps (the goretest scene is in the playground)
+  const want = URLQ.get('map');
+  const start = want === 'playground' ? 'playground' : currentMap;
+  currentMap = '';
+  applyMap(start, null);
+  if (want === 'baboon') setMap('baboon');   // (its map loads first)
+}
+
 window.addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') setFlashlight(!flashlight.on); });
 
 // ---------- Loop ----------
@@ -4198,8 +4238,9 @@ renderer.setAnimationLoop(() => {
       rig.position.set(Math.sin(t) * 6, 0.6, Math.cos(t) * 6);
       camera.lookAt(0, 1, -3);
     }
-    // show the ape standing at spawn, looking into the mirror
-    updateApe(_apePos.set(SPAWN.x, settings.height, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2), dt);
+    // show the ape standing at spawn, looking into the mirror (in the lobby: on the rug, looking at the hall)
+    if (currentMap === 'lobby') updateApe(_apePos.set(lobby.spawn.x, settings.height, lobby.spawn.z), _apeQuat.identity(), dt);
+    else updateApe(_apePos.set(SPAWN.x, settings.height, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2), dt);
   }
   for (const b of bodies.slice()) stepBody(b, dt);
   for (const b of bodies) stepBleeding(b, dt);
@@ -4207,6 +4248,7 @@ renderer.setAnimationLoop(() => {
   stepBlood(dt);
   stepDecals(dt);
   stepMapButtons(dt);
+  if (currentMap === 'lobby') lobby.step(dt);
   if (currentMap === 'baboon') baboonGame?.step(dt);
   NET.step?.(dt);
   if (currentMap === 'baboon') baboonGame?.afterNet(dt);   // held apes sit in the baboon's hand

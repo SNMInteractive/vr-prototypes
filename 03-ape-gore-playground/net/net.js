@@ -22,7 +22,7 @@ const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app 
 const APP_VERSION = 'ape-playground-2';                   // only clients with the same version meet (2: integer messages with sender clock)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
-const MAX_PLAYERS = { playground: 8, baboon: 20 };
+const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20 };
 const PUBLIC_ROOMS = 20;                                    // public rooms 1..20: the next one when one is full
 const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7 };
 const BODY_TIMEOUT = 2;      // s without updates before a body another player moved falls back to local physics
@@ -74,10 +74,20 @@ export async function startNet(G) {
 
   const send = (code, data, opts) => { if (client?.isJoinedToRoom()) { try { client.raiseEvent(code, data, opts); } catch (e) { console.warn('net send failed', e); } } };
   const voice = createVoiceChat(G, remotes, (nr, msg) => send(EV.RTC, msg, { targetActors: [nr] }));
-  const terminal = createTerminal(G, net, {
+  // room computers: one in the lobby (the main one), one in the playground. They share the code you type
+  // only through the room you end up in.
+  const termActions = {
     join: (code) => joinRoom(code),
     joinPublic: () => joinRoom(null),
     toggleMic: () => voice.setMuted(!voice.muted),
+  };
+  const terminals = [];
+  if (G.lobby) terminals.push(createTerminal(G, net, termActions, { parent: G.lobby.group, colliders: G.lobby.colliders, pos: G.lobby.terminal.pos, yaw: G.lobby.terminal.yaw }));
+  terminals.push(createTerminal(G, net, termActions));
+  const terminal = Object.assign(Object.create(terminals[0]), {
+    dirty: () => { for (const t of terminals) t.dirty(); },
+    step: (dt) => { for (const t of terminals) t.step(dt); },
+    all: terminals,
   });
 
   try {
@@ -97,7 +107,7 @@ export async function startNet(G) {
   client = new LBC(Photon.ConnectionProtocol.Wss, APP_ID, APP_VERSION);
   client.setLogLevel?.(Photon.LogLevel.WARN);
 
-  const prefix = () => (net.map === 'baboon' ? 'baboon' : 'ape');
+  const prefix = () => (net.map === 'baboon' ? 'baboon' : net.map === 'lobby' ? 'lobby' : 'ape');
   function roomName() { return wantCode ? `${prefix()}-code-${wantCode}` : `${prefix()}-public-${pubIndex}`; }
   function connect() {
     clearTimeout(retryTimer);
@@ -329,7 +339,7 @@ export async function startNet(G) {
     G.apeHead.updateMatrixWorld();   // your ape's head: on the headset in VR
     const headM = G.playerForm ? G.camera.matrixWorld : G.apeHead.matrixWorld;   // the baboon: its eyes are your eyes
     const c100 = (v) => Math.round(v * 100);
-    const msg = { h: pose7(headM), c: [0, 0, 0, 0, 0, 0], j: c100(voice.muted ? 0 : G.voice.level), w: [0, 0, 0, 0, 0, 0], wq: [0, 0, 0, 10000, 0, 0, 0, 10000] };
+    const msg = { col: G.myColor, h: pose7(headM), c: [0, 0, 0, 0, 0, 0], j: c100(voice.muted ? 0 : G.voice.level), w: [0, 0, 0, 0, 0, 0], wq: [0, 0, 0, 10000, 0, 0, 0, 10000] };
     if (G.myCosmetics) msg.cos = G.myCosmetics;   // what your ape wears (cosmetics.js bits)
     for (const h of G.hands) {   // hands (world): the baboon game poses a baboon from them (wrists too) and catches apes by them
       const o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
