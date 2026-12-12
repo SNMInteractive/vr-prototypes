@@ -1074,7 +1074,7 @@ function stepLocomotion(dt) {
 // Grip grabs dummies, halves and chunks. Two grips on one dummy, then pull the hands apart: it rips
 // in half down the middle. Everything uses the same (low) gravity as the player.
 const GRAB_RADIUS = 0.08;     // m, how close the hand must be to a body's bounds to grab it
-const RIP_PULL = 0.3;         // m, how much further apart the hands must pull to rip a dummy (the body stretches first)
+const RIP_PULL = 0.4;         // m, how much further apart the hands must pull to rip a dummy (the body stretches first; 0.3 until Shady asked to see the stretch more, Dec 12)
 const THROW_MULT = 1.2;       // released objects keep this much of the hand's velocity
 const BLEED_TIME = 9;         // s, how long a ripped half keeps bleeding
 const LEG_GAP = 0.3;          // m, dummy space below the hips (legless apes sit on their hips)
@@ -1680,10 +1680,12 @@ const decals = new THREE.InstancedMesh(decalGeo, new THREE.MeshStandardMaterial(
 decals.frustumCulled = false;
 decals.renderOrder = 1;
 let dNext = 0;
+const decalP = new Float32Array(MAXD * 3), decalR = new Float32Array(MAXD);   // where the pools are (hands soak in them)
 const growing = new Map();   // decal index -> { p, q, sx, sz, t, dur }
 const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _dp = new THREE.Vector3(), _ds = new THREE.Vector3();
 function clearDecals() {
   _dm.makeScale(0, 0, 0);
+  decalR.fill(0);
   for (let i = 0; i < MAXD; i++) decals.setMatrixAt(i, _dm);
   decals.instanceMatrix.needsUpdate = true;
   growing.clear();
@@ -1696,6 +1698,7 @@ function addDecal(x, y, z, r, opts = {}) {
   r *= goreScale();
   const i = dNext;
   dNext = (dNext + 1) % MAXD;
+  decalP[i * 3] = x; decalP[i * 3 + 1] = y; decalP[i * 3 + 2] = z; decalR[i] = r > 0.03 ? r * 0.8 : 0;   // (dots and streaks are too small to soak a hand)
   growing.delete(i);
   const p = new THREE.Vector3(x, y + 0.002 + (i % 50) * 0.00002, z);
   const q = new THREE.Quaternion().setFromAxisAngle(_up, opts.angle ?? Math.random() * Math.PI * 2);
@@ -1733,8 +1736,11 @@ function emitBlood(pos, dir, count, speed, spread) {
 }
 
 const _bp = new THREE.Vector3(), _bn = new THREE.Vector3();
+const bloodHands = [];
 function stepBlood(dt) {
   const drag = Math.max(0, 1 - 0.3 * dt);
+  bloodHands.length = 0;
+  for (const S in handBlood) if (handBlood[S].on) bloodHands.push({ S, c: handBlood[S].c });
   let live = 0;
   for (let i = 0; i < MAXP; i++) {
     if (pLife[i] <= 0) continue;
@@ -1744,6 +1750,11 @@ function stepBlood(dt) {
     pPos[k] += pVel[k] * dt; pPos[k + 1] += pVel[k + 1] * dt; pPos[k + 2] += pVel[k + 2] * dt;
     pLife[i] -= dt;
     _bp.set(pPos[k], pPos[k + 1], pPos[k + 2]);
+    if (bloodHands.length) {   // a drop that hits your hand soaks into it
+      let hit = false;
+      for (const e of bloodHands) if (_bp.distanceToSquared(e.c) < 0.0064) { myHandSplat(e.S, _bp, 0.03 + pSize[i] * 3, HAND_BLOOD.drop); hit = true; break; }
+      if (hit) { pLife[i] = 0; pPos[k + 1] = -100; continue; }
+    }
     const depth = pointInCollider(_bp, _bn);
     if (depth) {
       // landed on top of something: leave a pool on that surface; hit a wall or underside: just vanish
@@ -2311,8 +2322,8 @@ function checkRips() {
 // about to tear keeps part of its gap, so its skin (blended across the joint, see SEAM_BLEND) necks down
 // there. A torso pulled by its two halves widens along the pull. The torso and head halves are one rigid
 // piece in the ragdoll until they split, so that stretch is in the picture alone.
-const STRETCH_CAP = { wrist: 0.16, elbow: 0.11, shoulder: 0.13, neck: 0.12 };   // m of slack at full pull, joint about to tear
-const STRETCH_SIDE = 0.45;    // the other joints on the way get this much of their cap
+const STRETCH_CAP = { wrist: 0.24, elbow: 0.17, shoulder: 0.19, neck: 0.17 };   // m of slack at full pull, joint about to tear
+const STRETCH_SIDE = 0.6;     // the other joints on the way get this much of their cap
 function stretchJoint(b, pull) {
   const pA = b.primary.piece, pB = b.secondary.piece;
   if (!pA || !pB) return;
@@ -2329,7 +2340,7 @@ function stretchJoint(b, pull) {
   let most = 0;
   if (pick.kind === 'mid') {   // the torso (or head) pulled by its halves
     b.stretch.mid = R.linkByPiece.get(pick.a);
-    most = 0.06 * k;
+    most = 0.09 * k;
   }
   for (const j of path) {
     if (j.kind === 'mid') continue;
@@ -2405,7 +2416,7 @@ function applyStretch(b) {
     if (!moved) continue;
     const len0 = _stL[0].distanceTo(_stL[1]), len1 = _stW[0].distanceTo(_stW[1]);
     if (len0 < 1e-3) continue;
-    const s = THREE.MathUtils.clamp(len1 / len0, 1, 1.8), r = 1 / Math.sqrt(s);
+    const s = THREE.MathUtils.clamp(len1 / len0, 1, 2.3), r = 1 / Math.sqrt(s);
     _stD.subVectors(_stL[1], _stL[0]).divideScalar(len0);                // the part's axis, node-local
     _stE.copy(_stD).applyQuaternion(L.q);                               // ... in the world now
     _stQ.setFromUnitVectors(_stE, _stB.subVectors(_stW[1], _stW[0]).normalize()).multiply(L.q);
@@ -2416,7 +2427,7 @@ function applyStretch(b) {
     out.push([p, _stM.clone()]);
   }
   if (mid) {   // the torso pulled by its halves widens along the pull, about its middle
-    const s = 1 + 0.2 * mid.k, r = 1 / Math.sqrt(s);
+    const s = 1 + 0.35 * mid.k, r = 1 / Math.sqrt(s);
     _stD.subVectors(b.primary.pos, b.secondary.pos);
     if (_stD.lengthSq() > 1e-6) {
       _stD.normalize();
@@ -2497,7 +2508,8 @@ TONE_TEX.flipY = false; TONE_TEX.colorSpace = THREE.NoColorSpace; TONE_TEX.aniso
 // furInside: the shell's inside faces draw as dark fur (the dummies: where a swinging arm's skin dips into
 // the body at the armpit, that reads as a crease; a torn joint gets its own cut faces). Otherwise they draw
 // as dark red flesh, for the inside of the mouth.
-function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false) {
+// stain: the mesh has a per-vertex 'stain' (0..1 blood on it: your hands, see HAND BLOOD)
+function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, stain = false) {
   const mat = new THREE.MeshLambertMaterial({ color: fur, vertexColors: true, side: DS });
   mat.userData.skin = new THREE.Color(skin);
   mat.userData.skinHex = skin;
@@ -2506,9 +2518,10 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false) {
     Object.assign(sh.uniforms, { furMap: { value: FUR_TEX }, skinMap: { value: SKIN_TEX }, toneMap: { value: TONE_TEX }, skinCol: { value: mat.userData.skin }, mouthCol: { value: mouthCol }, darkCol: { value: APE_DARK_COL } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 tone;\nattribute vec2 toneUv;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;' + (stain ? '\nvStain = stain;' : ''));
+    if (stain) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stain;\nvarying float vStain;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
+      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' : '') + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <map_fragment>', `
         vec3 tw = pow(abs(normalize(vTriN)), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
         vec3 furT = (texture2D(furMap, vTriP.zy * 7.0) * tw.x + texture2D(furMap, vTriP.xz * 7.0) * tw.y + texture2D(furMap, vTriP.xy * 7.0) * tw.z).rgb;
@@ -2520,15 +2533,23 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false) {
           sk = mix(sk, smoothstep(0.5 - ta.x, 0.5 + ta.x, tm.r), vTone.z);
           dk = vTone.z * smoothstep(0.5 - ta.y, 0.5 + ta.y, tm.g);
         }
-        diffuseColor.rgb = mix(mix(mix(diffuseColor.rgb * furT, skinCol * skinT, sk), darkCol, dk), mouthCol, mo);
+        diffuseColor.rgb = mix(mix(mix(diffuseColor.rgb * furT, skinCol * skinT, sk), darkCol, dk), mouthCol, mo);${stain ? `
+        // blood: soaks in blotchy along the fur's strands, fresh red where it's thick, dark where it's thin
+        float bn = bNoise(vTriP * 55.0) * 0.65 + bNoise(vTriP * 160.0) * 0.35;
+        float bm = smoothstep(0.18, 0.5, vStain * (0.45 + 1.1 * bn) + (furT.r - 0.78) * 0.5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(BLOOD_DRY, BLOOD_WET, smoothstep(0.35, 0.9, vStain)) * (0.75 + 0.35 * furT.g), bm * 0.94);
+        sk *= 1.0 - bm;` : ''}
         if (!gl_FrontFacing) diffuseColor.rgb = ${furInside ? 'diffuseColor.rgb * 0.4' : 'vec3(0.16, 0.012, 0.018)'};`)
       // soft fur: a pale sheen where the fur turns away from you, so the coat reads velvety and fuzzy
       .replace('#include <opaque_fragment>', `
         float furRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.5) * (1.0 - sk) * (1.0 - mo) * (1.0 - dk);
-        if (gl_FrontFacing) outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.3) * furRim * 0.2;
+        if (gl_FrontFacing) outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.3) * furRim * 0.2;${stain ? `
+        // wet blood catches a little light at grazing angles
+        float wetRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.0) * smoothstep(0.3, 0.8, vStain);
+        if (gl_FrontFacing) outgoingLight += vec3(0.32, 0.04, 0.05) * wetRim * 0.35;` : ''}
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => (furInside ? 'apeToneF' : 'apeTone');
+  mat.customProgramCacheKey = () => (furInside ? 'apeToneF' : 'apeTone') + (stain ? 'S' : '');
   return mat;
 }
 // dummy coats: bright cartoon colours (the player is the blue one)
@@ -3436,6 +3457,106 @@ function stainNear(piece, cap) {
   }
 }
 
+// ---------- Blood on your hands (Shady, Dec 12: "if blood comes on your hand you get stained") ----------
+// Your ape's hands (and other players' hands) carry a per-vertex 'stain' (0..1) that toneMat draws as blood
+// soaked into the fur. It comes from drops that hit the hand (stepBlood), from holding a torn part near its
+// wound or a gib (more the nearer the wound), and from pressing a hand into a blood pool. It dries off
+// slowly (HAND_BLOOD.dry s). Splats are sent online in the hand bone's frame (NET.onHandBlood).
+const HAND_BLOOD = { dry: 240, hold: 1.6, pool: 2.2, drop: 0.3 };
+let stainTick = 0;
+const _hs = new THREE.Vector3(), _hs2 = new THREE.Vector3();
+function handStain(mesh) {
+  if (mesh.userData.stain) return mesh.userData.stain;
+  mesh.geometry = mesh.geometry.clone();   // its own stain (the geometry is shared with other apes)
+  const n = mesh.geometry.attributes.position.count;
+  const a = new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage);
+  mesh.geometry.setAttribute('stain', a);
+  const jit = new Float32Array(n);   // a fixed lumpiness per vertex, so splats soak in blotchy
+  for (let i = 0; i < n; i++) jit[i] = 0.55 + Math.random() * 0.9;
+  return (mesh.userData.stain = { mesh, a, jit, pos: new Float32Array(n * 3), posAt: -1, any: false });
+}
+// blood on the hand around world point p: radius r (m), amount amt (1 soaks it)
+function stainHand(st, p, r, amt) {
+  const m = st.mesh, n = st.a.count, arr = st.a.array;
+  if (st.posAt !== stainTick) {   // where its vertices are now (skinned), once a frame at most
+    st.posAt = stainTick;
+    m.updateMatrixWorld();
+    for (let i = 0; i < n; i++) { m.getVertexPosition(i, _hs).applyMatrix4(m.matrixWorld); _hs.toArray(st.pos, i * 3); }
+  }
+  const r2 = r * r;
+  for (let i = 0; i < n; i++) {
+    const dx = st.pos[i * 3] - p.x, dy = st.pos[i * 3 + 1] - p.y, dz = st.pos[i * 3 + 2] - p.z, d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 > r2) continue;
+    const k = 1 - Math.sqrt(d2) / r;
+    arr[i] = Math.min(1, arr[i] + amt * k * k * st.jit[i]);
+  }
+  st.any = true;
+  st.a.needsUpdate = true;
+}
+function clearHandStain(st) { if (!st) return; st.a.array.fill(0); st.a.needsUpdate = true; st.any = false; }
+// the player's hands: { S: { st, centre (world, last frame), h } }
+const handBlood = {};
+const outSplats = [];   // to send: [S, local x, y, z, r, amt]
+function myHandSplat(S, p, r, amt) {
+  const e = handBlood[S];
+  if (!e || amt <= 0) return;
+  stainHand(e.st, p, r, amt);
+  const hb = PLAYER_APE?.sides[S]?.hand;
+  if (hb && NET.onHandBlood) { hb.worldToLocal(_hs2.copy(p)); outSplats.push([S, _hs2.x, _hs2.y, _hs2.z, r, amt]); }
+}
+// once a frame, after the ape is posed
+function stepHandBlood(dt) {
+  stainTick++;
+  if (!PLAYER_APE || playerForm) { for (const k in handBlood) handBlood[k].on = false; return; }
+  for (const S of ['L', 'R']) {
+    const side = PLAYER_APE.sides[S];
+    if (!side?.palm) continue;
+    const e = handBlood[S] ?? (handBlood[S] = { st: handStain(side.palm), c: new THREE.Vector3(), on: false });
+    e.on = !LOST_ARMS[S];
+    if (!e.on) continue;
+    // the hand's middle: between the wrist and the fingers' middle joints
+    e.c.set(0, 0, 0); let k = 0;
+    side.hand.getWorldPosition(_hs); e.c.add(_hs); k++;
+    for (const f of ['index', 'big', 'thumb']) { side.fingers[f][1].bone.getWorldPosition(_hs); e.c.add(_hs); k++; }
+    e.c.multiplyScalar(1 / k);
+  }
+  for (const h of hands) {
+    const S = h.handedness === 'left' ? 'L' : h.handedness === 'right' ? 'R' : null;
+    const e = S && handBlood[S];
+    if (!e?.on || !h.source) continue;
+    const b = h.held;
+    if (b) {   // holding gore: the palm and fingers soak, faster the nearer the hand is to a wound
+      let near = Infinity, base = 0;
+      if (b.kind === 'gib' || b.kind === 'half' || b.kind === 'limb') { near = 0; base = 1; }
+      else if (b.wounds?.length) {
+        base = 0.15;
+        for (const w of b.wounds) for (let i = 0; i < w.pts.length; i += 3) near = Math.min(near, w.piece.node.localToWorld(_hs.copy(w.pts[i])).distanceTo(e.c));
+      }
+      const wet = base * 0.4 + (1 - THREE.MathUtils.smoothstep(near, 0.06, 0.3)) * (0.4 + 0.6 * Math.min(1, (b.bleed ?? 0) / BLEED_TIME + 0.3));
+      if (wet > 0.01) myHandSplat(S, e.c, 0.075, wet * HAND_BLOOD.hold * dt);
+    }
+    if (h.anchor) {   // pressing into a blood pool
+      for (let i = 0; i < MAXD; i++) {
+        const r = decalR[i];
+        if (!r) continue;
+        const dx = e.c.x - decalP[i * 3], dz = e.c.z - decalP[i * 3 + 2], dy = e.c.y - decalP[i * 3 + 1];
+        if (dy < 0.12 && dy > -0.05 && dx * dx + dz * dz < r * r) { myHandSplat(S, _hs.set(e.c.x, decalP[i * 3 + 1], e.c.z), 0.08, HAND_BLOOD.pool * dt); break; }
+      }
+    }
+  }
+  // it dries off, slowly
+  const f = Math.exp(-dt / HAND_BLOOD.dry);
+  for (const k in handBlood) {
+    const st = handBlood[k].st;
+    if (!st.any || (stainTick & 15)) continue;
+    const a = st.a.array; let any = false;
+    const f16 = f ** 16;
+    for (let i = 0; i < a.length; i++) { a[i] = a[i] < 0.01 ? 0 : a[i] * f16; any ||= a[i] > 0; }
+    st.any = any; st.a.needsUpdate = true;
+  }
+  if (outSplats.length) { NET.onHandBlood?.(outSplats.slice()); outSplats.length = 0; }
+}
+
 // A broken bone end sticking out of a cut face (in the cap's frame: z out of the cut): a tube a little
 // thinner than the bone's section, its top snapped off jagged with one sharp splinter, bloody at the base.
 const STUB_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.42, side: DS });
@@ -4288,7 +4409,7 @@ function buildPlayerApe(root, info) {
     splitTone(o.geometry);
     let p = o; while (p && !/^SM_ApePlayer_hand_[LR]$/.test(p.name)) p = p.parent;
     if (p) {   // each hand has its own material: its palm and fingers tint while it holds a surface
-      o.material = toneMat(APE.fur.color.getHex());
+      o.material = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, false, true);   // (blood stains: HAND BLOOD)
       palms[p.name.slice(-1)] = o;
     } else o.material = o.name === 'SM_ApePlayer_body' ? bodyIn : body;
     if (o.isSkinnedMesh) o.frustumCulled = false;
@@ -4831,7 +4952,7 @@ function teleport(pos, yaw) {
 // Everything the online code (net/) and the baboon game (baboon/) use from here
 const G = {
   NET, scene, camera, renderer, hands, bodies, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, pulse, ripApe, resetDummies, ragNetPose, ragNetApply,
-  toneMat, splitTone, furLambert, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
+  toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
@@ -4983,6 +5104,7 @@ renderer.setAnimationLoop(() => {
   for (const b of bodies.slice()) stepBody(b, dt);
   for (const b of bodies) stepBleeding(b, dt);
   stepStrands(dt);
+  stepHandBlood(dt);
   stepBlood(dt);
   stepDecals(dt);
   stepMapButtons(dt);

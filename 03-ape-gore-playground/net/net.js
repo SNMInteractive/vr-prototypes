@@ -24,7 +24,7 @@ const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20 };
 const PUBLIC_ROOMS = 20;                                    // public rooms 1..20: the next one when one is full
-const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7 };
+const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7, HANDBLOOD: 8 };
 const BODY_TIMEOUT = 2;      // s without updates before a body another player moved falls back to local physics
 const THROW_FOLLOW = 10;     // s a released body keeps being sent while it flies (until it lands and sleeps)
 
@@ -237,6 +237,24 @@ export async function startNet(G) {
   NET.roster = () => (net.joined && client ? { me: net.myNr, master: client.myRoomMasterActorNr(), players: client.myRoomActorsArray().map((a) => a.actorNr) } : null);
   NET.remote = (nr) => remotes.players.get(nr) ?? null;
   NET.setRemoteLook = (nr, look) => remotes.setLook(nr, look);
+  // blood on your hands, for the others to see: [S, x, y, z, r, amt] splats (hand bone frame), sent in
+  // batches of at most 5 a second; small splats are merged by adding up their amounts
+  let bloodOut = [], bloodAt = 0;
+  NET.onHandBlood = (list) => {
+    for (const [S, x, y, z, r, a] of list) {
+      const last = bloodOut.find((e) => e[0] === (S === 'R' ? 1 : 0) && Math.hypot(e[1] - x * 1000, e[2] - y * 1000, e[3] - z * 1000) < 15);
+      if (last) last[5] = Math.min(400, last[5] + a * 100);
+      else bloodOut.push([S === 'R' ? 1 : 0, Math.round(x * 1000), Math.round(y * 1000), Math.round(z * 1000), Math.round(r * 1000), a * 100]);
+    }
+    flushBlood();
+  };
+  const flushBlood = () => {
+    const now = performance.now();
+    if (now - bloodAt < 200 || !bloodOut.length) return;
+    bloodAt = now;
+    send(EV.HANDBLOOD, bloodOut.slice(0, 60).flatMap((e) => [e[0], e[1], e[2], e[3], e[4], Math.max(1, Math.round(e[5]))]));
+    bloodOut = [];
+  };
   NET.onReset = (seed) => { ripLog = []; owned.clear(); send(EV.RESET, seed); };
 
   function onEvent(code, data, from) {
@@ -265,6 +283,8 @@ export async function startNet(G) {
       voice.signal(from, data);
     } else if (code === EV.GAME) {
       NET.onGame?.(data, from);
+    } else if (code === EV.HANDBLOOD) {
+      remotes.handBlood(from, data);
     }
   }
   // another player holds or threw this body: follow their updates (the game skips its physics meanwhile).
@@ -379,6 +399,7 @@ export async function startNet(G) {
   }
 
   NET.step = (dt) => {
+    flushBlood();
     now += dt;
     remotes.step(dt);
     stepNetBodies();
