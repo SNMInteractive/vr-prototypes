@@ -46,7 +46,10 @@ export async function createBaboonGame(G) {
   const coatOf = (nr) => G.NET.remote?.(nr)?.color ?? COATS[(nr - 1) % COATS.length];   // their own coat (the lobby's dye station)
   const myNr = () => G.NET.roster?.()?.me ?? 0;
 
-  // ---------- sound: made from noise (no files) ----------
+  // ---------- sound: made from tones (no files) ----------
+  // Shady (Dec 12): "remove the windy sounds ... when going into the Bonegrin mode". The roar, breath, sting
+  // and whoosh had filtered noise in them (a hiss, like wind); they are tones now. Only the steps and the
+  // bonk keep a few ms of noise for their attack (a knock, not a hiss).
   const ctx = G.listener.context;
   const buf = (sec, fn) => {
     const b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * sec), ctx.sampleRate), d = b.getChannelData(0);
@@ -54,28 +57,43 @@ export async function createBaboonGame(G) {
     for (let i = 0; i < d.length; i++) { const t = i / ctx.sampleRate, n = Math.random() * 2 - 1; lp += (n - lp) * 0.05; lp2 += (n - lp2) * 0.3; d[i] = fn(t, n, lp, lp2); }
     return b;
   };
+  const TAU = 2 * Math.PI;
   const SND = {
     // a heavy step: a soft low boom that drops in pitch (no crunch or ring: Shady found the old one metallic and loud)
     stomp: buf(0.5, (t, n, lp) => Math.sin(2 * Math.PI * (55 - 25 * t) * t) * Math.exp(-t * 9) * 0.8 + lp * 1.5 * Math.exp(-t * 22)),
     // a hand landing on the ground: a short dull thud
     thud: buf(0.3, (t, n, lp) => Math.sin(2 * Math.PI * (72 - 30 * t) * t) * Math.exp(-t * 17) * 0.7 + lp * 1.2 * Math.exp(-t * 24)),
-    // a growl you hear in its throat more than its breath (Shady: the roar was a loud, windy sound that scared
-    // him; it was mostly noise): tones first, a little breath under them
-    roar: buf(2.2, (t, n, lp, lp2) => { const env = Math.min(1, t * 4) * Math.exp(-Math.max(0, t - 0.6) * 2.2); const f = 85 + 25 * Math.sin(t * 7) - 20 * t;
-      return env * (0.24 * Math.sign(Math.sin(2 * Math.PI * f * t)) + 0.55 * Math.sin(2 * Math.PI * f * 2.01 * t) + 0.3 * Math.sin(2 * Math.PI * f * t) + lp2 * 0.25 + lp * 0.7); }),
+    // a growl you hear in its throat (Shady: the roar was a loud, windy sound that scared him; it was mostly
+    // noise): tones only, roughened by a fast flutter instead of breath
+    roar: buf(2.2, (t) => { const env = Math.min(1, t * 4) * Math.exp(-Math.max(0, t - 0.6) * 2.2);
+      const ph = TAU * (85 * t - 10 * t * t) - TAU * 25 / 7 * Math.cos(t * 7);   // its pitch: 85 + 25 sin(7t) - 20t Hz
+      const grit = 0.6 + 0.4 * Math.sin(TAU * 31 * t) * Math.sin(TAU * 4.3 * t);
+      return env * grit * (0.24 * Math.sign(Math.sin(ph)) + 0.55 * Math.sin(2.01 * ph) + 0.3 * Math.sin(ph) + 0.18 * Math.sin(0.5 * ph) + 0.12 * Math.sin(3.02 * ph)); }),
     // it has spotted you: two short ape hoots, rising ("hoo-HOO"), instead of a roar
-    spot: buf(0.75, (t, n, lp) => { let v = 0;
+    spot: buf(0.75, (t) => { let v = 0;
       for (const [t0, f0, a] of [[0, 150, 0.8], [0.3, 175, 1]]) {
         const u = (t - t0) / 0.28; if (u < 0 || u > 1) continue;
-        const env = Math.sin(Math.PI * u) ** 1.5 * a, f = f0 + 80 * u, ph = 2 * Math.PI * f * (t - t0);
-        v += env * (Math.sin(ph) + 0.3 * Math.sin(2 * ph) + 0.1 * Math.sin(3 * ph) + lp * 0.5);
+        const env = Math.sin(Math.PI * u) ** 1.5 * a, f = f0 + 80 * u, ph = TAU * f * (t - t0);   // (as before, without the breath)
+        v += env * (Math.sin(ph) + 0.3 * Math.sin(2 * ph) + 0.1 * Math.sin(3 * ph));
       }
       return v * 0.6; }),
-    breath: buf(1.6, (t, n, lp, lp2) => { const env = Math.sin(Math.PI * Math.min(1, t / 1.5)) ** 2; return env * (lp * 3.5 + lp2 * 0.35 + 0.25 * Math.sin(2 * Math.PI * 55 * t) * (0.5 + 0.5 * Math.sin(t * 30))); }),
+    // a low huff in its chest (it was breath noise): two short voiced grunts
+    breath: buf(1.2, (t) => { let v = 0;
+      for (const [t0, f0, a] of [[0.05, 72, 1], [0.6, 66, 0.8]]) {
+        const u = (t - t0) / 0.42; if (u < 0 || u > 1) continue;
+        const env = Math.sin(Math.PI * u) ** 2 * a, ph = TAU * (f0 * (t - t0) - 14 * (t - t0) ** 2);
+        v += env * (Math.sin(ph) + 0.45 * Math.sin(2 * ph) + 0.2 * Math.sin(3 * ph)) * (0.75 + 0.25 * Math.sin(TAU * 19 * t));
+      }
+      return v * 0.5; }),
     tick: buf(0.05, (t) => Math.sin(2 * Math.PI * 1600 * t) * Math.exp(-t * 90) * 0.6),
     bonk: buf(0.25, (t, n, lp, lp2) => Math.sin(2 * Math.PI * 610 * t) * Math.exp(-t * 28) * 0.8 + Math.sin(2 * Math.PI * 1240 * t) * Math.exp(-t * 45) * 0.3 + lp2 * Math.exp(-t * 60)),
-    whoosh: buf(0.4, (t, n, lp, lp2) => (lp2 * 1.4 + lp * 0.8) * Math.sin(Math.PI * Math.min(1, t / 0.4)) ** 2),
-    sting: buf(1.6, (t, n, lp) => (Math.sin(2 * Math.PI * 110 * t) + Math.sin(2 * Math.PI * 116.5 * t) + 0.6 * Math.sin(2 * Math.PI * 55 * t)) * Math.exp(-t * 1.6) * 0.35 + lp * Math.exp(-t * 3)),
+    // an effort grunt as it leaps or throws (instead of a whoosh of air)
+    grunt: buf(0.35, (t) => { const u = t / 0.3; if (u > 1) return 0;
+      const env = Math.sin(Math.PI * u) ** 1.5, ph = TAU * (110 * t + 60 * t * t - 150 * t * t * t);
+      return env * (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.25 * Math.sin(3 * ph)) * (0.8 + 0.2 * Math.sin(TAU * 27 * t)) * 0.6; }),
+    // a round starts: a low dissonant hit and a boom, no hiss
+    sting: buf(1.6, (t) => 0.75 * ((Math.sin(TAU * 110 * t) + Math.sin(TAU * 116.5 * t) + 0.6 * Math.sin(TAU * 55 * t) + 0.25 * Math.sin(TAU * 233 * t) * Math.exp(-t * 2)) * Math.exp(-t * 1.6) * 0.35
+      + Math.sin(TAU * (48 * t - 8 * t * t)) * Math.exp(-t * 6) * 0.6)),
   };
   const pool = [];
   for (let i = 0; i < 8; i++) {
@@ -1076,7 +1094,7 @@ export async function createBaboonGame(G) {
     J.first = false;
     if (J.phase === 'pre') {   // crouching, gathering itself
       J.pt += dt;
-      if (J.pt >= JUMP_PRE) { J.phase = 'air'; J.pt = 0; sound('whoosh', ai.pos, 0.8, 0.7, 2); }
+      if (J.pt >= JUMP_PRE) { J.phase = 'air'; J.pt = 0; sound('grunt', ai.m.eyeWorld(_v), 1, 0.8, 3); }
     } else if (J.phase === 'air') {
       J.t = Math.min(1, J.t + dt / J.dur);
       const k = J.t, c = 2 * J.top - (J.from.y + J.to.y) / 2;   // a parabola through the top
@@ -1237,7 +1255,7 @@ export async function createBaboonGame(G) {
     mesh.position.copy(p);
     map.group.add(mesh);
     balls.push({ mesh, pos: mesh.position, vel: new THREE.Vector3().copy(v), t: 0, by, id, hit: false });
-    sound('whoosh', p, 1.2, 1 + Math.random() * 0.2, 2);
+    if (by === 'ai') sound('grunt', ai.m.eyeWorld(_v), 1, 0.9 + Math.random() * 0.2, 3);   // (a player Bonegrin's throw is silent: they are throwing it)
   }
   const _bq = new THREE.Vector3(), _bn = new THREE.Vector3(), _ba = new THREE.Vector3();
   function stepBalls(dt) {

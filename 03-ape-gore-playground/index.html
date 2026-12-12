@@ -504,6 +504,7 @@ function stepHandPose(hand, dt) {
   const b = gp?.buttons ?? [];
   const thumbDown = [3, 4, 5, 6].some((k) => b[k]?.touched || b[k]?.pressed);
   const target = { index: b[0]?.value ?? 0, big: b[1]?.value ?? 0, thumb: thumbDown ? 1 : 0 };
+  if (flashlight.on && flashlight.hand === hand) for (const f in TORCH_GRIP) target[f] = Math.max(target[f], TORCH_GRIP[f]);   // the fist closes round the torch
   const ah = hand.apeHand;
   const k = Math.min(1, dt * 22);
   for (const f of ['index', 'big', 'thumb']) {
@@ -584,7 +585,8 @@ const torchParts = [];
 }
 scene.add(torch);   // until a right hand shows up
 // Shady's flashlight model (made with Tripo; tools/flashlight/shrink_flashlight.py): 1 unit long down its
-// x axis, lens at +x, standing on y = 0. Turned so the lens looks down the controller's -z, 17 cm long.
+// x axis, its glass lens at -x (the wide octagonal head), standing on y = 0. Turned so the lens looks down
+// the torch's -z, 17 cm long. (PR 36 had it the other way round: Shady saw the lens facing him.)
 new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
   const m = gltf.scene, L = 0.17;
   m.traverse((o) => { if (o.isMesh) { o.material.side = THREE.FrontSide; if (o.material.normalMap) o.material.normalScale.set(0.5, 0.5); } });
@@ -593,7 +595,7 @@ new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
   const holder = new THREE.Group();
   holder.add(m);
   holder.scale.setScalar(L / Math.max(0.01, box.max.x - box.min.x));
-  holder.rotation.y = Math.PI / 2;   // +x (the lens) to -z
+  holder.rotation.y = -Math.PI / 2;   // -x (the lens) to -z
   holder.position.z = -0.03;
   torch.add(holder);
   const [body, lens] = torchParts;   // the simple torch's body goes; its glowing lens moves to the model's lens
@@ -604,24 +606,14 @@ new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
   for (const p of torchParts) p.visible = flashlight.on;
   flashLight.position.z = lens.position.z - 0.004;   // the light at the lens
 }).catch((e) => console.warn('flashlight model not loaded, the simple torch stays', e));
-// Shady (Dec 12): the flashlight always points forward, where you look, whatever your hand is doing (your
-// hands are busy walking, so a light along the hand lit the floor). It stays in your hand and turns to the
-// headset's view direction, eased a little in world space so head jitter doesn't shake the beam.
-const flashAim = new THREE.Quaternion(), _faQ = new THREE.Quaternion();
-let flashAimSet = false;
-function aimFlashlight(dt) {
-  const h = flashlight.hand;
-  if (!h || torch.parent !== h.ctrl) return;
-  camera.getWorldQuaternion(_faQ);
-  if (!flashAimSet || !flashlight.on) { flashAim.copy(_faQ); flashAimSet = true; }
-  else flashAim.slerp(_faQ, 1 - Math.exp(-25 * dt));
-  h.ctrl.updateMatrixWorld();
-  torch.quaternion.copy(h.ctrl.getWorldQuaternion(_faQ).invert().multiply(flashAim));
-}
+// The torch sits in your right fist (grip space: a rod held in the fist runs along its -z, out past the thumb
+// and index finger), so it turns with your hand and the beam goes where the torch points (Shady, Dec 12:
+// a light that followed the headset looked stuck in the hand and shone wherever his face went).
+const TORCH_IN_FIST = new THREE.Vector3(0, 0, 0.01), TORCH_GRIP = { index: 0.8, big: 0.85, thumb: 0.8 };
 function setFlashlight(on) {
   flashlight.on = on;
   const right = hands.find((h) => h.handedness === 'right') ?? hands[1];
-  if (flashlight.hand !== right) { right.ctrl.add(torch); flashlight.hand = right; }
+  if (flashlight.hand !== right) { right.grip.add(torch); torch.position.copy(TORCH_IN_FIST); torch.quaternion.identity(); flashlight.hand = right; }
   for (const m of torchParts) m.visible = on;
   flashLight.intensity = on ? 40 : 0;
   playSound('click', right.pos, 0.8, on ? 1.2 : 0.9);
@@ -1798,14 +1790,17 @@ function spawnGib(pos, vel) {
 // drawn as a thin tube) from a point on one cut face to a point on the other. As the parts pull apart it pays
 // out of the stump, sagging, up to its own length; then it goes taut, thins and snaps somewhere along it,
 // with a spurt, and the two ends hang from their stumps, swing and drip until the parts are cleared.
+// Shady (Dec 12, after PR 36): "the small ones stay connected together". The thin kinds pay out only a few
+// cm and tear on their own a moment after the rip (hold: seconds), so a torn arm held near the body doesn't
+// stay tied to it; guts and the spinal cord hold on longer.
 const STRAND_KINDS = {
-  //            radius (m)       length (m) it pays out    how far past that it snaps   blood when it snaps
-  nerve:  { r: [0.0022, 0.0036], len: [0.22, 0.42], snap: [1.08, 1.25], spurt: 6 },
-  vessel: { r: [0.003, 0.0045],  len: [0.14, 0.3],  snap: [1.05, 1.2],  spurt: 30 },
-  tendon: { r: [0.0035, 0.0055], len: [0.08, 0.18], snap: [1.04, 1.12], spurt: 8 },
-  flesh:  { r: [0.004, 0.008],   len: [0.05, 0.12], snap: [1.05, 1.2],  spurt: 14 },
-  gut:    { r: [0.008, 0.016],   len: [0.4, 0.9],   snap: [1.1, 1.4],   spurt: 24 },
-  spine:  { r: [0.0055, 0.007],  len: [0.25, 0.4],  snap: [1.05, 1.15], spurt: 18 },
+  //            radius (m)       length (m) it pays out    how far past that it snaps   blood when it snaps   tears by itself after (s)
+  nerve:  { r: [0.0022, 0.0036], len: [0.06, 0.16], snap: [1.02, 1.1],  spurt: 6,  hold: [0.5, 1.8] },
+  vessel: { r: [0.003, 0.0045],  len: [0.05, 0.12], snap: [1.02, 1.08], spurt: 30, hold: [0.4, 1.4] },
+  tendon: { r: [0.0035, 0.0055], len: [0.03, 0.08], snap: [1.02, 1.06], spurt: 8,  hold: [0.3, 1.1] },
+  flesh:  { r: [0.004, 0.008],   len: [0.02, 0.06], snap: [1.02, 1.08], spurt: 14, hold: [0.2, 0.9] },
+  gut:    { r: [0.008, 0.016],   len: [0.4, 0.9],   snap: [1.1, 1.4],   spurt: 24, hold: [4, 9] },
+  spine:  { r: [0.0055, 0.007],  len: [0.15, 0.3],  snap: [1.05, 1.12], spurt: 18, hold: [1.5, 3.5] },
 };
 const STRAND_N = 10, STRAND_SIDES = 6, STRAND_MAX = 48;
 const strandIndex = (() => {
@@ -1843,7 +1838,7 @@ function addStrand(a, pa, b, pb, opts = {}) {
   const len = A.distanceTo(B) + rnd(K.len[0], K.len[1]);   // it pays out this much more than the gap it starts across
   strands.push({ mesh, kind, pts, prev, na, nb, pa: pa.clone(), pb: pb.clone(),
     r: opts.r ?? rnd(K.r[0], K.r[1]), rest: Math.max(0.01, A.distanceTo(B)), len, snap: len * rnd(K.snap[0], K.snap[1]),
-    cut: -1, life: 0, drip: rnd(0.2, 0.6), side: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize() });
+    cut: -1, life: 0, hold: rnd(K.hold[0], K.hold[1]), drip: rnd(0.2, 0.6), side: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize() });
 }
 function dropStrand(i) {
   const st = strands[i];
@@ -1871,9 +1866,10 @@ function stepStrands(dt) {
     _sb.copy(st.pb).applyMatrix4(st.nb.matrixWorld);
     const span = _sa.distanceTo(_sb);
     if (st.cut < 0) {
-      // pays out of the stump while it has length left, then stretches and snaps
+      // pays out of the stump while it has length left, then stretches and snaps (or tears under its own
+      // weight a moment after the rip)
       st.rest = Math.min(st.len, Math.max(st.rest, span * 1.03));
-      if (span > st.snap) {
+      if (span > st.snap || st.life > st.hold) {
         st.cut = 2 + ((Math.random() * (n - 4)) | 0);   // the segment after point cut is gone
         const at = pts[st.cut];
         _sd.subVectors(_sb, _sa).normalize();
@@ -3696,7 +3692,7 @@ renderer.domElement.addEventListener('click', (e) => {
   const pB = pA.kind === 'torso' ? pick(`torso_${other}`) : (pick(`torso_${side}`) ?? pick(`torso_${other}`) ?? b.pieces.find((p) => p !== pA));
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { keepHandsOut, sampleHandPoints, handPts, aimFlashlight, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -4484,28 +4480,47 @@ function makeBuffer(seconds, fn) {
   }
   return buf;
 }
+// Shady (Dec 12): "remove the windy sounds when you're ripping a dummy". The tear, creak and squish were
+// filtered noise (a hiss, like wind); now they are built from tones and short pops only: a meaty thump, a
+// wet pitch glide and the crackle of fibres popping. sndGlide: the phase of a tone gliding f0 -> f1 over T s.
+const SND_TAU = 2 * Math.PI;
+const sndGlide = (t, f0, f1, T) => SND_TAU * (Math.min(t, T) * f0 + (f1 - f0) * Math.min(t, T) ** 2 / (2 * T) + Math.max(0, t - T) * f1);
+// count short ringing pops in the first 'spread' s (bunched early when bias > 1), from a fixed seed
+function sndPops(count, spread, bias, fLo, fHi, decLo, decHi, amp, seed) {
+  let s = seed;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const P = [];
+  for (let i = 0; i < count; i++) {
+    const t0 = spread * r() ** bias;
+    P.push([t0, fLo + (fHi - fLo) * r(), decLo + (decHi - decLo) * r(), amp * (0.4 + 0.6 * r()) * (1 - t0 / (spread * 1.3))]);
+  }
+  return (t) => { let v = 0; for (const [t0, f, dec, a] of P) { const u = t - t0; if (u >= 0 && u < 6 / dec) v += a * Math.sin(SND_TAU * f * u) * Math.exp(-u * dec); } return v; };
+}
 function buildSounds() {
-  // wet tear: filtered noise with crackle, plus a low thump
-  SOUNDS.rip = makeBuffer(0.8, (t, n, lp) => {
-    lp += (n - lp) * 0.25;
-    const crackle = Math.random() < 0.02 ? n * 2 : 0;
-    return { lp, v: (lp * 1.6 + crackle * 0.4) * Math.exp(-t * 4) + Math.sin(t * 2 * Math.PI * 55) * Math.exp(-t * 9) * 0.9 };
-  });
-  // squish: short muffled noise with a wobble
-  SOUNDS.squish = makeBuffer(0.2, (t, n, lp) => {
-    lp += (n - lp) * 0.12;
-    return { lp, v: lp * 3 * Math.exp(-t * 18) * (0.6 + 0.4 * Math.sin(t * 2 * Math.PI * 35)) };
-  });
-  // splat / thud on impact
-  SOUNDS.splat = makeBuffer(0.25, (t, n, lp) => {
-    lp += (n - lp) * 0.08;
-    return { lp, v: lp * 3.5 * Math.exp(-t * 22) + Math.sin(t * 2 * Math.PI * 70) * Math.exp(-t * 30) * 0.6 };
-  });
-  // skin stretching: a slow wet creak
-  SOUNDS.stretch = makeBuffer(0.45, (t, n, lp) => {
-    lp += (n - lp) * 0.06;
-    const f = 90 + 60 * t;
-    return { lp, v: (lp * 2.2 + 0.25 * Math.sign(Math.sin(2 * Math.PI * f * t)) * (Math.random() < 0.3 ? 1 : 0.2)) * Math.sin(Math.PI * t / 0.45) };
+  const TAU = SND_TAU;
+  // wet tear: a low thump, a wet squelch gliding down, and fibres popping (no hiss)
+  const tearPops = sndPops(46, 0.5, 1.7, 500, 2100, 300, 650, 0.55, 11);
+  SOUNDS.rip = makeBuffer(0.8, (t) => ({ v: Math.sin(TAU * (60 * t - 14 * t * t)) * Math.exp(-t * 9) * 0.85
+    + Math.sin(sndGlide(t, 330, 115, 0.45)) * (1 - Math.exp(-t * 70)) * Math.exp(-t * 4.5) * (0.55 + 0.45 * Math.sin(TAU * 23 * t)) * 0.5
+    + tearPops(t) }));
+  // squish (a strand snapping): two wet blips and a soft knock
+  const squishPops = sndPops(4, 0.08, 1, 900, 1600, 500, 800, 0.25, 7);
+  SOUNDS.squish = makeBuffer(0.2, (t) => ({ v: 0.6 * (Math.sin(sndGlide(t, 520, 160, 0.12)) * Math.exp(-t * 26) * 0.7
+    + (t > 0.045 ? Math.sin(sndGlide(t - 0.045, 380, 140, 0.1)) * Math.exp(-(t - 0.045) * 30) * 0.45 : 0)
+    + Math.sin(TAU * 85 * t) * Math.exp(-t * 35) * 0.4 + squishPops(t)) }));
+  // splat / thud on impact: a dropping thump and a wet pop
+  const splatPops = sndPops(3, 0.03, 1, 600, 1200, 500, 800, 0.3, 5);
+  SOUNDS.splat = makeBuffer(0.25, (t) => ({ v: 0.75 * (Math.sin(TAU * (85 * t - 60 * t * t)) * Math.exp(-t * 20) * 0.9
+    + Math.sin(sndGlide(t, 420, 150, 0.06)) * Math.exp(-t * 45) * 0.4 + splatPops(t)) }));
+  // skin stretching: a creak (stick-slip pulses, 35 -> 125 a second, each ringing at two leathery
+  // resonances) over a low groan
+  const T = 0.45, creak = [];
+  { let s = 3, tp = 0; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    while (tp < T) { creak.push([tp, 0.6 + 0.4 * r()]); tp += 1 / (35 + 90 * tp / T) * (0.85 + 0.3 * r()); } }
+  SOUNDS.stretch = makeBuffer(T, (t) => {
+    let v = 0;
+    for (const [t0, a] of creak) { const u = t - t0; if (u >= 0 && u < 0.03) v += a * (Math.sin(TAU * 430 * u) * 0.7 + Math.sin(TAU * 960 * u) * 0.35) * Math.exp(-u * 160); }
+    return { v: (v * 0.55 + Math.sin(sndGlide(t, 75, 98, T)) * 0.22) * Math.sin(Math.PI * t / T) };
   });
   // watch button click
   SOUNDS.click = makeBuffer(0.04, (t) => ({ v: Math.sin(t * 2 * Math.PI * 2200) * Math.exp(-t * 120) * 0.5 }));
@@ -4895,6 +4910,7 @@ renderer.setAnimationLoop(() => {
   if (fpsTime >= 0.5) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }
 
   if (renderer.xr.isPresenting) {
+    apeHead.visible = false; camera.layers.disable(HEAD_LAYER);   // in VR only mirrors draw your own head
     if (!heightCalibrated && camera.position.y > 0.3) calibrateHeight();
     else if (heightCalibrated) trackStandingHeight();
     stepSnapTurn();
@@ -4909,7 +4925,6 @@ renderer.setAnimationLoop(() => {
     camera.updateMatrixWorld();
     updateApe(camera.getWorldPosition(_apePos), camera.getWorldQuaternion(_apeQuat), dt);
     sampleHandPoints();
-    aimFlashlight(dt);
     const talkLevel = stepVoice(dt);
     if (PLAYER_APE) PLAYER_APE.talk(talkLevel);   // the mouth stretches open, the tongue comes out, the eyes grow
     else apeJaw.rotation.x = -0.5 * talkLevel;    // (procedural head: the chin drops; the face looks down -z)
@@ -4962,7 +4977,11 @@ loadFromUrl();
 buildPageSliders();
 onTuningChanged();
 
-renderer.xr.addEventListener('sessionstart', () => {
+// Entering VR: your own head is hidden (it's drawn only in mirrors). The Enter VR button shows while the
+// models are still loading, so a session can already be running when this is set up: then do it now (Shady,
+// Dec 12: "when you look down you see inside your own body" - the head stayed on and swung in front of
+// your eyes on its neck).
+function onXRStart() {
   listener.context.resume();
   startMic();
   camera.rotation.set(0, 0, 0);
@@ -4970,7 +4989,9 @@ renderer.xr.addEventListener('sessionstart', () => {
   apeHead.visible = false;
   respawn();
   for (const h of hands) { h.tracked = false; h.velHist.length = 0; }
-});
+}
+renderer.xr.addEventListener('sessionstart', onXRStart);
+if (renderer.xr.isPresenting) onXRStart();
 renderer.xr.addEventListener('sessionend', () => { camera.layers.enable(HEAD_LAYER); apeHead.visible = true; playerBody.position.y = 0; });
 
 window.addEventListener('resize', () => {
