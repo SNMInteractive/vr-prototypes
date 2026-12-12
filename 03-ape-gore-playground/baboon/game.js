@@ -1,8 +1,9 @@
 // The baboon game, on the baboon map (map.js) with the baboon monster (monster.js).
 //
 // Alone in the map (offline, or the only ape in your room): the baboon is the computer. It breathes in
-// the dark, wanders, and when it finds you it runs at you on its knuckles, leaving bloody hand prints,
-// and rips you apart. You come back at the spawn a few seconds later.
+// the dark and wanders. It has to see you (in front of it, nothing in the way) or hear you (close by, or
+// running near it): then it comes to look, rears up roaring, and gallops at you on its knuckles, leaving
+// bloody hand prints, and rips you apart. You come back at the spawn a few seconds later.
 //
 // Two to twenty apes in the room: a game runs by itself. A wheel at the spawn spins and picks one ape to
 // be the baboon. That ape becomes the monster (bigger, longer arms, a giant's eyes) in its den at the far
@@ -21,7 +22,16 @@ import { COATS } from '../net/remote-apes.js';
 const ROUND_TIME = 180, SPIN_TIME = 7, WAIT_TIME = 5, END_TIME = 7;   // s
 const BABOON_SCALE_PLAYER = 1.6;   // the baboon player's hands and eyes are this much bigger (long arms, a giant)
 const KILL_REACH = 0.3;            // m from the baboon's hand to a part of an ape
-const AI = { seeRange: 18, chaseSpeed: 4.6, walkSpeed: 1.5, reach: 1.5, hitReach: 2.0, attackTime: 0.65, radius: 0.5 };
+const AI = { chaseSpeed: 4.6, walkSpeed: 1.5, searchSpeed: 2.4, reach: 1.5, hitReach: 2.0, attackTime: 0.65, radius: 0.5, roarTime: 0.9 };
+// The computer Bonegrin's detect zone (Shady: "make him have a detect zone cuz instantly after you go out of
+// the safe zone the monster starts chasing you"). It used to see you anywhere within 18 m, all round and
+// through walls. Now it has to see you (in front of it, within 12 m, nothing in the way) or hear you (3.5 m
+// all round, 7 m when you move fast), and right next to it (2 m) it always knows. Seeing or hearing you
+// fills its alert, faster the closer you are, and the alert drains when it can't. Part full: it stops,
+// turns, growls and comes to look. Full: it rears up, roars, and charges. Charging, it keeps you while it
+// can see you (any way round, 22 m) or hear you; 3 s without either and it goes to where it last saw you
+// and searches there. Step into the safe zone and it gives up and goes off somewhere far from it.
+const SENSE = { see: 12, seeCos: Math.cos(1.13), hear: 3.5, hearFast: 7, fastSpeed: 2.2, touch: 2, chaseSee: 22, lose: 3, drain: 0.3, look: 0.4 };
 const PLAYER_COLOR_FALLBACK = 0x5a7ec0;
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
@@ -82,12 +92,17 @@ export async function createBaboonGame(G) {
   // ---------- the monster: footsteps, hand prints, a trail of blood ----------
   // The computer baboon's steps make sound; a player baboon's feet only follow its body (they are not its
   // hands), so they are silent: its hands make the sound when they land (handLanded).
+  // Shady: "make it much quieter": about a quarter as loud up close and fading out over a few metres
+  // (it was 2.4 / 1.8, full volume out to 4 m); two limbs landing together make one sound.
+  const STEP_VOL = { foot: 0.55, hand: 0.45 }, STEP_REF = 1.8;
   function onPlant(kind, pos, speed, limb, m, mode) {
     if (mode === 'player') return;
-    // the computer baboon: loud (Shady: "slightly quieter ... while making it still loud")
-    if (kind === 'foot') { sound('stomp', pos, 2.4, 0.9, 4); return; }
-    sound('thud', pos, 1.8, 0.95, 3.5);
-    handPrint(pos, speed, m);
+    if (kind === 'hand') handPrint(pos, speed, m);
+    const now = performance.now();
+    if (now - (m.stepAt ?? 0) < 70) return;
+    m.stepAt = now;
+    if (kind === 'foot') sound('stomp', pos, STEP_VOL.foot, 0.9, STEP_REF);
+    else sound('thud', pos, STEP_VOL.hand, 0.95, STEP_REF);
   }
   function handPrint(pos, speed, m) {
     if (speed > 0.6 || m?.bloody) {
@@ -384,7 +399,7 @@ export async function createBaboonGame(G) {
       const was = anchored.get(h);
       if (h.anchor && !was && h.normal?.y > 0.7) {
         G.addDecal(h.anchor.x, h.anchor.y - 0.07, h.anchor.z, 0.16, { angle: Math.random() * 6 });
-        sound('thud', h.anchor, 0.7, 1, 1.5);
+        sound('thud', h.anchor, 0.4, 1, 1.5);
       }
       anchored.set(h, !!h.anchor);
     }
@@ -430,7 +445,7 @@ export async function createBaboonGame(G) {
         m.handDown[s] = true;
         _v.set(h.x, h.y - above, h.z);
         G.addDecal(_v.x, _v.y, _v.z, 0.16, { angle: Math.random() * 6 });
-        sound('thud', _v, 0.7, 1, 1.5);
+        sound('thud', _v, 0.4, 1, 1.5);
       } else if (m.handDown[s] && above > 0.26) m.handDown[s] = false;
     }
   }
@@ -778,7 +793,8 @@ export async function createBaboonGame(G) {
   }
 
   // ---------- the baboon on its own: hunts you when you are alone ----------
-  const ai = { m: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, state: 'idle', t: 0, attack: null, to: new THREE.Vector3(), stuck: 0, side: 1, roarT: 0, breathT: 0, ballT: 8, jump: null, last: new THREE.Vector3() };
+  const ai = { m: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, state: 'idle', t: 0, attack: null, to: new THREE.Vector3(), stuck: 0, side: 1, roarT: 0, breathT: 0, ballT: 8, jump: null, last: new THREE.Vector3(),
+    alert: 0, sees: false, hears: false, losT: 0, los: false, lostT: 0, seen: new THREE.Vector3(), heard: new THREE.Vector3(), arrived: false, lookAt: new THREE.Vector3() };
   function aiReset() {
     ai.m = ai.m ?? makeMonster();
     ai.m.root.visible = true;
@@ -787,14 +803,85 @@ export async function createBaboonGame(G) {
     ai.yaw = map.denYaw;
     ai.state = 'idle';
     ai.t = 0;
+    ai.alert = 0;
     ai.m.teleport();
   }
   function aiHide() { if (ai.m) ai.m.root.visible = false; }
-  function aiPick() {   // somewhere to wander to
-    for (let i = 0; i < 20; i++) {
+  // somewhere to wander to: open ground, not hanging round the safe zone (far: well away from it, after you
+  // got away into it)
+  function aiPick(far = false) {
+    const keep = map.safe.r + (far ? 18 : 9);
+    for (let i = 0; i < 40; i++) {
       ai.to.set((Math.random() - 0.5) * map.half * 1.6, 0, (Math.random() - 0.5) * map.half * 1.6);
-      if (map.groundAt(ai.to.x, ai.to.z, 0.7) <= 0.05) return;
+      if (map.groundAt(ai.to.x, ai.to.z, 0.7) <= 0.05 && Math.hypot(ai.to.x - map.safe.x, ai.to.z - map.safe.z) > keep) return;
     }
+  }
+  function aiTurn(x, z, dt, rate = 6) {   // turn on the spot toward a point
+    const yaw = Math.atan2(x - ai.pos.x, z - ai.pos.z), d = Math.atan2(Math.sin(yaw - ai.yaw), Math.cos(yaw - ai.yaw));
+    ai.yaw += d * Math.min(1, dt * rate);
+  }
+  // nothing solid (the map's boxes) on the line from a to b
+  const _dir = new THREE.Vector3();
+  function clearLine(a, b) {
+    _dir.subVectors(b, a);
+    const len = _dir.length();
+    if (len < 1e-3) return true;
+    _dir.divideScalar(len);
+    for (const c of map.colliders) {
+      let t0 = 0.05, t1 = len - 0.15, hit = true;
+      for (let k = 0; k < 3 && hit; k++) {
+        const ax = k === 0 ? 'x' : k === 1 ? 'y' : 'z', d = _dir[ax], o = a[ax], mn = c.min[ax] + 0.02, mx = c.max[ax] - 0.02;
+        if (Math.abs(d) < 1e-8) { if (o < mn || o > mx) hit = false; continue; }
+        let u0 = (mn - o) / d, u1 = (mx - o) / d;
+        if (u0 > u1) { const w = u0; u0 = u1; u1 = w; }
+        if (u0 > t0) t0 = u0;
+        if (u1 < t1) t1 = u1;
+        if (t0 > t1) hit = false;
+      }
+      if (hit) return false;
+    }
+    return true;
+  }
+  // what it can tell of you this frame (sets ai.sees, ai.hears) and its alert
+  const _mePrev = new THREE.Vector3(), _eyeA = new THREE.Vector3();
+  let meSpeed = 0, hasMePrev = false;
+  const CHASING = new Set(['run', 'attack', 'throw', 'notice']);
+  function sense(dt, dx, dz, dist, dy) {
+    // how fast you move, from the headset (pushing along and walking round your room both count)
+    if (hasMePrev && dt > 0) meSpeed += (Math.min(12, Math.hypot(_me.x - _mePrev.x, _me.z - _mePrev.z) / dt) - meSpeed) * Math.min(1, dt * 4);
+    _mePrev.copy(_me);
+    hasMePrev = true;
+    ai.sees = ai.hears = false;
+    let fill = 0;
+    if (!myDead && !map.inSafe(_me.x, _me.z)) {
+      const d3 = Math.hypot(dist, dy), chasing = CHASING.has(ai.state), range = chasing ? SENSE.chaseSee : SENSE.see;
+      if (d3 < SENSE.touch) { ai.sees = true; fill = 5; }
+      else {
+        const inFront = (dx * Math.sin(ai.yaw) + dz * Math.cos(ai.yaw)) / Math.max(dist, 1e-3) > SENSE.seeCos;
+        if (d3 < range && (chasing || inFront)) {
+          ai.losT -= dt;
+          if (ai.losT <= 0) { ai.losT = 0.1; ai.los = clearLine(ai.m.eyeWorld(_eyeA), _me); }
+          ai.sees = ai.los;
+        }
+        if (ai.sees) fill = (0.6 + 2.4 * (1 - d3 / range)) * (meSpeed > SENSE.fastSpeed ? 1.3 : 1);
+        if (d3 < SENSE.hear || (meSpeed > SENSE.fastSpeed && d3 < SENSE.hearFast)) { ai.hears = true; fill = Math.max(fill, meSpeed > SENSE.fastSpeed ? 1.1 : 0.5); }
+      }
+    }
+    if (ai.sees) ai.seen.copy(_me);
+    if (ai.hears && !ai.sees) ai.heard.set(_me.x + (Math.random() - 0.5) * 0.6, _me.y, _me.z + (Math.random() - 0.5) * 0.6);   // roughly where the sound came from
+    // (coming to look, it stays curious longer; searching for you, it's quicker to spot you)
+    ai.alert = fill > 0 ? Math.min(1, ai.alert + fill * dt * (ai.state === 'search' ? 2 : 1)) : Math.max(0, ai.alert - SENSE.drain * dt * (ai.state === 'look' ? 0.35 : 1));
+  }
+  // you got away into the safe zone: it loses interest and goes off somewhere far from it
+  function aiGiveUp() {
+    ai.alert = 0;
+    ai.state = 'walk'; ai.t = 0;
+    aiPick(true);
+    sound('breath', ai.m.eyeWorld(_v), 1.6, 0.6);
+  }
+  function aiNotice() {   // full alert: it rears up and roars, then charges
+    ai.state = 'notice'; ai.t = 0;
+    sound('roar', ai.m.eyeWorld(_v), 3, 0.95);
   }
   function aiMove(dir, speed, dt) {
     _v.copy(dir).setY(0);
@@ -830,41 +917,77 @@ export async function createBaboonGame(G) {
     ai.t += dt;
     G.camera.getWorldPosition(_me);
     const dx = _me.x - ai.pos.x, dz = _me.z - ai.pos.z, dist = Math.hypot(dx, dz), dy = _me.y - ai.pos.y;
-    const canSee = !myDead && dist < AI.seeRange && !map.inSafe(_me.x, _me.z);   // in the safe zone it loses you
+    const inSafe = map.inSafe(_me.x, _me.z);
     ai.ballT -= dt;
     if (ai.state === 'jump') { stepJump(dt); return; }
+    sense(dt, dx, dz, dist, dy);
+    const sensed = ai.sees || ai.hears;
     ai.roarT -= dt;
-    if (ai.state === 'idle') {
+    if (ai.state === 'idle' || ai.state === 'walk') {
+      if (ai.state === 'idle') {
+        aiMove(_v2.set(0, 0, 0), 0, dt);
+        ai.breathT -= dt;
+        if (ai.breathT <= 0) { ai.breathT = 3; sound('breath', ai.m.eyeWorld(_v), 1.6, 0.8); }
+        if (ai.t > 3 + Math.random()) { ai.state = 'walk'; ai.t = 0; aiPick(); }
+      } else {
+        aiMove(_v2.subVectors(ai.to, ai.pos), AI.walkSpeed, dt);
+        if (ai.pos.distanceTo(_v2.copy(ai.to).setY(ai.pos.y)) < 1 || ai.t > 15) { ai.state = 'idle'; ai.t = 0; }
+      }
+      if (ai.alert >= 1) aiNotice();
+      else if (sensed && ai.alert >= SENSE.look) {   // something there: it stops, turns and growls, then comes to look
+        ai.state = 'look'; ai.t = 0; ai.arrived = false;
+        ai.heard.copy(ai.sees ? ai.seen : ai.heard);
+        sound('roar', ai.m.eyeWorld(_v), 1.1, 0.6, 3);
+      }
+    } else if (ai.state === 'look') {
+      if (ai.sees) ai.heard.copy(ai.seen);
+      if (ai.t < 0.7) { aiMove(_v2.set(0, 0, 0), 0, dt); aiTurn(ai.heard.x, ai.heard.z, dt); }
+      else if (!ai.arrived) {
+        aiMove(_v2.subVectors(ai.heard, ai.pos), AI.walkSpeed * 1.15, dt);
+        if (Math.hypot(ai.heard.x - ai.pos.x, ai.heard.z - ai.pos.z) < 1.2) { ai.arrived = true; ai.t = 0.7; }
+      } else aiMove(_v2.set(0, 0, 0), 0, dt);
+      if (ai.alert >= 1) aiNotice();
+      else if (inSafe || ai.alert <= 0 || (ai.arrived && ai.t > 3.5 && !sensed)) { ai.state = 'walk'; ai.t = 0; aiPick(inSafe); }
+    } else if (ai.state === 'notice') {
       aiMove(_v2.set(0, 0, 0), 0, dt);
-      ai.breathT -= dt;
-      if (ai.breathT <= 0) { ai.breathT = 3; sound('breath', ai.m.eyeWorld(_v), 1.6, 0.8); }
-      if (canSee) { ai.state = 'run'; ai.t = 0; }
-      else if (ai.t > 3 + Math.random()) { ai.state = 'walk'; ai.t = 0; aiPick(); }
-    } else if (ai.state === 'walk') {
-      aiMove(_v2.subVectors(ai.to, ai.pos), AI.walkSpeed, dt);
-      if (canSee) { ai.state = 'run'; ai.t = 0; }
-      else if (ai.pos.distanceTo(_v2.copy(ai.to).setY(ai.pos.y)) < 1 || ai.t > 15) { ai.state = 'idle'; ai.t = 0; }
+      aiTurn(_me.x, _me.z, dt, 9);
+      if (inSafe || myDead) aiGiveUp();
+      else if (ai.t >= AI.roarTime) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; ai.roarT = 6; ai.seen.copy(_me); }
+    } else if (ai.state === 'search') {   // lost you: to where it last saw you, then a look round
+      if (!ai.arrived) {
+        aiMove(_v2.subVectors(ai.seen, ai.pos), AI.searchSpeed, dt);
+        if (Math.hypot(ai.seen.x - ai.pos.x, ai.seen.z - ai.pos.z) < 1.2 || ai.t > 8) { ai.arrived = true; ai.t = 0; }
+      } else aiMove(_v2.set(0, 0, 0), 0, dt);
+      if (inSafe) aiGiveUp();
+      else if (ai.alert >= 1 && sensed) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; sound('roar', ai.m.eyeWorld(_v), 3); ai.roarT = 7; }
+      else if (ai.arrived && ai.t > 3) { ai.state = 'walk'; ai.t = 0; ai.alert = Math.min(ai.alert, 0.3); aiPick(); }
     } else if (ai.state === 'run') {
       if (ai.roarT <= 0) { ai.roarT = 7; sound('roar', ai.m.eyeWorld(_v), 3); }
+      if (sensed) { ai.lostT = 0; ai.seen.copy(_me); } else ai.lostT += dt;
+      // where it's going: at you while it can tell where you are, else where it last saw you
+      const tx = ai.lostT < 0.4 ? _me.x : ai.seen.x, tz = ai.lostT < 0.4 ? _me.z : ai.seen.z;
+      const gx = tx - ai.pos.x, gz = tz - ai.pos.z, gd = Math.hypot(gx, gz);
       // stuck behind something: go round it for a moment
       if (ai.t > 1) { if (ai.last.distanceTo(ai.pos) < 0.8) { ai.stuck = 1; ai.side = -ai.side; } ai.last.copy(ai.pos); ai.t = 0; }
-      _v2.set(dx, 0, dz);
-      if (ai.stuck > 0) { ai.stuck -= dt; _v2.set(-dz * ai.side, 0, dx * ai.side); }
-      aiMove(_v2, dist < 3 ? AI.chaseSpeed * 0.7 : AI.chaseSpeed, dt);
+      _v2.set(gx, 0, gz);
+      if (ai.stuck > 0) { ai.stuck -= dt; _v2.set(-gz * ai.side, 0, gx * ai.side); }
+      aiMove(_v2, gd < 3 ? AI.chaseSpeed * 0.7 : AI.chaseSpeed, dt);
       // you're up on something it can't walk onto: it jumps up there (or onto what blocks its way)
       const gMe = map.groundAt(_me.x, _me.z, _me.y - 0.3);
-      if (!myDead && gMe > ai.pos.y + 0.6 && gMe < ai.pos.y + 4.6 && dist < 7) {
+      if (!myDead && sensed && gMe > ai.pos.y + 0.6 && gMe < ai.pos.y + 4.6 && dist < 7) {
         _v2.set(-dx, 0, -dz).setLength(Math.min(0.6, dist * 0.5)).add(_me);
         if (Math.abs(map.groundAt(_v2.x, _v2.z, gMe + 0.1) - gMe) > 0.05) _v2.copy(_me);
         if (startJump(_v2.setY(gMe))) return;
       } else if (ai.stuck > 0.8) {
-        _v2.set(dx, 0, dz).setLength(1.3).add(ai.pos);
+        _v2.set(gx, 0, gz).setLength(1.3).add(ai.pos);
         const g = map.groundAt(_v2.x, _v2.z, ai.pos.y + 4.6);
         if (g > ai.pos.y + 0.6 && startJump(_v2.setY(g))) return;
       }
       // you're out of reach (far, or up high): a baseball at you, every 20 s
-      if (canSee && ai.ballT <= 0 && (dist > 9 || (dy > 1.6 && dist > 3)) && dist < 17) { ai.state = 'throw'; ai.attack = { side: 'R', t: 0 }; ai.thrown = false; }
-      if (myDead || dist > AI.seeRange * 1.4 || (!canSee && map.inSafe(_me.x, _me.z))) { ai.state = 'walk'; ai.t = 0; aiPick(); }
+      if (ai.sees && ai.ballT <= 0 && (dist > 9 || (dy > 1.6 && dist > 3)) && dist < 17) { ai.state = 'throw'; ai.attack = { side: 'R', t: 0 }; ai.thrown = false; }
+      if (myDead) { ai.state = 'walk'; ai.t = 0; aiPick(); }
+      else if (inSafe) aiGiveUp();
+      else if (ai.lostT > SENSE.lose) { ai.state = 'search'; ai.t = 0; ai.arrived = false; }
       else if (dist < AI.reach && dy > -0.8 && dy < 1.9) { ai.state = 'attack'; ai.attack = { side: Math.random() < 0.5 ? 'L' : 'R', t: 0 }; sound('roar', ai.m.eyeWorld(_v), 3, 1.2); }
     } else if (ai.state === 'attack') {
       aiMove(_v2.set(dx, 0, dz), 1.2, dt);
@@ -881,15 +1004,27 @@ export async function createBaboonGame(G) {
       aiMove(_v2.set(0, 0, 0), 0, dt);
       ai.breathT -= dt;
       if (ai.breathT <= 0) { ai.breathT = 2; sound('breath', ai.m.eyeWorld(_v), 2, 0.7); }
-      if (ai.t > 5) { ai.state = 'walk'; ai.t = 0; aiPick(); }
+      if (ai.t > 5) { ai.state = 'walk'; ai.t = 0; ai.alert = 0; aiPick(); }
     }
     poseAI(dt);
   }
   function poseAI(dt) {
     ai.m.root.position.copy(ai.pos);
     ai.m.root.rotation.set(0, ai.yaw, 0);
-    const st = ai.state === 'throw' ? 'attack' : ai.state;
-    ai.m.pose({ mode: 'ai', state: st, look: ai.state === 'idle' || ai.state === 'walk' ? null : _me, attack: ai.attack }, dt);
+    // looking: at you, at where the noise was, or round about (searching); wandering: straight ahead
+    let st = ai.state, look = _me;
+    if (st === 'throw') st = 'attack';
+    else if (st === 'notice') st = 'roar';
+    else if (st === 'look' || st === 'search') {
+      const still = ai.arrived || (st === 'look' && ai.t < 0.7);
+      st = still ? 'idle' : 'walk';
+      if (ai.state === 'search' && ai.arrived) {
+        const a = ai.yaw + Math.sin(ai.t * 1.6) * 1.0;
+        look = ai.lookAt.set(ai.pos.x + Math.sin(a) * 5, ai.pos.y + 1, ai.pos.z + Math.cos(a) * 5);
+      } else look = ai.sees ? _me : ai.state === 'look' ? ai.heard : ai.seen;
+    } else if (st === 'idle' || st === 'walk') look = null;
+    else if (st === 'run' && ai.lostT > 0.4) look = ai.seen;
+    ai.m.pose({ mode: 'ai', state: st, look, attack: ai.attack, roar: ai.state === 'notice' ? Math.min(1, ai.t / AI.roarTime) : 0 }, dt);
     if (ai.state !== 'idle') drip(ai.m, dt);
   }
   // a leap onto higher ground: a high arc to the spot, no walls on the way
@@ -912,7 +1047,7 @@ export async function createBaboonGame(G) {
     if (k >= 1) {
       ai.vel.set(0, 0, 0);
       ai.state = 'run'; ai.t = 0; ai.stuck = 0;
-      sound('stomp', ai.pos, 2.8, 0.8, 4);
+      sound('stomp', ai.pos, 0.9, 0.8, 2.5);
       G.addDecal(ai.pos.x, ai.pos.y, ai.pos.z, 0.4, { grow: 0.6 });
     }
     poseAI(dt);

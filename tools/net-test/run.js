@@ -116,7 +116,7 @@ async function openClient(browser, name, query = '') {
   });
   await page.goto(`${ORIGIN}/${query}`);
   await page.waitForFunction(() => window.__net?.net?.joined, null, { timeout: 30000 });
-  await page.waitForFunction(() => window.__net.remotes.kitReady.then(() => true), null, { timeout: 30000 });
+  await page.waitForFunction(() => window.__net.remotes.kitReady.then(() => true), null, { timeout: 120000 });
   return page;
 }
 

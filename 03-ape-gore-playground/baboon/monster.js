@@ -7,7 +7,7 @@
 //     its gait: it runs on its knuckles, pushing itself along with its hands, and walks the same way slower
 //   - the legs swing from the hips to their foot plants
 //   - idle: it breathes, chest and shoulders heaving, hands on the ground
-// Every hand plant and footstep calls onPlant, which the game turns into blood prints and very loud steps.
+// Every hand plant and footstep calls onPlant, which the game turns into blood prints and (quiet) steps.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -24,6 +24,36 @@ const HOME = { L: V(0.19, 0, 0.2), R: V(-0.19, 0, 0.2), l: V(0.09, 0, -0.05), r:
 // the legs are rigid from the hip: this is the point of each that stands on the ground
 const FOOT = { l: V(0.09, 0.0, -0.03), r: V(-0.09, 0.0, -0.03) };
 const WRIST_UP = 0.085;   // model units: wrist height above a planted hand (the long claws reach down to the ground)
+// The chase: a knuckle gallop on a clock (Shady: "make the monster chase animation better"). Each stride
+// the left hand slams down, then the right, the body vaults over them, both feet tap down under it and
+// push, and it flies a moment with its claws reaching for the next landing.
+//   land: when in the stride (0..1) the limb touches down; air: share of the stride it spends in the air;
+//   lift: how high it swings (m). Then, through the stride as (phase, value): body height (m), pitch
+//   (rad, + nose down) and the bend at the waist (rad, + forward) on top of the run lean: it rides up over
+//   straight arms while its hands are down and stretches out long in the air.
+const GALLOP = {
+  stride: 1.9, fMin: 1.5, fMax: 2.6,   // m per stride; strides per second
+  reach: 0.3,                          // m: hands land this much further ahead than where they rest (long arms)
+  L: { land: 0.0, air: 0.68, lift: 0.3 }, R: { land: 0.08, air: 0.68, lift: 0.3 },
+  l: { land: 0.44, air: 0.78, lift: 0.14 }, r: { land: 0.5, air: 0.78, lift: 0.14 },
+  bob: [[0, -0.02], [0.06, -0.04], [0.22, 0.07], [0.42, 0.03], [0.52, 0.02], [0.82, 0.06]],
+  pitch: [[0, 0.05], [0.06, 0.07], [0.25, -0.06], [0.45, -0.1], [0.72, 0.0], [0.9, 0.05]],
+  arch: [[0, 0.0], [0.2, -0.15], [0.48, -0.08], [0.8, 0.08]],
+};
+// the roar on spotting you: up over the first 30 %, held, back down on its knuckles over the last 25 %
+const rearOf = (k) => { const a = THREE.MathUtils.smoothstep(k, 0, 0.3), b = THREE.MathUtils.smoothstep(k, 0.75, 1); return a * (1 - b); };
+// a smooth closed curve through (phase, value) keys over a stride (Hermite with Catmull-Rom slopes)
+function loopCurve(keys, p) {
+  const n = keys.length;
+  let i = n - 1;
+  for (let k = 0; k < n; k++) if (keys[k][0] <= p) i = k;
+  const at = (j) => { const w = Math.floor(j / n), k = keys[((j % n) + n) % n]; return [k[0] + w, k[1]]; };
+  const [t0, v0] = at(i - 1), [t1, v1] = at(i), [t2, v2] = at(i + 1), [t3, v3] = at(i + 2);
+  const h = t2 - t1, u = (p - t1) / h;
+  const m1 = ((v2 - v0) / (t2 - t0)) * h, m2 = ((v3 - v1) / (t3 - t1)) * h;
+  const u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * v1 + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * v2 + (u3 - u2) * m2;
+}
 
 // envMap: reflections (index.html's night room) for a glossier, wet-looking skin (Shady: "make the monster
 // look a bit more glossy")
@@ -167,12 +197,23 @@ export function createBaboon(kit, opts = {}) {
   const byK = Object.fromEntries(limbs.map((l) => [l.k, l]));
   const groundAt = opts.groundAt || ((x, z, y) => 0);
   const _home = new THREE.Vector3();
-  function homeOf(l, vel, lead) {
-    _home.copy(HOME[l.k]).multiplyScalar(S).applyQuaternion(root.quaternion).add(root.position).addScaledVector(vel, lead);
+  function homeOf(l, vel, lead, fwd = 0) {
+    _home.copy(HOME[l.k]).multiplyScalar(S);
+    _home.z += fwd;
+    _home.applyQuaternion(root.quaternion).add(root.position).addScaledVector(vel, lead);
     _home.y = groundAt(_home.x, _home.z, root.position.y + 0.8);
     return _home;
   }
   let gaitT = 0, curMode = 'ai';
+  // a limb in the air moves along its arc; on landing it plants and calls onPlant
+  function swingLimb(l, dt, speed) {
+    if (!l.sw) { l.cur.copy(l.plant); return; }
+    l.sw.t = Math.min(1, l.sw.t + dt / l.sw.dur);
+    const k = l.sw.t, e = k * k * (3 - 2 * k);
+    l.cur.lerpVectors(l.sw.from, l.sw.to, l.sw.reach ? 1 - (1 - e) ** 1.6 : e);   // a reaching claw gets out in front early
+    l.cur.y += Math.sin(Math.PI * (l.sw.reach ? k ** 1.3 : k)) * l.sw.lift;   // and is highest late, coming down on its knuckles
+    if (k >= 1) { l.plant.copy(l.sw.to); l.cur.copy(l.plant); l.sw = null; opts.onPlant?.(l.hand ? 'hand' : 'foot', l.plant, speed, l.k, curMode); }
+  }
   function stepGait(dt, vel, gait) {
     gaitT += dt;
     const speed = Math.hypot(vel.x, vel.z);
@@ -180,13 +221,7 @@ export function createBaboon(kit, opts = {}) {
     for (const l of limbs) {
       if (!gait.use.includes(l.k)) { l.plant = null; l.sw = null; continue; }
       if (!l.plant) { l.plant = homeOf(l, vel, 0).clone(); l.cur.copy(l.plant); }
-      if (l.sw) {
-        l.sw.t = Math.min(1, l.sw.t + dt / l.sw.dur);
-        const k = l.sw.t, e = k * k * (3 - 2 * k);
-        l.cur.lerpVectors(l.sw.from, l.sw.to, e);
-        l.cur.y += Math.sin(Math.PI * k) * l.sw.lift;
-        if (k >= 1) { l.plant.copy(l.sw.to); l.cur.copy(l.plant); l.sw = null; opts.onPlant?.(l.hand ? 'hand' : 'foot', l.plant, speed, l.k, curMode); }
-      } else l.cur.copy(l.plant);
+      swingLimb(l, dt, speed);
     }
     const busy = (g) => g.some((k) => byK[k].sw);
     for (const g of gait.groups) {
@@ -203,6 +238,28 @@ export function createBaboon(kit, opts = {}) {
       }
     }
   }
+  // the gallop (GALLOP): every limb lifts off when the stride clock passes its time, and lands where its
+  // rest spot will be half way through its time on the ground, so the body passes over it
+  let stride = 0;
+  function stepGallop(dt, vel) {
+    gaitT += dt;
+    const speed = Math.hypot(vel.x, vel.z);
+    const f = THREE.MathUtils.clamp(speed / GALLOP.stride, GALLOP.fMin, GALLOP.fMax), T = 1 / f;
+    const p0 = stride;
+    stride += dt * f;
+    const wrapped = stride >= 1;
+    if (wrapped) stride -= 1;
+    for (const l of limbs) {
+      const g = GALLOP[l.k];
+      if (!l.plant) { l.plant = homeOf(l, vel, 0).clone(); l.cur.copy(l.plant); }
+      swingLimb(l, dt, speed);
+      if (l.sw) continue;
+      const up = (g.land - g.air + 1) % 1;
+      if (!(wrapped ? up >= p0 || up < stride : up >= p0 && up < stride)) continue;
+      const air = g.air * T;
+      l.sw = { from: l.plant.clone(), to: homeOf(l, vel, air + (1 - g.air) * T * 0.5, l.hand ? GALLOP.reach : 0).clone(), t: 0, dur: air, lift: g.lift, reach: l.hand };
+    }
+  }
   // hand and foot positions for a body that floats (a jumping player): under the hips
   function hangLimbs(vel) {
     for (const l of limbs) {
@@ -215,7 +272,7 @@ export function createBaboon(kit, opts = {}) {
   }
 
   // ---------- posing ----------
-  let firstPerson = false, breathT = Math.random() * 10, lean = 0.2, bob = 0;
+  let firstPerson = false, breathT = Math.random() * 10, lean = 0.2, bob = 0, galOn = false, galK = 0;
   const headNode = B('Head');
   function setFirstPerson(on) { firstPerson = on; headNode.scale.setScalar(on ? 0.02 : 1); }
   const RY_PI = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
@@ -227,8 +284,9 @@ export function createBaboon(kit, opts = {}) {
 
   // in.mode 'player': in.eye (world), in.headQ (world), in.hands {L, R} (world or null), in.yaw (radians),
   //                   in.handQ {L, R} (controller grip rotations, world), in.curls {L, R} ({index, big, thumb} 0..1)
-  // in.mode 'ai':     root already placed (root.position, root.rotation.y); in.state: idle|walk|run|attack|feast,
-  //                   in.look (world point or null), in.attack {side, t 0..1, at (world)}; state jump: in the air
+  // in.mode 'ai':     root already placed (root.position, root.rotation.y); in.state: idle|walk|run|attack|feast|roar,
+  //                   in.look (world point or null), in.attack {side, t 0..1, at (world)}; state jump: in the air;
+  //                   roar: it has spotted you: rears up, claws up and out, in.roar 0..1
   function pose(inp, dt) {
     breathT += dt;
     curMode = inp.mode;
@@ -254,22 +312,33 @@ export function createBaboon(kit, opts = {}) {
       root.position.set(inp.eye.x - _v.x, g + lift, inp.eye.z - _v.z);
       state = lift > 0.25 ? 'air' : speed > 0.4 ? 'walk' : 'idle';
     } else {
-      const target = state === 'run' ? 0.62 : state === 'walk' ? 0.32 : state === 'attack' ? 0.45 : state === 'feast' ? 0.8 : 0.22;
-      lean += (target - lean) * Math.min(1, dt * 6);
+      const roarUp = state === 'roar' ? rearOf(inp.roar ?? 0) : 0;
+      const target = state === 'run' ? 0.62 : state === 'walk' ? 0.32 : state === 'attack' ? 0.45 : state === 'feast' ? 0.8 : state === 'roar' ? 0.3 - 0.5 * roarUp : 0.22;
+      lean += (target - lean) * Math.min(1, dt * (state === 'roar' ? 12 : 6));
     }
     root.updateMatrixWorld(true);
+    // the gallop takes over from the walk once it is going fast (and lets go a little slower: no flicker)
+    galOn = inp.mode === 'ai' && state === 'run' && (speed > 2.4 || (galOn && speed > 1.8));
+    galK += ((galOn ? 1 : 0) - galK) * Math.min(1, dt * 6);
+    const ph = stride, gk = galK;
 
-    // body: bob with the gait, lean at the waist, breathe in the chest
-    const runK = state === 'run' ? 1 : 0;
-    const handsUp = byK.L.sw ? Math.sin(Math.PI * byK.L.sw.t) : 0;
-    bob += ((runK ? 0.035 * handsUp : 0) - bob) * Math.min(1, dt * 20);
-    const rootOff = _v.set(0, bob - (state === 'feast' ? 0.03 : 0), 0);
-    if (!inp.skip?.includes('root')) B('BoneRoot').position.copy(R(B('BoneRoot')).lp).add(rootOff.applyQuaternion(modelQ(B('BoneRoot').parent, _q).invert()));
+    // body: bounds with the gallop (GALLOP: up over its arms, nose up, then long and low in the air),
+    // leans at the waist, breathes in the chest
+    bob += ((gk > 0.01 ? gk * loopCurve(GALLOP.bob, ph) : 0) - bob) * Math.min(1, dt * 30);
+    const rootOff = _v.set(0, (bob - (state === 'feast' ? 0.12 : 0)) / S, 0);
+    if (!inp.skip?.includes('root')) {
+      B('BoneRoot').position.copy(R(B('BoneRoot')).lp).add(rootOff.applyQuaternion(modelQ(B('BoneRoot').parent, _q).invert()));
+      if (gk > 0.01) setDelta(B('BoneRoot'), _q.setFromEuler(_e.set(gk * loopCurve(GALLOP.pitch, ph), 0, 0)));
+    }
     const idleK = state === 'idle' || state === 'feast' ? 1 : 0.35;
     if (!inp.skip?.includes('spine')) {
-      setDelta(B('Waist'), _q.setFromEuler(_e.set(lean + 0.04 * breathe * idleK, 0, 0)));
+      setDelta(B('Waist'), _q.setFromEuler(_e.set(lean + 0.04 * breathe * idleK + gk * loopCurve(GALLOP.arch, ph), 0, 0)));
       setDelta(B('Spine02'), _q.setFromEuler(_e.set(-0.05 * breathe * idleK, 0, 0)));
-      for (const s of ['L', 'R']) setDelta(B(`${s}_Clavicle`), _q.setFromEuler(_e.set(0, 0, (s === 'L' ? 1 : -1) * 0.06 * breathe * idleK)));
+      for (const s of ['L', 'R']) {
+        // a reaching arm brings its shoulder forward with it
+        const sw = byK[s].sw, reach = gk * (sw?.reach ? Math.sin(Math.PI * sw.t) : 0) * 0.28;
+        setDelta(B(`${s}_Clavicle`), _q.setFromEuler(_e.set(0, -(s === 'L' ? 1 : -1) * reach, (s === 'L' ? 1 : -1) * 0.06 * breathe * idleK)));
+      }
     }
     model.updateMatrixWorld(true);
 
@@ -291,10 +360,9 @@ export function createBaboon(kit, opts = {}) {
       else stepGait(dt, vel, { use: ['l', 'r'], groups: [['l'], ['r']], dur: 0.28, footLift: 0.12, min: 0.18 });
     } else if (state === 'jump') {
       hangLimbs(vel);   // mid-leap: hands and feet tucked under it
-    } else if (state === 'run') {
-      // bounding on its knuckles: both hands reach and push, then both feet land
-      stepGait(dt, vel, { use: ['L', 'R', 'l', 'r'], groups: [['L', 'R'], ['l', 'r']], dur: 0.17, handLift: 0.32, footLift: 0.12, min: 0.2 });
-    } else if (state !== 'attack' || true) {
+    } else if (galOn) {
+      stepGallop(dt, vel);
+    } else {
       stepGait(dt, vel, { use: ['L', 'R', 'l', 'r'], groups: [['L', 'r'], ['R', 'l']], dur: 0.32, handLift: 0.18, footLift: 0.1, min: 0.16 });
     }
     for (const s of ['L', 'R']) {
@@ -310,6 +378,16 @@ export function createBaboon(kit, opts = {}) {
             hq = body.getWorldQuaternion(_rq).invert().multiply(gq);
           }
         }
+      }
+      else if (state === 'roar' && byK[s].plant) {
+        // up on its legs, claws up and out, then down again onto its knuckles
+        const up = rearOf(inp.roar ?? 0);
+        _v.set(A.sign * 0.24, 0.34, 0.12).multiplyScalar(S);
+        root.localToWorld(_v);
+        world = _v3.copy(byK[s].cur);
+        world.y += WRIST_UP * S;
+        world.lerp(_v, up);
+        dir = _hd.set(A.sign * 0.5 * up, -0.55 + 0.9 * up, 0.8);
       }
       else if (state === 'attack' && inp.attack?.side === s) {
         // swipe: claws up and back, then down across what it hits
