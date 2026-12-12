@@ -340,6 +340,7 @@ export async function startNet(G) {
     const headM = G.playerForm ? G.camera.matrixWorld : G.apeHead.matrixWorld;   // the baboon: its eyes are your eyes
     const c100 = (v) => Math.round(v * 100);
     const msg = { col: G.myColor, h: pose7(headM), c: [0, 0, 0, 0, 0, 0], j: c100(voice.muted ? 0 : G.voice.level), w: [0, 0, 0, 0, 0, 0], wq: [0, 0, 0, 10000, 0, 0, 0, 10000] };
+    if (G.myCosmetics) msg.cos = G.myCosmetics;   // what your ape wears (cosmetics.js bits)
     for (const h of G.hands) {   // hands (world): the baboon game poses a baboon from them (wrists too) and catches apes by them
       const o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
       h.grip.getWorldPosition(_p);

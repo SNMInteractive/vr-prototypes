@@ -33,13 +33,14 @@
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
   <b>Online:</b> you join the public room on your own, and other players' apes show up with their heads, hands, fingers and talking mouths; you hear them from their ape (voice needs the mic you allow when entering VR). Tears, carried and thrown parts and Y resets are shared. The computer in the lobby (and left of spawn in the playground) joins a room by code: poke the digits with a straight index finger, then JOIN (PUB: back to the public room, MIC: mute). Same code = same room, on every map (the lobby, the playground and Bonegrin's map each have their own rooms). <code>?offline=1</code> plays alone, <code>?region=us</code> picks another Photon region (everyone has to use the same one).<br>
   <b>Bonegrin's map:</b> the red BONEGRIN button in the mode room takes you to a dark map (its LOBBY button brings you back). A: flashlight (F on desktop). The green ring at spawn is a safe zone Bonegrin can't enter. Alone, Bonegrin hunts you: it has to see you (in front of it, nothing in the way) or hear you (close by, or running near it), then it comes to look, rears up roaring and charges. It leaps onto roofs and throws a baseball that knocks you down. With 2 to 20 players a wheel picks one of you to be Bonegrin: a big, loud monster that runs on its knuckles and leaves blood behind it. Only Bonegrin can rip apes apart: pick one up with one hand, grab with both and pull. Losing an arm leaves you alive; losing your head or body kills you. As Bonegrin, take the baseball from your left wrist with your right hand and throw it with your arm (20 s cooldown); a hit knocks an ape down for half a second. The apes win if anyone is still alive after 3 minutes. The map has its own online rooms; a room code carries over.<br>
+  <b>Cosmetics (preview, the store is coming soon):</b> <a href="?wear=all" style="color:#ffa531">wear everything</a>, <a href="?wear=hat" style="color:#ffa531">top hat</a>, <a href="?wear=glasses" style="color:#ffa531">blue glasses</a>, <a href="?wear=badge" style="color:#ffa531">DEV badge</a>, <a href="?wear=none" style="color:#ffa531">nothing</a> (mix them: <code>?wear=hat,glasses</code>). Your choice is kept, and other players see it.<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
   Left thumbstick: up/down picks a value on the wrist panel, left/right changes it.<br>
   X button: reset the picked value to the preset.<br>
   Values are kept in the page URL (e.g. <code>?preset=floaty&amp;gravity=7</code>), so reload or bookmark to keep them.
   <label style="display:block;margin-top:6px"><input type="checkbox" id="goreLow"> Reduced gore (also on the watch, or <code>?gore=low</code>)</label>
   Gore test scene: <a href="?scene=goretest" style="color:#ffa531">?scene=goretest</a> (one torn limb end and one body wound).<br>
-  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (restyled with our eyes, hands and tuft), Bonegrin (the monster), flashlight and skull pile models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>).</small>
+  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (restyled with our eyes, hands and tuft), Bonegrin (the monster), flashlight, skull pile and cosmetics (top hat, blue glasses, DEV badge) models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>, <code>assets/cosmetics.glb</code>). Wear them with <code>?wear=hat,glasses,badge</code> (or <code>all</code> / <code>none</code>).</small>
   <div id="tune"></div>
 </div>
 <script type="module">
@@ -48,6 +49,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
 import { buildLobby } from './lobby/lobby.js';
 
 // ---------- Tuning ----------
@@ -3663,6 +3665,11 @@ async function loadPlayerApe() {
   }
 }
 const PLAYER_APE = await loadPlayerApe();
+// What your ape wears (cosmetics.js): ?wear=hat,glasses,badge / all / none picks it and it is kept
+// (settings.wear). The hat and glasses sit on your head (seen in the mirror), the badge on your chest.
+{ const w = parseWear(URLQ.get('wear')); if (w != null) { settings.wear = w; try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } } }
+const MY_COSMETICS = PLAYER_APE ? dressApe({ headG: apeHead, chestBone: PLAYER_APE.chest, chestRel: PLAYER_APE.chestRel, headLayer: HEAD_LAYER }) : null;
+MY_COSMETICS?.set(settings.wear ?? 0);
 
 // Pose the player rig for this frame (called from updateApe). torsoM: head position + yaw, unscaled.
 function posePlayerApe(torsoM) {
@@ -4099,6 +4106,7 @@ const G = {
   makeMirror, makeMapButton, setMap: (n) => setMap(n), lamp,
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
+  get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); }, COSMETICS, dressApe,
 };
 let baboonGame = null, baboonLoading = null, mapBusy = false;
 function loadBaboon() {

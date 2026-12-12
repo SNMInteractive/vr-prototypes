@@ -156,7 +156,8 @@ export function createRemoteApes(G) {
     const chestRel = new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, ONE);
     const headSk = G.skinApeNeck(head, bones.chest, chestRel, jaw);   // the neck bends between the head and the body
     const talk = G.makeTalk ? G.makeTalk(headG, jawG, mouthParts, headSk) : null;   // the mouth stretches open as they talk
-    return { sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body };
+    const cos = G.dressApe ? G.dressApe({ headG, chestBone: bones.chest, chestRel }) : null;   // hat, glasses, badge (cosmetics.js)
+    return { sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, cos };
   }
 
   // ---------- posing: copy the sender's bone matrices, curl the fingers ----------
@@ -206,6 +207,7 @@ export function createRemoteApes(G) {
     if (last && t <= last.t) return;   // (a repeat: the clock must only move on)
     const h = scaled(d.h, 1e4);
     h[0] *= 10; h[1] *= 10; h[2] *= 10;   // positions came in mm
+    p.cos = d.cos | 0;   // what their ape wears (cosmetics.js bits)
     p.snaps.push({ t, h, k: scaled(d.k, 1e4), km: d.km ?? 0, c: scaled(d.c || [], 100), j: (d.j || 0) / 100, w: scaled(d.w, 1000), wq: scaled(d.wq, 1e4), f: d.f || 0, fd: d.fd ? scaled(d.fd, 100) : null });
     if (p.snaps.length > 40) p.snaps.shift();
   }
@@ -249,6 +251,7 @@ export function createRemoteApes(G) {
       p.head.position.copy(st.hp);
       p.head.quaternion.copy(st.hq);
       p.tag.position.copy(st.hp).y += 0.3;
+      if (p.ape && p.ape.cos && p.ape.cos.mask !== (p.cos | 0)) p.ape.cos.set(p.cos | 0);
       if (p.ape) poseApe(p.ape, st);
       if (st.w) {
         p.hands = p.hands ?? { L: new THREE.Vector3(), R: new THREE.Vector3() };
