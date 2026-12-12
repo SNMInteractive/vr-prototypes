@@ -117,8 +117,45 @@ def load_his(pose=None, keep_groups=False):
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
     bm.to_mesh(body.data); bm.free()
     log('welded', n0, '->', len(body.data.vertices), 'verts')
+    smooth_his(body)
     body.name = body.data.name = 'SM_Shady'
     return body, joints
+
+SMOOTH_IT = int(os.environ.get('SMOOTH_IT', 30))   # Taubin passes over his skin (0: his surface as modelled)
+def smooth_his(ob):
+    """Shady (Dec 12): "flatten the surface of our player so there is no bumps": his model's clay lumps are
+    smoothed out (Taubin smoothing: a shrink step and an inflate step each pass, so it keeps its size). His
+    face's features stay as modelled: the smile's slot and lips (the mouth is cut along them), the nostrils
+    and the eye discs, fading in over 2 cm round them."""
+    if SMOOTH_IT <= 0: return
+    me = ob.data
+    P = np.array([v.co[:] for v in me.vertices]); n = len(P)
+    E = np.array([e.vertices[:] for e in me.edges])
+    x, y, z = P.T
+    def box(cx, hx, cz, hz, ymin):   # 1 outside, 0 inside a feature, over 2 cm
+        d = np.maximum(np.maximum(np.abs(x - cx) - hx, np.abs(z - cz) - hz), ymin - y)
+        return np.clip(d / 0.02, 0, 1)
+    w = np.minimum.reduce([box(0, 0.075, SLIT_Z + 0.002, 0.03, 0.10),     # the smile and lips
+                           box(0, 0.05, 0.645, 0.03, 0.14),               # the nose
+                           box(-0.073, 0.04, 0.703, 0.04, 0.09), box(0.073, 0.04, 0.703, 0.04, 0.09)])   # the eyes
+    w = w * w * (3 - 2 * w)
+    deg = np.bincount(E.ravel(), minlength=n).astype(float)
+    open_v = np.zeros(n, bool)   # his small holes' rims stay put (so they still close cleanly)
+    bm = bmesh.new(); bm.from_mesh(me)
+    for v in bm.verts:
+        if v.is_boundary: open_v[v.index] = True
+    bm.free()
+    w[open_v] = 0
+    Q = P.copy()
+    for _ in range(SMOOTH_IT):
+        for lam in (0.5, -0.53):
+            acc = np.zeros_like(Q)
+            np.add.at(acc, E[:, 0], Q[E[:, 1]]); np.add.at(acc, E[:, 1], Q[E[:, 0]])
+            avg = acc / np.maximum(deg, 1)[:, None]
+            Q += (lam * w)[:, None] * (avg - Q)
+    me.vertices.foreach_set('co', Q.astype(np.float32).ravel()); me.update()
+    dv = np.linalg.norm(Q - P, axis=1)
+    log('smoothed his skin:', SMOOTH_IT, 'passes, moved mean', round(float(dv.mean()) * 1000, 2), 'mm, 99%', round(float(np.percentile(dv, 99)) * 1000, 1), 'mm, max', round(float(dv.max()) * 1000, 1), 'mm at', np.round(P[np.argmax(dv)], 3))
 
 def texture_lum(ob):
     """Mean brightness of his colour map at each vertex."""

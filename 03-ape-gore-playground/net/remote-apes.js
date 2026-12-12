@@ -108,14 +108,17 @@ export function createRemoteApes(G) {
     const eyes = V(info.eyes), hinge = V(info.jaw_hinge);
     const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
     const body = G.toneMat(p.color), bodyIn = G.toneMat(p.color, undefined, undefined, true);
-    const bones = {};
+    const handMat = G.toneMat(p.color, undefined, undefined, false, true);   // the hands carry blood stains (index.html HAND BLOOD)
+    const bones = {}, handMeshes = {};
     root.traverse((o) => {
       if (o.isBone) bones[o.name] = o;
       if (!o.isMesh || o.name.startsWith('SM_ApeEye') || o.parent?.name?.startsWith('SM_ApeEye')) return;
       if (o.material.name === 'MAT_Ape_Mouth') { o.material = kit.mouthMat; return; }
       if (o.material.name === 'MAT_Ape_Teeth') { o.material = G.TEETH_MAT; return; }
       if (o.name === 'SM_ApePlayer_body') G.flattenBodyNeck(o.geometry);   // keeps the body's neck out of the mouth
-      o.material = o.name === 'SM_ApePlayer_body' ? bodyIn : body;   // (dark fur inside the open wrist ends)
+      let hp = o; while (hp && !/^SM_ApePlayer_hand_[LR]$/.test(hp.name)) hp = hp.parent;
+      if (hp) { o.material = handMat; handMeshes[hp.name.slice(-1)] = o; }
+      else o.material = o.name === 'SM_ApePlayer_body' ? bodyIn : body;   // (dark fur inside the open wrist ends)
       if (o.isSkinnedMesh) o.frustumCulled = false;
     });
     const headG = p.head;
@@ -158,7 +161,7 @@ export function createRemoteApes(G) {
     const headSk = G.skinApeNeck(head, bones.chest, chestRel, jaw);   // the neck bends between the head and the body
     const talk = G.makeTalk ? G.makeTalk(headG, jawG, mouthParts, headSk) : null;   // the mouth stretches open as they talk
     const cos = G.dressApe ? G.dressApe({ headG, chestBone: bones.chest, chestRel }) : null;   // hat, glasses, badge (cosmetics.js)
-    return { sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, bodyIn, cos };
+    return { sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, bodyIn, handMat, handMeshes, cos };
   }
 
   // ---------- posing: copy the sender's bone matrices, curl the fingers ----------
@@ -309,7 +312,7 @@ export function createRemoteApes(G) {
     const apply = () => {
       if (!p.ape) return;
       showApe(p);
-      for (const m of [p.ape.bodyMat, p.ape.bodyIn]) {   // this ape's own coat: see-through for a ghost
+      for (const m of [p.ape.bodyMat, p.ape.bodyIn, p.ape.handMat]) {   // this ape's own coat: see-through for a ghost
         m.transparent = p.look.ghost; m.opacity = p.look.ghost ? 0.28 : 1; m.depthWrite = !p.look.ghost; m.needsUpdate = true;
       }
       p.tag.visible = !p.look.hidden;
@@ -328,7 +331,7 @@ export function createRemoteApes(G) {
   // a new coat colour: the body material and the name tag
   function setColor(p, color) {
     p.color = color;
-    if (p.ape) { p.ape.bodyMat.color.setHex(color); p.ape.bodyIn.color.setHex(color); }
+    if (p.ape) { p.ape.bodyMat.color.setHex(color); p.ape.bodyIn.color.setHex(color); p.ape.handMat.color.setHex(color); }
     const tag = label(p.nr, color);
     tag.position.copy(p.tag.position);
     tag.visible = p.tag.visible;
@@ -340,5 +343,18 @@ export function createRemoteApes(G) {
 
   function clear() { for (const nr of [...players.keys()]) remove(nr); }
 
-  return { add, remove, push, step, clear, players, kitReady, setLook, renderTime, headOf: (nr) => (players.get(nr) ?? add(nr)).head };
+  // blood on another player's hand: splats in their hand bone's frame (mm, amount x100), see NET.onHandBlood
+  const _hb = new THREE.Vector3();
+  function handBlood(nr, data) {
+    const p = players.get(nr);
+    if (!p?.ape || !Array.isArray(data)) return;
+    for (let i = 0; i + 5 < data.length; i += 6) {
+      const S = data[i] ? 'R' : 'L', mesh = p.ape.handMeshes[S], bone = p.ape.bones[`hand_${S}`];
+      if (!mesh || !bone || !G.stainHand) continue;
+      bone.updateWorldMatrix(true, false);
+      _hb.set(data[i + 1] / 1000, data[i + 2] / 1000, data[i + 3] / 1000).applyMatrix4(bone.matrixWorld);
+      G.stainHand(G.handStain(mesh), _hb, data[i + 4] / 1000, data[i + 5] / 100);
+    }
+  }
+  return { add, remove, push, step, clear, players, kitReady, setLook, renderTime, handBlood, headOf: (nr) => (players.get(nr) ?? add(nr)).head };
 }
