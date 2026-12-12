@@ -40,6 +40,7 @@ export function createRemoteApes(G) {
   ]).then(([gltf, info]) => {
     // the vertex colours become (AO grey, tone) once, on the shared geometry every clone uses
     gltf.scene.traverse((o) => { if (o.isMesh && o.geometry.attributes.color && !o.name.startsWith('SM_ApeEye') && !o.parent?.name?.startsWith('SM_ApeEye') && o.material.name !== 'MAT_Ape_Mouth') G.splitTone(o.geometry); });
+    G.setApeHead?.(info);   // the head's mouth and neck sizes (the same model as yours)
     kit = { scene: gltf.scene, info, mouthMat: G.furLambert(G.APE_MOUTH, G.SKIN_TEX, 9) };
     for (const p of players.values()) if (!p.ape) p.ape = buildApe(p);
   }).catch((e) => console.warn('remote apes: player model did not load', e));
@@ -100,28 +101,33 @@ export function createRemoteApes(G) {
     root.updateMatrixWorld(true);
     const V = (a) => new THREE.Vector3(...a);
     const eyes = V(info.eyes), hinge = V(info.jaw_hinge);
-    const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, 0.04));
+    const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
     const body = G.toneMat(p.color);
     const bones = {};
     root.traverse((o) => {
       if (o.isBone) bones[o.name] = o;
       if (!o.isMesh || o.name.startsWith('SM_ApeEye') || o.parent?.name?.startsWith('SM_ApeEye')) return;
       if (o.material.name === 'MAT_Ape_Mouth') { o.material = kit.mouthMat; return; }
+      if (o.material.name === 'MAT_Ape_Teeth') { o.material = G.TEETH_MAT; return; }
       if (o.name === 'SM_ApePlayer_body') G.flattenBodyNeck(o.geometry);   // keeps the body's neck out of the mouth
       o.material = body;
       if (o.isSkinnedMesh) o.frustumCulled = false;
     });
-    const headG = p.head, jawG = new THREE.Group();
+    const headG = p.head;
     const head = root.getObjectByName('SM_ApePlayer_head'), jaw = root.getObjectByName('SM_ApePlayer_jaw'), mouth = root.getObjectByName('SM_ApePlayer_mouth');
     headG.add(head, mouth);
     head.position.sub(eyes);
     mouth.position.sub(eyes);
-    jawG.position.copy(hinge).sub(eyes);
-    headG.add(jawG);
-    jawG.add(jaw);
-    jaw.position.sub(hinge);
     mouth.visible = false;   // roof, floor, throat and tongue instead (buildApeMouth in index.html)
-    const mouthParts = G.buildApeMouth(headG, jawG, jawG.position, jaw);
+    let jawG = null, mouthParts;
+    if (jaw) {   // a separate jaw (the SDF ape)
+      jawG = new THREE.Group();
+      jawG.position.copy(hinge).sub(eyes);
+      headG.add(jawG);
+      jawG.add(jaw);
+      jaw.position.sub(hinge);
+      mouthParts = G.buildApeMouth(headG, jawG, jawG.position, jaw);
+    } else mouthParts = G.buildApeTongue(headG, info.head.tongue);   // the jaw is in the head's skin (index.html)
     const rig = root.getObjectByName('RIG_ApePlayer');
     p.group.add(rig);
     p.group.updateMatrixWorld(true);
@@ -146,7 +152,7 @@ export function createRemoteApes(G) {
     const chestRel = new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, ONE);
     const headSk = G.skinApeNeck(head, bones.chest, chestRel, jaw);   // the neck bends between the head and the body
     const talk = G.makeTalk ? G.makeTalk(headG, jawG, mouthParts, headSk) : null;   // the mouth stretches open as they talk
-    return { sides, jaw: jawG, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body };
+    return { sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body };
   }
 
   // ---------- posing: copy the sender's bone matrices, curl the fingers ----------

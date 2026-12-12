@@ -205,10 +205,22 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   // (A has no mic here, so its voice level is held at 1 for the check)
   await A.evaluate(() => { const v = window.__net.G.voice; window.__talk = setInterval(() => { v.level = 1; }, 10); });
   await sleep(1500);
-  const talk = await B.evaluate(() => { const A_ = [...window.__net.remotes.players.values()][0].ape; return { jawY: +A_.jaw.position.y.toFixed(3), tongueZ: +A_.mouth.tongue.position.z.toFixed(3), neck: !!A_.rig.getObjectByName('neck_foot'), eyes: +(A_.rig.parent.getObjectByName('SM_ApeEye_L')?.scale.x ?? 0).toFixed(2) }; });
+  // (a model with a separate jaw drops it; one with the jaw in its head's skin moves the mouth bone, and
+  // its tongue is bent out along a curve: its front end, in the head frame, the face looking down -z)
+  const seeTalk = () => B.evaluate(() => {
+    const A_ = [...window.__net.remotes.players.values()][0].ape, tg = A_.mouth.tongue;
+    tg.geometry.computeBoundingBox();
+    return { jawY: A_.jaw ? +A_.jaw.position.y.toFixed(3) : null, dropY: +(A_.headSk?.userData.mouthBone?.position.y ?? 0).toFixed(3),
+      tongueZ: A_.jaw ? +tg.position.z.toFixed(3) : +tg.geometry.boundingBox.min.z.toFixed(3),
+      neck: !!A_.rig.getObjectByName('neck_foot'), eyes: +(A_.rig.parent.getObjectByName('SM_ApeEye_L')?.scale.x ?? 0).toFixed(2) };
+  });
+  const isOpen = (t) => (t.jawY != null ? t.jawY < -0.15 && t.tongueZ < -0.15 : t.dropY < -0.04 && t.tongueZ < -0.08);
+  let talk = await seeTalk();
+  for (let i = 0; i < 20 && !(isOpen(talk) && talk.eyes > 1.2); i++) { await sleep(300); talk = await seeTalk(); }   // the level eases in (slowly on a busy machine)
   console.log('  B sees A talk', talk);
   await A.evaluate(() => { clearInterval(window.__talk); });
-  ok(talk.jawY < -0.15 && talk.tongueZ < -0.15 && talk.neck && talk.eyes > 1.2, 'remote ape drops its jaw (the cheeks stretch), sticks its tongue out and its eyes grow with A\'s voice');
+  const opened = isOpen(talk);
+  ok(opened && talk.neck && talk.eyes > 1.2, 'remote ape opens its mouth (the lower face stretches down), sticks its tongue out and its eyes grow with A\'s voice');
   await B.evaluate(() => { let r = window.__net.G.playerApe.chest; while (r.parent && r.parent.parent) r = r.parent; r.visible = false; window.__net.G.apeHead.visible = false; });   // hide B's own ape for the picture
   // render B's view of A's ape from in front
   const shot = await B.evaluate(() => {
