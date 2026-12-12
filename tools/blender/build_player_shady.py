@@ -13,10 +13,12 @@ game rigs it the same way. His model (torso, long arms, big round head, light fa
     a slit along the back of his smile, a dark pocket inside (roof, floor, back wall) joined to the lips, a
     jaw weight on every vertex ('_jaw', the game drops it down and forward so the lower face stretches as
     one piece), a row of top teeth, and a path for the game's tongue (see cut_mouth);
-  - coloured our way: the vertex colour holds the patches (G = skin: his light face mask, ears and chest
-    plate; B = mouth: his smile line and nostrils) as signed distances, like the SDF ape, so the game
-    draws them in our palette (blue coat, tan skin);
-  - given our big amber eyes where his black ones are, and our three-spike tuft.
+  - coloured in his design (STYLE=his, the default since Dec 12): his light face mask, ears and chest plate and
+    his dark pupils, nostrils and smile line come from his colour map as a tone map in his UVs
+    (assets/ape-tone.png; vertex alpha 0 marks his skin), so the game draws his painted edges crisply with
+    the coat colour of your choice; the inside of the mouth is mouth colour by vertex; black eyeballs with a
+    light rim where his eyes are; no tuft. STYLE=ours gives the earlier restyle: patches as vertex signed
+    distances (blue coat, tan skin), our big amber eyes and our three-spike tuft.
 The head's measurements the game needs (mouth slit height, neck blend, cheek edge) go in the .json.
 """
 import bpy, bmesh, sys, os, json, math, copy
@@ -47,6 +49,18 @@ HAND_S = 1.35                # our hands, bigger to suit his thick arms (scaled 
 WRIST_CUT = -0.02            # his arm ends 2 cm up from his wrist joint (its thinnest), inside our hand's cuff
 
 def log(*a): print('[shady]', *a, flush=True)
+
+# STYLE 'his' (default since Dec 12, Shady: "change the current player to this design"): his own painted
+# design: the face mask, ears and chest plate, the black eyes, nostrils and smile line come from his colour
+# map, kept as a UV tone map (assets/ape-tone.png) so the patch edges are as crisp as his painting; no tuft;
+# our eyeballs black with a light rim like his. STYLE 'ours': the earlier restyle (vertex patches, amber
+# eyes, tuft).
+STYLE = os.environ.get('STYLE', 'his')
+HIS = STYLE == 'his'
+TONE_PNG = os.path.join(BA.OUT_DIR, 'ape-tone.png')
+TONE_RES = 1024
+FUR_UV = None   # set by tone_map: a UV well inside his plain fur (for faces added to his skin: caps)
+DARK_UV = None  # a UV inside his dark smile line (for the inside of the mouth)
 
 # ---------------------------------------------------------------- his model, posed and placed
 def load_his(pose=None, keep_groups=False):
@@ -143,6 +157,76 @@ def tone_his(ob, eye_z):
     log('tone: skin', int(skin.sum()), 'mouth', int(mouth.sum()), 'of', len(P))
     return g, b
 
+def tone_map(ob):
+    """assets/ape-tone.png from his colour map, in his UVs: R = his light patches (face mask, ears, chest
+    plate, the eyes' light rims and shines), G = his dark details (pupils, nostrils, smile line), both soft
+    0..1 masks with 0.5 on the painted edge (the game draws them crisply with smoothstep). Pixels outside
+    his UV islands take the nearest island's value, so filtering never bleeds the black background in."""
+    global FUR_UV, DARK_UV
+    from PIL import Image, ImageDraw
+    from scipy import ndimage
+    img = next(i for i in bpy.data.images if 'basecolor' in i.name)
+    W, H = img.size; px = np.empty(W * H * 4, np.float32); img.pixels.foreach_get(px)
+    px = px.reshape(H, W, 4)[::-1, :, :3]   # Blender's rows run bottom-up; the PNG's (and glTF's v) top-down
+    lum = px.mean(2) * 255
+    me = ob.data
+    uv = np.empty(len(me.loops) * 2); me.uv_layers.active.data.foreach_get('uv', uv); uv = uv.reshape(-1, 2)
+    isl = Image.new('L', (W, H), 0); d = ImageDraw.Draw(isl)
+    for p in me.polygons:
+        pts = [(float(uv[l, 0] * W), float((1 - uv[l, 1]) * H)) for l in p.loop_indices]
+        d.polygon(pts, fill=255, outline=255)
+    isl = np.asarray(isl) > 0
+    light = isl & (lum > 125)
+    def drop_specks(m, n_px):   # flecks of the other colour along his islands' ragged edges
+        lab, n = ndimage.label(m)
+        if not n: return m
+        size = ndimage.sum(m, lab, np.arange(1, n + 1))
+        return m & np.concatenate([[False], size >= n_px])[lab]
+    light = drop_specks(light, 40)
+    light = ~drop_specks(~light & isl, 60) & isl   # (small fur specks inside a patch go too)
+    dark = isl & (lum < 32)
+    # dark details are the ones on or next to his light patches (not shadowed creases in the fur)
+    near_light = ndimage.binary_dilation(light, iterations=14)
+    lab, n = ndimage.label(dark)
+    keep = np.zeros(n + 1, bool); keep[np.unique(lab[near_light & dark])] = True; keep[0] = False
+    dark = drop_specks(keep[lab], 12)
+    # thin dark lines drawn inside his light patches (the smile, the nostrils' rims): light all round
+    closed = ndimage.binary_closing(light, structure=np.ones((3, 3)), iterations=6)
+    dark |= drop_specks(isl & closed & ~light & (lum < 110), 12)
+    # inside his nostrils (his map paints them fur-grey): every texel of the nose's faces that isn't light, dark
+    P = np.array([v.co[:] for v in me.vertices])
+    nd = Image.new('L', (W, H), 0); dn = ImageDraw.Draw(nd)
+    for p in me.polygons:
+        vs = list(p.vertices); q = P[vs]
+        if (np.abs(q[:, 0]) < 0.06).all() and (q[:, 2] > SLIT_Z + 0.02).all() and (q[:, 2] < 0.68).all() and (q[:, 1] > 0.15).all():
+            dn.polygon([(float(uv[l, 0] * W), float((1 - uv[l, 1]) * H)) for l in p.loop_indices], fill=255, outline=255)
+    dark |= (np.asarray(nd) > 0) & ~light & isl
+    # and his darker holes inside a light patch (the nostrils, the smile): light all round them
+    holes = ndimage.binary_fill_holes(light) & ~light & isl & (lum < 100)
+    dark |= drop_specks(holes, 12)
+    out = []
+    idx = ndimage.distance_transform_edt(~isl, return_distances=False, return_indices=True)
+    for m in (light, dark):
+        m = m[idx[0], idx[1]]   # pad outside the islands first (blurring against the black outside would eat the patches' edges along every seam)
+        out.append(ndimage.gaussian_filter(m.astype(np.float32), 1.6))
+    rgb = np.stack([out[0], out[1], np.zeros_like(out[0])], 2)
+    Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)).resize((TONE_RES, TONE_RES), Image.LANCZOS).save(TONE_PNG, optimize=True)
+    # a fur UV and a dark-line UV, deep inside their patches
+    fur = isl & ~ndimage.binary_dilation(light | dark, iterations=20)
+    dist = ndimage.distance_transform_edt(fur); yx = np.unravel_index(np.argmax(dist), dist.shape)
+    FUR_UV = ((yx[1] + 0.5) / W, 1 - (yx[0] + 0.5) / H)
+    dist = ndimage.distance_transform_edt(dark); yx = np.unravel_index(np.argmax(dist), dist.shape)
+    DARK_UV = ((yx[1] + 0.5) / W, 1 - (yx[0] + 0.5) / H)
+    log('tone map', TONE_PNG, 'light px', int(light.sum()), 'dark px', int(dark.sum()), 'fur uv', FUR_UV, 'dark uv', DARK_UV)
+
+def set_uv(ob, faces, uvv):
+    """Every corner of these faces (indices) at one UV."""
+    me = ob.data
+    if not me.uv_layers: return
+    lay = me.uv_layers.active.data
+    for fi in faces:
+        for l in me.polygons[fi].loop_indices: lay[l].uv = uvv
+
 def set_tone(ob, g, b):
     me = ob.data
     me.materials.clear(); me.materials.append(BA.material(*BA.BODY_MAT))
@@ -150,10 +234,21 @@ def set_tone(ob, g, b):
     for n in [a.name for a in me.color_attributes]: me.color_attributes.remove(me.color_attributes[n])
     ca = me.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
     n = len(me.vertices)
-    ca.data.foreach_set('color', np.stack([np.ones(n), g, b, np.ones(n)], axis=1).astype(np.float32).ravel())
+    # alpha 0: his own skin, whose patches the game reads from the tone map (his UVs); 1: the vertex tone
+    a = np.zeros(n) if HIS else np.ones(n)
+    if HIS:   # his dark details come from the map; only the mouth's inside is mouth by vertex: the top and
+        # bottom walls of his smile's slot (his map paints them fur-grey: the closed smile read as a fur line)
+        P = np.array([v.co[:] for v in me.vertices]); N = np.array([v.normal[:] for v in me.vertices])
+        x, y, z = P.T
+        b = np.zeros(n)
+        slot = (np.abs(x) < CORNER - 0.002) & (np.abs(z - (SLIT_Z + SLIT_CURVE * x * x)) < 0.012) & (y > 0.12) & (np.abs(N[:, 2]) > 0.6)
+        b[slot] = 1.0
+        log('his smile slot walls (mouth colour):', int(slot.sum()), 'verts')
+    ca.data.foreach_set('color', np.stack([np.ones(n), g, b, a], axis=1).astype(np.float32).ravel())
     me.color_attributes.active_color = ca
     me.attributes.default_color_name = 'Col'
-    while me.uv_layers: me.uv_layers.remove(me.uv_layers[0])
+    if not HIS:
+        while me.uv_layers: me.uv_layers.remove(me.uv_layers[0])
 
 def split(ob, keep, name):
     """Faces whose centre passes keep(c) go to a new object called name."""
@@ -335,6 +430,10 @@ def cut_mouth(head):
             if abs(v.normal.z) > 0.6 or (v.normal.y > 0.6 and y < lips_back(x) + 0.006):
                 c = v[col]; v[col] = (c[0], max(c[1], 0.9), 1.0, c[3])
     bm.normal_update()
+    uvl = bm.loops.layers.uv.active
+    if uvl is not None and DARK_UV is not None:   # the pocket reads as the dark line on the tone map too
+        for f_ in bag + wall:
+            for l_ in f_.loops: l_[uvl].uv = DARK_UV
     for f_ in bm.faces: f_.smooth = True
     lips = dict(upper=[v.co.copy() for v in upper], lower=[v.co.copy() for v in lower], corners=[v.co.copy() for v in corner],
                 lower_w=[v[jl] for v in lower], skin=skin)
@@ -457,10 +556,18 @@ def cap(ob):
         loops.append(loop)
     for loop in loops:
         faces = bmesh.ops.holes_fill(bm, edges=loop, sides=10000)['faces']
-        bmesh.ops.triangulate(bm, faces=faces)
+        faces = bmesh.ops.triangulate(bm, faces=faces)['faces']
+        uvl = bm.loops.layers.uv.active
+        if uvl is not None and FUR_UV is not None:   # the caps read as plain fur on the tone map
+            for f_ in faces:
+                for l_ in f_.loops: l_[uvl].uv = FUR_UV
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)   # the caps face out like the rest
     bm.normal_update(); bm.to_mesh(ob.data); bm.free()
     log('capped', ob.name, len(loops), 'open ends')
+
+def his_eyes():
+    """His eyes: big glossy black discs with a light grey rim (our eyeballs, black where ours are amber)."""
+    if HIS: BA.EYE_COLS.update(Iris=BA.EYE_COLS['Pupil'], Sclera=(0.54, 0.535, 0.52))
 
 def add_tuft(head, ape):
     """Our three-spike tuft on his crown, joined into the head mesh."""
@@ -481,6 +588,7 @@ def main():
     his, J = load_his()
     eye_c, eye_z = find_eyes(his)
     g, b = tone_his(his, eye_z)
+    if HIS: tone_map(his)
     set_tone(his, g, b)
 
     # ---- our ape: hands, finger bones, tuft (from the SDF), moved onto his wrists
@@ -501,13 +609,14 @@ def main():
     cap(body)
     cap(head)
     mouth_info = cut_mouth(head)
-    add_tuft(head, ape)
+    if not HIS: add_tuft(head, ape)
 
     # ---- eyes: ours, at his
     for s in (-1, 1):
         c = eye_c[s].copy(); c[1] += 0.012 - EYE_R + 0.005   # the front of the ball 1.7 cm proud of his eye disc
         ape.points[f'eye{s}'] = c
     ape_sdf.EYE_R = EYE_R
+    his_eyes()
     eyes = BA.add_eyes(ape, lambda side: head)
     teeth = make_teeth(mouth_info); teeth.parent = head
     # the model's own dark mouth blob (hidden in the game; the mouth parts are built there)
@@ -605,7 +714,7 @@ def main():
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs: o.select_set(True)
     bpy.ops.export_scene.gltf(filepath=OUT + '.glb', export_format='GLB', use_selection=True, export_yup=True,
-                              export_apply=False, export_normals=True, export_materials='EXPORT', export_texcoords=False,
+                              export_apply=False, export_normals=True, export_materials='EXPORT', export_texcoords=HIS,
                               export_skins=True, export_animations=False, export_def_bones=False,
                               export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_attributes=True)
     # how far in front of the eyes the lips are, against our ape's 6.8 cm: the mouth parts move by the difference

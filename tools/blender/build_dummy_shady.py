@@ -378,6 +378,7 @@ def main():
     his, J0 = PS.load_his(pose=arm_pose(be), keep_groups=True)
     eye_c, eye_z = PS.find_eyes(his)
     g, b = PS.tone_his(his, eye_z)
+    if PS.HIS: PS.tone_map(his)   # (the same map as the player's: the same UVs)
     PS.set_tone(his, g, b)
     arms, hands, _ = PS.fit_hands(his, J0, ape, tris=FIST_TRIS)
     PS.cap(his)   # his wrist ends (inside the cuffs) and the small holes in his model
@@ -387,18 +388,19 @@ def main():
     bpy.ops.object.modifier_apply(modifier=dec.name)
     log('his mesh', n0, '->', len(his.data.polygons), 'tris')
     body_bvh = bvh_of([his])   # his closed skin alone: the organs are fitted inside it
-    PS.add_tuft(his, ape)
-    # the tuft's base sits deep in his skull: that part goes (it would show as a lump of fur round the brain)
-    bm = bmesh.new(); bm.from_mesh(his.data)
-    dl = bm.verts.layers.deform.active
-    def buried(f):
-        c = f.calc_center_median(); loc, nrm, _, _ = body_bvh.find_nearest(c)
-        return all(len(v[dl]) == 0 for v in f.verts) and -(c - loc).dot(nrm) > 0.004
-    gone = [f for f in bm.faces if buried(f)]
-    bmesh.ops.delete(bm, geom=gone, context='FACES')
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-    bm.to_mesh(his.data); bm.free()
-    log('tuft: dropped', len(gone), 'faces inside his skull')
+    if not PS.HIS:   # (his design has no tuft)
+        PS.add_tuft(his, ape)
+        # the tuft's base sits deep in his skull: that part goes (it would show as a lump of fur round the brain)
+        bm = bmesh.new(); bm.from_mesh(his.data)
+        dl = bm.verts.layers.deform.active
+        def buried(f):
+            c = f.calc_center_median(); loc, nrm, _, _ = body_bvh.find_nearest(c)
+            return all(len(v[dl]) == 0 for v in f.verts) and -(c - loc).dot(nrm) > 0.004
+        gone = [f for f in bm.faces if buried(f)]
+        bmesh.ops.delete(bm, geom=gone, context='FACES')
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+        bm.to_mesh(his.data); bm.free()
+        log('tuft: dropped', len(gone), 'faces inside his skull')
     for h in hands.values():
         h.vertex_groups.new(name='OUR_HAND').add(list(range(len(h.data.vertices))), 1.0, 'REPLACE')
     bpy.ops.object.select_all(action='DESELECT')
@@ -428,6 +430,7 @@ def main():
         c = eye_c[s].copy(); c[1] += 0.012 - PS.EYE_R + 0.005
         ape.points[f'eye{s}'] = c
     ape_sdf.EYE_R = PS.EYE_R
+    PS.his_eyes()
     eyes = BA.add_eyes(ape, lambda side: objs[f'head_{side}'])
 
     # ---- his skull's middle (between the ears, level with the top of the eyes, halfway front to back)
@@ -464,7 +467,7 @@ def main():
     meta['arms'] = {('L' if s < 0 else 'R'): {k: np.asarray(arms[s][k]).tolist() for k in ('shoulder', 'elbow', 'wrist')} for s in (-1, 1)}
     meta['source'] = 'Shady (made with Tripo)'
 
-    BA.export_glb(list(objs.values()) + eyes, os.path.join(OUT_DIR, 'ape-dummy.glb'))
+    BA.export_glb(list(objs.values()) + eyes, os.path.join(OUT_DIR, 'ape-dummy.glb'), texcoords=PS.HIS)
     with open(os.path.join(OUT_DIR, 'ape-dummy.json'), 'w') as fh:
         json.dump(BA.convert_meta(meta), fh, separators=(',', ':'))
     bpy.ops.object.select_all(action='DESELECT')

@@ -33,7 +33,7 @@ const AI = { chaseSpeed: 4.0, walkSpeed: 1.35, searchSpeed: 2.15, reach: 1.5, hi
 // can see you (any way round, 22 m) or hear you; 3 s without either and it goes to where it last saw you
 // and searches there. Step into the safe zone and it gives up and goes off somewhere far from it.
 const SENSE = { see: 12, seeCos: Math.cos(1.13), hear: 3.5, hearFast: 7, fastSpeed: 2.2, touch: 2, chaseSee: 22, lose: 3, drain: 0.3, look: 0.4 };
-const PLAYER_COLOR_FALLBACK = 0x5a7ec0;
+const PLAYER_COLOR_FALLBACK = 0x4f5f73;
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const ease = (k) => 1 - (1 - k) ** 3;

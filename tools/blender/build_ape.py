@@ -404,13 +404,13 @@ def add_eyes(ape, parent_for):
             out.append(so)
     return out
 
-def export_glb(objs, path):
+def export_glb(objs, path, texcoords=False):
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs:
         o.select_set(True)
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True,
                               export_apply=True, export_normals=True, export_materials='EXPORT',
-                              export_texcoords=False, export_extras=True, export_vertex_color='ACTIVE',
+                              export_texcoords=texcoords, export_extras=True, export_vertex_color='ACTIVE',
                               export_all_vertex_colors=False)
 
 def y_up(v):
