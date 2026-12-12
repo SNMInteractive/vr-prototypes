@@ -98,7 +98,7 @@ async function onSend(page, raw) {
   }
 }
 
-async function openClient(browser, name, query = '') {
+async function openClient(browser, name, query = '?map=playground') {   // (the dummy checks need the playground; the lobby is the default map)
   const ctx = await browser.newContext({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 1 });
   await ctx.grantPermissions(['microphone'], { origin: ORIGIN });
   const page = await ctx.newPage();
@@ -115,7 +115,7 @@ async function openClient(browser, name, query = '') {
     route.fulfill({ status: 200, body: fs.readFileSync(file), contentType: types[path.extname(file)] || 'application/octet-stream' });
   });
   await page.goto(`${ORIGIN}/${query}`);
-  await page.waitForFunction(() => window.__net?.net?.joined, null, { timeout: 30000 });
+  await page.waitForFunction(() => window.__net?.net?.joined, null, { timeout: 120000 });   // (a third page loads slowly on a busy machine)
   await page.waitForFunction(() => window.__net.remotes.kitReady.then(() => true), null, { timeout: 120000 });
   return page;
 }

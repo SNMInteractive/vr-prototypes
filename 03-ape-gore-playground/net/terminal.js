@@ -4,7 +4,7 @@
 // edit the code, MIC mutes or unmutes your voice. On the desktop page you can click the keys.
 import * as THREE from 'three';
 
-const POS = new THREE.Vector3(-1.75, 0, 2.15);   // on the floor, left of spawn (the mirror is on the right)
+const POS = new THREE.Vector3(-1.75, 0, 2.15);   // the playground's: on the floor, left of spawn (the mirror is on the right)
 const MAX_CODE = 6;
 const KEYS = [
   ['1', 0, 0], ['2', 1, 0], ['3', 2, 0], ['DEL', 3, 0],
@@ -30,11 +30,14 @@ function canvasTex(w, h) {
   return { c, ctx: c.getContext('2d'), tex };
 }
 
-export function createTerminal(G, net, actions) {
+// at: where it stands on which map ({ parent, colliders, pos, yaw }); by default the playground's, left of spawn.
+// The lobby has one too (net.js makes both).
+export function createTerminal(G, net, actions, at = {}) {
   const root = new THREE.Group();
-  root.position.copy(POS);
-  root.rotation.y = Math.PI / 2;   // its front (+z) faces +x, toward spawn
-  (G.world || G.scene).add(root);   // part of the playground (hidden on the baboon map)
+  root.position.copy(at.pos ?? POS);
+  root.rotation.y = at.yaw ?? Math.PI / 2;   // its front (+z) faces +x, toward spawn
+  (at.parent ?? G.world ?? G.scene).add(root);   // part of its map (hidden with it)
+  const colliderList = at.colliders ?? G.colliders;
   const lam = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
   const box = (sx, sy, sz, mat, x, y, z, parent = root) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
@@ -87,7 +90,7 @@ export function createTerminal(G, net, actions) {
   root.updateMatrixWorld(true);
   const addCollider = (obj) => {
     const b = new THREE.Box3().setFromObject(obj);
-    G.colliders.push({ min: b.min.clone(), max: b.max.clone() });
+    colliderList.push({ min: b.min.clone(), max: b.max.clone() });
   };
   addCollider(root.children[0]);
   const monitorBox = root.children.find((o) => o.isMesh && o.geometry.parameters?.width === 0.52);
@@ -192,8 +195,9 @@ export function createTerminal(G, net, actions) {
 
   // desktop: click a key
   const ray = new THREE.Raycaster();
+  const shown = () => { for (let o = root; o; o = o.parent) if (!o.visible) return false; return true; };
   G.renderer.domElement.addEventListener('click', (e) => {
-    if (G.renderer.xr.isPresenting) return;
+    if (G.renderer.xr.isPresenting || !shown()) return;
     const ndc = new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
     ray.setFromCamera(ndc, G.camera);
     const hit = ray.intersectObject(face)[0];
@@ -205,6 +209,7 @@ export function createTerminal(G, net, actions) {
 
   let timer = 0;
   function step(dt) {
+    if (!shown()) return;   // its map is hidden
     blink += dt;
     timer += dt;
     if (noticeT > 0) { noticeT -= dt; if (noticeT <= 0) { notice = ''; dirty = true; } }
