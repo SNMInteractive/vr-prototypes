@@ -200,6 +200,7 @@ export function createRemoteApes(G) {
     const t = (d.t ?? 0) / 1000, n = now();
     p.tl.observe(t, n);
     p.seen = n;
+    if (d.col != null && d.col !== p.color) setColor(p, d.col);   // their coat (the lobby's dye station)
     if (!d.h) return;   // a body-only update (desktop player)
     const last = p.snaps[p.snaps.length - 1];
     if (last && t <= last.t) return;   // (a repeat: the clock must only move on)
@@ -301,6 +302,19 @@ export function createRemoteApes(G) {
     };
     apply();
     if (!p.ape) kitReady.then(apply);
+  }
+
+  // a new coat colour: the body material and the name tag
+  function setColor(p, color) {
+    p.color = color;
+    if (p.ape) p.ape.bodyMat.color.setHex(color);
+    const tag = label(p.nr, color);
+    tag.position.copy(p.tag.position);
+    tag.visible = p.tag.visible;
+    p.tag.material.map.dispose();
+    p.group.remove(p.tag);
+    p.group.add(tag);
+    p.tag = tag;
   }
 
   function clear() { for (const nr of [...players.keys()]) remove(nr); }
