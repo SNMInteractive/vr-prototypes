@@ -25,7 +25,7 @@
   <b>Ape gore playground</b><br>
   <b>The lobby</b> is where you start: the computer on the left wall joins a room by code, the board above it lists every ape in this lobby, and at the dye station on the right you dip a hand in a paint bucket to change your coat (everyone sees it; it is kept for next time), with a mirror to see it. The hall north has a side hall to the <b>mode room</b> (push a button: PLAYGROUND or BONEGRIN) and ends at the cosmetics store, closed for now (coming soon). Climb the log stairs in the back corner to the ledge. Shady's boombox by the back wall plays his music: poke (or click) its buttons to pause, play on, or skip to the next song; everyone in the room hears the same, and it gets quieter as you walk away. Each map has a gold LOBBY button to come back. <code>?map=playground</code> or <code>?map=baboon</code> start on those maps.<br>
   Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is 7.5 m/s² (a bit lighter than Earth's; the floaty preset, B, keeps the old low gravity).<br>
-  Grip: grab an ape dummy. Grab two parts of it with both grips and pull your hands apart: the joint between them tears. Grab a hand and the body and the hand comes off; the head comes off at the neck, arms at the shoulder or elbow; both halves of the body split it down the middle. The skin stretches before it tears. Parts and chunks can be thrown. Push something you hold into the floor (or a wall) and let go: it shoots out, faster the deeper it was.<br>
+  Grip: grab an ape dummy. Grab two parts of it with both grips and pull your hands apart: the joint between them tears. Grab a hand and the body and the hand comes off; the head comes off at the neck, arms at the shoulder or elbow; both halves of the body split it down the middle. The skin stretches before it tears. Parts and chunks can be thrown. What you hold stays on top of the floor (you can't push it in); push it into a wall or a box and let go and it pops back out.<br>
   Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
   Watch on the back of your right wrist: poke - / + with your left index finger (keep the left trigger released) for volume, brightness and height (lower it if your hands can't reach the floor).<br>
   Look in the mirror next to spawn to see yourself: the same ape as the dummies, with your head, arms, hands and fingers following you.<br>
@@ -221,6 +221,14 @@ addBox(8, 1.5, 4, 0.4, 3, 6, matTile);
 
 // ---------- Collision helpers ----------
 const _q = new THREE.Vector3();
+// The ground: a big slab whose top is the floor (y = 0) on every map. Anything inside it, or that got under
+// it, always goes straight back up to exactly the top, never out the bottom or a side (Shady, Dec 12: "not
+// higher, not lower"). So nothing floats over the floor, sinks into it or falls through it.
+function isGround(c) {
+  if (c.ground === undefined) c.ground = Math.abs(c.max.y) < 0.01 && c.max.y - c.min.y >= 0.4 && c.max.x - c.min.x >= 2 && c.max.z - c.min.z >= 2;
+  return c.ground;
+}
+const overGround = (c, p) => p.x >= c.min.x && p.x <= c.max.x && p.z >= c.min.z && p.z <= c.max.z;
 // Push a sphere (center p, radius r) out of every collider. Returns { push, normal } or null.
 function resolveSphere(p, r) {
   const push = new THREE.Vector3();
@@ -230,7 +238,10 @@ function resolveSphere(p, r) {
     _q.copy(c).clamp(b.min, b.max);
     const d = c.distanceTo(_q);
     let n, depth;
-    if (d > 1e-6) {
+    if (isGround(b) && overGround(b, c) && c.y < b.max.y + r) {   // on, in or under the ground: up to its top
+      n = new THREE.Vector3(0, 1, 0);
+      depth = b.max.y + r - c.y;
+    } else if (d > 1e-6) {
       if (d >= r) continue;
       n = c.clone().sub(_q).divideScalar(d);
       depth = r - d;
@@ -1741,9 +1752,10 @@ function release(h) {
   b.ang.copy(h.ang);
   launchIfBuried(b);
 }
-// Let go of something you pushed into the ground (or a wall) and it shoots out at high speed, the
-// deeper the faster (Shady, Dec 11).
-const LAUNCH = { minDepth: 0.03, base: 9, perM: 110, max: 42 };
+// Let go of something you pushed into a wall or a box and it pops back out, a bit faster the deeper it
+// was. (Dec 11 it shot out at up to 42 m/s with a wild spin; Shady, Dec 12: it flew off and vanished.
+// Now a gentle pop, and the ground can't be pushed into at all: see holdAboveGround.)
+const LAUNCH = { minDepth: 0.03, base: 1, perM: 10, max: 3.5, spin: 3 };
 const _ln = new THREE.Vector3(), _lp = new THREE.Vector3(), _lc = new THREE.Vector3();
 function launchIfBuried(b) {
   let depth = 0;
@@ -1752,12 +1764,28 @@ function launchIfBuried(b) {
   else { b.obj.updateMatrixWorld(); for (const sp of b.samples) test(_lp.copy(sp).applyMatrix4(b.obj.matrixWorld)); }
   if (depth < LAUNCH.minDepth) return 0;
   const speed = Math.min(LAUNCH.max, LAUNCH.base + depth * LAUNCH.perM);
-  _lp.copy(_ln).multiplyScalar(speed).add(_lc.set((Math.random() - 0.5) * 2, 0, (Math.random() - 0.5) * 2));
-  if (b.rag) for (const L of b.rag.links) { L.v.add(_lp); L.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(14); }
-  else { b.vel.add(_lp); b.ang.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(14); }
+  _lp.copy(_ln).multiplyScalar(speed);
+  const spin = () => _lc.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(LAUNCH.spin);
+  if (b.rag) for (const L of b.rag.links) { L.v.add(_lp); L.w.add(spin()); }
+  else { b.vel.add(_lp); b.ang.add(spin()); }
   b.sleeping = false;
-  playSound('splat', b.obj.position, 1, 0.6);
+  playSound('splat', b.obj.position, 0.6, 0.8);
   return speed;
+}
+// A held dummy (or part) is kept on top of the ground: push your hand into the floor and the part stays on
+// it instead of going in. Lifts position p (pose p, q; samples in that frame) by the deepest sample.
+const _hg = new THREE.Vector3(), _hgn = new THREE.Vector3();
+function holdAboveGround(samples, p, q) {
+  let lift = 0;
+  for (const c of colliders) {
+    if (!isGround(c)) continue;
+    for (const sp of samples) {
+      _hg.copy(sp).applyQuaternion(q).add(p);
+      if (overGround(c, _hg)) lift = Math.max(lift, c.max.y - _hg.y);
+    }
+  }
+  if (lift > 0) p.y += lift;
+  return lift;
 }
 
 // ---------- Ripping ----------
@@ -1820,6 +1848,12 @@ const _pn = new THREE.Vector3();
 function pointInCollider(p, out) {
   let best = 0;
   for (const c of colliders) {
+    if (isGround(c)) {   // the ground pushes straight up, however deep (even from under it)
+      if (!overGround(c, p) || p.y >= c.max.y) continue;
+      const d = c.max.y - p.y;
+      if (d > best) { best = d; out.set(0, 1, 0); }
+      continue;
+    }
     if (p.x < c.min.x || p.x > c.max.x || p.y < c.min.y || p.y > c.max.y || p.z < c.min.z || p.z > c.max.z) continue;
     let d = p.x - c.min.x; _pn.set(-1, 0, 0);
     if (c.max.x - p.x < d) { d = c.max.x - p.x; _pn.set(1, 0, 0); }
@@ -1840,6 +1874,7 @@ function stepBody(b, dt) {
   if (b.primary) {   // follow the hand
     _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
     _m.decompose(b.obj.position, b.obj.quaternion, _s);
+    if (holdAboveGround(b.samples, b.obj.position, b.obj.quaternion) > 0) b.obj.position.y += 0.0005;
     b.obj.updateMatrixWorld();
     b.sleeping = false;
     return;
@@ -2319,7 +2354,7 @@ function spawnApe(x, y, z, id = 0, opts = {}) {
 // how much of its bounding box each part fills (mass): the big round cartoon head much less than the rest,
 // so a body held up by one hand hangs head up, below the shoulder
 const RAG_FILL = { head: 0.3 };
-const RAG = { sub: 8, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, holdK: 4000, holdDamp: 12, density: 450 };
+const RAG = { sub: 8, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, maxPop: 2, holdK: 4000, holdDamp: 12, density: 450 };
 const RAG_LIMITS = {   // radians
   neck: { swing: 0.45, twist: 0.6 },
   shoulder: { swing: 1.8, twist: 1.0 },
@@ -2574,6 +2609,7 @@ function stepRagdoll(b, dt) {
   if (held) {
     _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
     _m.decompose(_kx, _kq, _rs);
+    holdAboveGround(held.samples, _kx, _kq);
     _kx0.copy(held.x); _kq0.copy(held.q);
   }
   const sec = b.secondary, soft = sec && sec.ragLink && sec.ragLink !== held && R.links.includes(sec.ragLink) ? sec : null;
@@ -2611,9 +2647,17 @@ function stepRagdoll(b, dt) {
       for (const sp of L.samples) {
         _rb.copy(sp).applyQuaternion(L.q);
         _rh.copy(L.x).add(_rb);
-        const depth = pointInCollider(_rh, _cn);
+        let depth = pointInCollider(_rh, _cn);
         if (!depth) continue;
         touched = true;
+        // a part deep in something moves out at once, without the speed that pushing it out in one substep
+        // would give it (that shot dummies off at hundreds of m/s): only RAG.maxPop m/s of it becomes speed
+        const extra = depth - RAG.maxPop * h;
+        // (the whole body moves, so the joints don't yank the other parts after it)
+        if (extra > 0) {
+          for (const K of R.links) if (!K.kin) { K.x.addScaledVector(_cn, extra); K.xp.addScaledVector(_cn, extra); }
+          _rh.addScaledVector(_cn, extra); depth -= extra;
+        }
         const vn = _rs.crossVectors(L.w, _rb).add(L.v).dot(_cn);
         if (vn < impact) { impact = vn; _cp.copy(_rh); }
         ragPositional(null, null, L, _rb, _rs.copy(_cn).multiplyScalar(-depth), 0, h);
