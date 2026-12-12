@@ -47,7 +47,7 @@ export function createRemoteApes(G) {
     gltf.scene.traverse((o) => { if (o.isMesh && o.geometry.attributes.color && !o.name.startsWith('SM_ApeEye') && !o.parent?.name?.startsWith('SM_ApeEye') && o.material.name !== 'MAT_Ape_Mouth') G.splitTone(o.geometry); });
     G.setApeHead?.(info);   // the head's mouth and neck sizes (the same model as yours)
     kit = { scene: gltf.scene, info, mouthMat: G.furLambert(G.APE_MOUTH, G.SKIN_TEX, 9) };
-    for (const p of players.values()) if (!p.ape) p.ape = buildApe(p);
+    for (const p of players.values()) if (!p.ape) { p.ape = buildApe(p); showApe(p); }
   }).catch((e) => console.warn('remote apes: player model did not load', e));
 
   function label(nr, color) {
@@ -241,8 +241,16 @@ export function createRemoteApes(G) {
     return st;
   }
 
+  // your eyes inside their ape (you both stand on the spawn point, or walk through them): it is hidden till
+  // you step out, so you never look at the inside of their head or body
+  const _eye = new THREE.Vector3();
+  function eyesInside(hp) {
+    const dy = THREE.MathUtils.clamp(hp.y - _eye.y, 0, 0.75);   // their head down to their hips
+    return _eye.distanceToSquared(_fwd.set(hp.x, hp.y - dy, hp.z)) < 0.3 * 0.3;
+  }
   function step(dt) {
     const n = now();
+    G.camera.getWorldPosition(_eye);
     for (const p of players.values()) {
       p.renderT = p.tl.renderTime(n, dt);
       const st = p.snaps.length ? sample(p) : null;
@@ -251,6 +259,8 @@ export function createRemoteApes(G) {
       if (!live) continue;
       p.head.position.copy(st.hp);
       p.head.quaternion.copy(st.hq);
+      const inside = eyesInside(st.hp);
+      if (inside !== !!p.inside) { p.inside = inside; showApe(p); }
       p.tag.position.copy(st.hp).y += 0.3;
       if (p.ape && p.ape.cos && p.ape.cos.mask !== (p.cos | 0)) p.ape.cos.set(p.cos | 0);
       if (p.ape) poseApe(p.ape, st);
@@ -298,8 +308,7 @@ export function createRemoteApes(G) {
     p.look = { hidden: !!look.hidden, ghost: !!look.ghost };
     const apply = () => {
       if (!p.ape) return;
-      p.ape.rig.visible = !p.look.hidden;
-      for (const c of p.head.children) c.visible = !p.look.hidden;   // (the voice hangs here too: hiding it doesn't mute it)
+      showApe(p);
       for (const m of [p.ape.bodyMat, p.ape.bodyIn]) {   // this ape's own coat: see-through for a ghost
         m.transparent = p.look.ghost; m.opacity = p.look.ghost ? 0.28 : 1; m.depthWrite = !p.look.ghost; m.needsUpdate = true;
       }
@@ -307,6 +316,13 @@ export function createRemoteApes(G) {
     };
     apply();
     if (!p.ape) kitReady.then(apply);
+  }
+
+  function showApe(p) {   // hidden: it is the baboon (a monster stands there instead), or your eyes are inside it
+    if (!p.ape) return;
+    const show = !p.look.hidden && !p.inside;
+    p.ape.rig.visible = show;
+    for (const c of p.head.children) c.visible = show;   // (the voice hangs here too: hiding it doesn't mute it)
   }
 
   // a new coat colour: the body material and the name tag
