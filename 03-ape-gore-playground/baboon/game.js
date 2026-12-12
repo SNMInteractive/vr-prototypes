@@ -2,7 +2,7 @@
 //
 // Alone in the map (offline, or the only ape in your room): the baboon is the computer. It breathes in
 // the dark and wanders. It has to see you (in front of it, nothing in the way) or hear you (close by, or
-// running near it): then it comes to look, rears up roaring, and gallops at you on its knuckles, leaving
+// running near it): then it comes to look, rears up with a hoot, and gallops at you on its knuckles, leaving
 // bloody hand prints, and rips you apart. You come back at the spawn a few seconds later.
 //
 // Two to twenty apes in the room: a game runs by itself. A wheel at the spawn spins and picks one ape to
@@ -22,7 +22,8 @@ import { COATS } from '../net/remote-apes.js';
 const ROUND_TIME = 180, SPIN_TIME = 7, WAIT_TIME = 5, END_TIME = 7;   // s
 const BABOON_SCALE_PLAYER = 1.6;   // the baboon player's hands and eyes are this much bigger (long arms, a giant)
 const KILL_REACH = 0.3;            // m from the baboon's hand to a part of an ape
-const AI = { chaseSpeed: 4.6, walkSpeed: 1.5, searchSpeed: 2.4, reach: 1.5, hitReach: 2.0, attackTime: 0.65, radius: 0.5, roarTime: 0.9 };
+// speeds in m/s: a little slower since Shady's playtest (were chase 4.6, walk 1.5, search 2.4)
+const AI = { chaseSpeed: 4.0, walkSpeed: 1.35, searchSpeed: 2.15, reach: 1.5, hitReach: 2.0, attackTime: 0.65, radius: 0.5, roarTime: 0.9 };
 // The computer Bonegrin's detect zone (Shady: "make him have a detect zone cuz instantly after you go out of
 // the safe zone the monster starts chasing you"). It used to see you anywhere within 18 m, all round and
 // through walls. Now it has to see you (in front of it, within 12 m, nothing in the way) or hear you (3.5 m
@@ -41,6 +42,7 @@ export async function createBaboonGame(G) {
   const kit = await loadBaboonKit('assets/baboon.glb', G.envMap);
   const map = buildBaboonMap(G.scene);
   map.loadPiles();   // skull piles show up when their model is in; colliders are there from the start
+  map.loadStatues();   // the same for the stone statues
   const coatOf = (nr) => G.NET.remote?.(nr)?.color ?? COATS[(nr - 1) % COATS.length];   // their own coat (the lobby's dye station)
   const myNr = () => G.NET.roster?.()?.me ?? 0;
 
@@ -57,8 +59,18 @@ export async function createBaboonGame(G) {
     stomp: buf(0.5, (t, n, lp) => Math.sin(2 * Math.PI * (55 - 25 * t) * t) * Math.exp(-t * 9) * 0.8 + lp * 1.5 * Math.exp(-t * 22)),
     // a hand landing on the ground: a short dull thud
     thud: buf(0.3, (t, n, lp) => Math.sin(2 * Math.PI * (72 - 30 * t) * t) * Math.exp(-t * 17) * 0.7 + lp * 1.2 * Math.exp(-t * 24)),
+    // a growl you hear in its throat more than its breath (Shady: the roar was a loud, windy sound that scared
+    // him; it was mostly noise): tones first, a little breath under them
     roar: buf(2.2, (t, n, lp, lp2) => { const env = Math.min(1, t * 4) * Math.exp(-Math.max(0, t - 0.6) * 2.2); const f = 85 + 25 * Math.sin(t * 7) - 20 * t;
-      return env * (0.6 * Math.sign(Math.sin(2 * Math.PI * f * t)) * 0.4 + 0.5 * Math.sin(2 * Math.PI * f * 2.01 * t) + lp2 * 1.4 + lp * 2); }),
+      return env * (0.24 * Math.sign(Math.sin(2 * Math.PI * f * t)) + 0.55 * Math.sin(2 * Math.PI * f * 2.01 * t) + 0.3 * Math.sin(2 * Math.PI * f * t) + lp2 * 0.25 + lp * 0.7); }),
+    // it has spotted you: two short ape hoots, rising ("hoo-HOO"), instead of a roar
+    spot: buf(0.75, (t, n, lp) => { let v = 0;
+      for (const [t0, f0, a] of [[0, 150, 0.8], [0.3, 175, 1]]) {
+        const u = (t - t0) / 0.28; if (u < 0 || u > 1) continue;
+        const env = Math.sin(Math.PI * u) ** 1.5 * a, f = f0 + 80 * u, ph = 2 * Math.PI * f * (t - t0);
+        v += env * (Math.sin(ph) + 0.3 * Math.sin(2 * ph) + 0.1 * Math.sin(3 * ph) + lp * 0.5);
+      }
+      return v * 0.6; }),
     breath: buf(1.6, (t, n, lp, lp2) => { const env = Math.sin(Math.PI * Math.min(1, t / 1.5)) ** 2; return env * (lp * 3.5 + lp2 * 0.35 + 0.25 * Math.sin(2 * Math.PI * 55 * t) * (0.5 + 0.5 * Math.sin(t * 30))); }),
     tick: buf(0.05, (t) => Math.sin(2 * Math.PI * 1600 * t) * Math.exp(-t * 90) * 0.6),
     bonk: buf(0.25, (t, n, lp, lp2) => Math.sin(2 * Math.PI * 610 * t) * Math.exp(-t * 28) * 0.8 + Math.sin(2 * Math.PI * 1240 * t) * Math.exp(-t * 45) * 0.3 + lp2 * Math.exp(-t * 60)),
@@ -888,9 +900,9 @@ export async function createBaboonGame(G) {
     aiPick(true);
     sound('breath', ai.m.eyeWorld(_v), 1.6, 0.6);
   }
-  function aiNotice() {   // full alert: it rears up and roars, then charges
+  function aiNotice() {   // full alert: it rears up and hoots, then charges
     ai.state = 'notice'; ai.t = 0;
-    sound('roar', ai.m.eyeWorld(_v), 3, 0.95);
+    sound('spot', ai.m.eyeWorld(_v), 1.3, 1, 4);
   }
   function aiMove(dir, speed, dt) {
     _v.copy(dir).setY(0);
@@ -976,10 +988,10 @@ export async function createBaboonGame(G) {
         if (Math.hypot(ai.seen.x - ai.pos.x, ai.seen.z - ai.pos.z) < 1.2 || ai.t > 8) { ai.arrived = true; ai.t = 0; }
       } else aiMove(_v2.set(0, 0, 0), 0, dt);
       if (inSafe) aiGiveUp();
-      else if (ai.alert >= 1 && sensed) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; sound('roar', ai.m.eyeWorld(_v), 3); ai.roarT = 7; }
+      else if (ai.alert >= 1 && sensed) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; sound('spot', ai.m.eyeWorld(_v), 1.3, 1, 4); ai.roarT = 7; }
       else if (ai.arrived && ai.t > 3) { ai.state = 'walk'; ai.t = 0; ai.alert = Math.min(ai.alert, 0.3); aiPick(); }
     } else if (ai.state === 'run') {
-      if (ai.roarT <= 0) { ai.roarT = 7; sound('roar', ai.m.eyeWorld(_v), 3); }
+      if (ai.roarT <= 0) { ai.roarT = 7; sound('roar', ai.m.eyeWorld(_v), 1.5, 1, 4); }
       if (sensed) { ai.lostT = 0; ai.seen.copy(_me); } else ai.lostT += dt;
       // where it's going: at you while it can tell where you are, else where it last saw you
       const tx = ai.lostT < 0.4 ? _me.x : ai.seen.x, tz = ai.lostT < 0.4 ? _me.z : ai.seen.z;
@@ -1005,7 +1017,7 @@ export async function createBaboonGame(G) {
       if (myDead) { ai.state = 'walk'; ai.t = 0; aiPick(); }
       else if (inSafe) aiGiveUp();
       else if (ai.lostT > SENSE.lose) { ai.state = 'search'; ai.t = 0; ai.arrived = false; }
-      else if (dist < AI.reach && dy > -0.8 && dy < 1.9) { ai.state = 'attack'; ai.attack = { side: Math.random() < 0.5 ? 'L' : 'R', t: 0 }; sound('roar', ai.m.eyeWorld(_v), 3, 1.2); }
+      else if (dist < AI.reach && dy > -0.8 && dy < 1.9) { ai.state = 'attack'; ai.attack = { side: Math.random() < 0.5 ? 'L' : 'R', t: 0 }; sound('roar', ai.m.eyeWorld(_v), 1.8, 1.2, 4); }
     } else if (ai.state === 'attack') {
       aiMove(_v2.set(dx, 0, dz), 1.2, dt);
       const k0 = ai.attack.t;

@@ -235,6 +235,71 @@ export function buildBaboonMap(scene) {
     }).catch((e) => { console.warn('skull piles failed to load', e); return 0; });
     return pilesLoading;
   }
+  // stone statues of a hunched skull-faced ape on a pedestal (Shady's model, made with Tripo, restyled to
+  // flat stone, moss, bone and old blood: assets/statue.glb from tools/statue/shrink_statue.py, 10 k
+  // triangles near, 2.5 k far). Like the piles: spots and colliders here, the model loads later
+  // (loadStatues). Two guard the den facing out, one watches the spawn from past the safe zone, the rest
+  // stand about the map. A fixed spot that's taken moves to the nearest free one.
+  const statueRand = seeded(1307), statues = [];
+  function addStatue(x, z, s, yaw) {
+    // model, 1 m tall at s = 1, faces +z: pedestal, knees and fists fill 0.58 x 0.64 m up to 0.4 m, the
+    // shoulders and head above are 0.42 m wide. Two boxes (turned to the yaw's bounds): you can climb it
+    // and the computer Bonegrin can't see through it.
+    const c = Math.abs(Math.cos(yaw)), sn = Math.abs(Math.sin(yaw));
+    const ext = (w, d) => [(w * c + d * sn) / 2 * s, (w * sn + d * c) / 2 * s];
+    const [px, pz] = ext(0.58, 0.64), [bx, bz] = ext(0.42, 0.62);
+    statues.push({ x, z, s, yaw });
+    taken.push([x, z, 0.5 * s]);
+    colliders.push({ min: new THREE.Vector3(x - px, 0, z - pz), max: new THREE.Vector3(x + px, 0.4 * s, z + pz) });
+    colliders.push({ min: new THREE.Vector3(x - bx, 0, z - bz), max: new THREE.Vector3(x + bx, 0.96 * s, z + bz) });
+    const st = new THREE.Mesh(stainGeo, MAT.blood);
+    st.rotation.x = -Math.PI / 2;
+    st.position.set(x + Math.sin(yaw) * 0.3 * s, 0.006 + statues.length * 0.0001, z + Math.cos(yaw) * 0.3 * s);   // dripped off its teeth
+    st.rotation.z = yaw;
+    st.scale.set(0.24 * s, 0.32 * s, 1);
+    group.add(st);
+  }
+  const isFree = (x, z, r) => taken.every(([tx, tz, tr]) => Math.hypot(x - tx, z - tz) > r + tr);
+  function freeNear(x, z, r, mirror = false) {   // the spot, or the nearest free one within 4 m (mirror: its x-mirror too)
+    for (let d = 0; d <= 4; d += 0.5) {
+      for (let k = 0, n = Math.max(1, Math.round(d * 4)); k < n; k++) {
+        const a = (k / n) * Math.PI * 2, px = x + Math.sin(a) * d, pz = z + Math.cos(a) * d;
+        if (isFree(px, pz, r) && (!mirror || isFree(-px, pz, r))) return [px, pz];
+      }
+    }
+    return null;
+  }
+  {
+    const s = 2.7, p = freeNear(DEN.x + 5.4, DEN.z + 1.4, 0.5 * s + 0.3, true);   // the den's guards, between its skull piles, looking out toward the spawn
+    if (p) for (const sx of [1, -1]) addStatue(DEN.x + (p[0] - DEN.x) * sx, p[1], s, sx * 0.35);
+    const q = freeNear(-5.5, 12, 0.5 * s + 0.3);   // watches the spawn from the dark past the safe zone
+    if (q) addStatue(q[0], q[1], 2.6, Math.atan2(SPAWN.x - q[0], SPAWN.z - q[1]));
+  }
+  for (let i = 0, tries = 0; i < 4 && tries < 2000; tries++) {
+    const x = (statueRand() - 0.5) * (MAP_SIZE - 10), z = (statueRand() - 0.5) * (MAP_SIZE - 10), s = 2.2 + statueRand() * 0.6;
+    const yaw = statueRand() * Math.PI * 2;
+    if (!free(x, z, 0.55 * s + 0.8) || Math.hypot(x - SPAWN.x, z - SPAWN.z + 1) < 9) continue;   // keep the safe zone (r 5 round z - 1) clear
+    addStatue(x, z, s, yaw);
+    i++;
+  }
+  let statuesLoading = null;
+  function loadStatues(url = 'assets/statue.glb') {
+    statuesLoading ??= new GLTFLoader().loadAsync(url).then((gltf) => {
+      const near = gltf.scene.getObjectByName('Statue'), far = gltf.scene.getObjectByName('Statue_far');
+      const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      for (const p of statues) {
+        const lod = new THREE.LOD();
+        lod.addLevel(new THREE.Mesh(near.geometry, mat), 0);
+        lod.addLevel(new THREE.Mesh(far.geometry, mat), 12);
+        lod.position.set(p.x, 0, p.z);
+        lod.rotation.y = p.yaw;
+        lod.scale.setScalar(p.s);
+        group.add(lod);
+      }
+      return statues.length;
+    }).catch((e) => { console.warn('statues failed to load', e); return 0; });
+    return statuesLoading;
+  }
 
   for (let i = 0; i < 14; i++) {
     const a = Math.PI * 0.15 + (i / 13) * Math.PI * 1.7, r = 3.2;
@@ -293,7 +358,7 @@ export function buildBaboonMap(scene) {
     return best;
   }
   return {
-    group, colliders, groundAt, lights, MAT, safe: SAFE, inSafe, piles, loadPiles,
+    group, colliders, groundAt, lights, MAT, safe: SAFE, inSafe, piles, loadPiles, statues, loadStatues,
     spawn: SPAWN, spawnYaw: 0, den: DEN, denYaw: Math.PI,
     wheel: new THREE.Vector3(0, 0, 15.2), board: new THREE.Vector3(3.2, 0, 18.6), button: new THREE.Vector3(-2.6, 0, 20.2),
     env: { background: 0x0a0d14, fog: 0.04, hemi: [0x4a5a80, 0x1c1812, 1.2] },
