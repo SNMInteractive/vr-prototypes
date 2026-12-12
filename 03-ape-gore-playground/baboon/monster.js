@@ -206,9 +206,12 @@ export function createBaboon(kit, opts = {}) {
   }
   let gaitT = 0, curMode = 'ai';
   // a limb in the air moves along its arc; on landing it plants and calls onPlant
-  function swingLimb(l, dt, speed) {
+  function swingLimb(l, dt, speed, vel) {
     if (!l.sw) { l.cur.copy(l.plant); return; }
     l.sw.t = Math.min(1, l.sw.t + dt / l.sw.dur);
+    // where it lands follows the body as it turns (a spot fixed at lift-off ends up behind it after a sharp
+    // turn); going straight this is the same spot
+    l.sw.to.copy(homeOf(l, vel, Math.max(0, l.sw.lead - l.sw.t * l.sw.dur), l.sw.fwd));
     const k = l.sw.t, e = k * k * (3 - 2 * k);
     l.cur.lerpVectors(l.sw.from, l.sw.to, l.sw.reach ? 1 - (1 - e) ** 1.6 : e);   // a reaching claw gets out in front early
     l.cur.y += Math.sin(Math.PI * (l.sw.reach ? k ** 1.3 : k)) * l.sw.lift;   // and is highest late, coming down on its knuckles
@@ -221,20 +224,25 @@ export function createBaboon(kit, opts = {}) {
     for (const l of limbs) {
       if (!gait.use.includes(l.k)) { l.plant = null; l.sw = null; continue; }
       if (!l.plant) { l.plant = homeOf(l, vel, 0).clone(); l.cur.copy(l.plant); }
-      swingLimb(l, dt, speed);
+      swingLimb(l, dt, speed, vel);
     }
-    const busy = (g) => g.some((k) => byK[k].sw);
+    // one group in the air at a time; the next to step is the one left furthest behind its spot. (It used to
+    // be the first group that needed a step: the group that had just landed always needed one again at a
+    // walk, so it stepped over and over and the other group's hand dragged behind the body, Shady's
+    // "one of his hands glitch and go backward".)
+    if (gait.groups.some((g) => g.some((k) => byK[k].sw))) return;
+    let best = null, bestNeed = 0;
     for (const g of gait.groups) {
-      if (busy(g) || gait.groups.some((o) => o !== g && busy(o))) continue;
       let need = 0;
       for (const k of g) { const l = byK[k]; homeOf(l, vel, lead); need = Math.max(need, Math.hypot(l.plant.x - _home.x, l.plant.z - _home.z)); }
-      const trigger = Math.max(gait.min ?? 0.12, 0.45 * speed * dur);
-      if (need > trigger || (speed < 0.2 && need > 0.08 && (gaitT % 0.5) < dt)) {
-        for (const k of g) {
-          const l = byK[k];
-          l.sw = { from: l.plant.clone(), to: homeOf(l, vel, speed < 0.2 ? 0 : lead).clone(), t: 0, dur, lift: (l.hand ? gait.handLift : gait.footLift) ?? 0.15 };
-        }
-        break;   // one group a frame
+      if (need > bestNeed) { best = g; bestNeed = need; }
+    }
+    const trigger = Math.max(gait.min ?? 0.12, 0.45 * speed * dur);
+    if (best && (bestNeed > trigger || (speed < 0.2 && bestNeed > 0.08 && (gaitT % 0.5) < dt))) {
+      for (const k of best) {
+        const l = byK[k];
+        const ld = speed < 0.2 ? 0 : lead;
+        l.sw = { from: l.plant.clone(), to: homeOf(l, vel, ld).clone(), lead: ld, fwd: 0, t: 0, dur, lift: (l.hand ? gait.handLift : gait.footLift) ?? 0.15 };
       }
     }
   }
@@ -252,12 +260,12 @@ export function createBaboon(kit, opts = {}) {
     for (const l of limbs) {
       const g = GALLOP[l.k];
       if (!l.plant) { l.plant = homeOf(l, vel, 0).clone(); l.cur.copy(l.plant); }
-      swingLimb(l, dt, speed);
+      swingLimb(l, dt, speed, vel);
       if (l.sw) continue;
       const up = (g.land - g.air + 1) % 1;
       if (!(wrapped ? up >= p0 || up < stride : up >= p0 && up < stride)) continue;
-      const air = g.air * T;
-      l.sw = { from: l.plant.clone(), to: homeOf(l, vel, air + (1 - g.air) * T * 0.5, l.hand ? GALLOP.reach : 0).clone(), t: 0, dur: air, lift: g.lift, reach: l.hand };
+      const air = g.air * T, ld = air + (1 - g.air) * T * 0.5, fwd = l.hand ? GALLOP.reach : 0;
+      l.sw = { from: l.plant.clone(), to: homeOf(l, vel, ld, fwd).clone(), lead: ld, fwd, t: 0, dur: air, lift: g.lift, reach: l.hand };
     }
   }
   // hand and foot positions for a body that floats (a jumping player): under the hips
