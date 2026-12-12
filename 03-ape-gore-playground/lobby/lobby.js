@@ -26,8 +26,8 @@ const FOYER = { x0: -5, x1: 5, z0: -27, z1: -21, h: 4.5 };            // in fron
 const T = 0.4;                                                         // wall thickness
 export const LOBBY_SPAWN = new THREE.Vector3(0, 0, 3.5);
 // the dye station's paint (your coat): the first is the game's own blue
-export const DYES = [0x5a7ec0, 0xc8423a, 0xd8843a, 0xd8c040, 0x7ac048, 0x3a9a58, 0x2fa0a0, 0x8a5ad0, 0xd86aa8, 0x8a5a3a, 0x8a8e96, 0x34343a, 0xe8e4dc];
-export const DYE_NAMES = ['BLUE', 'RED', 'ORANGE', 'YELLOW', 'LIME', 'GREEN', 'TEAL', 'PURPLE', 'PINK', 'BROWN', 'GREY', 'BLACK', 'WHITE'];
+export const DYES = [0x4f5f73, 0x5a7ec0, 0xc8423a, 0xd8843a, 0xd8c040, 0x7ac048, 0x3a9a58, 0x2fa0a0, 0x8a5ad0, 0xd86aa8, 0x8a5a3a, 0x8a8e96, 0x34343a, 0xe8e4dc];
+export const DYE_NAMES = ['SLATE', 'BLUE', 'RED', 'ORANGE', 'YELLOW', 'LIME', 'GREEN', 'TEAL', 'PURPLE', 'PINK', 'BROWN', 'GREY', 'BLACK', 'WHITE'];
 
 function seeded(seed) {
   let s = seed >>> 0;

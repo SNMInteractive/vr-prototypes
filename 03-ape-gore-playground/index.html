@@ -40,7 +40,7 @@
   Values are kept in the page URL (e.g. <code>?preset=floaty&amp;gravity=7</code>), so reload or bookmark to keep them.
   <label style="display:block;margin-top:6px"><input type="checkbox" id="goreLow"> Reduced gore (also on the watch, or <code>?gore=low</code>)</label>
   Gore test scene: <a href="?scene=goretest" style="color:#ffa531">?scene=goretest</a> (one torn limb end and one body wound).<br>
-  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (restyled with our eyes, hands and tuft), Bonegrin (the monster), flashlight, skull pile, statue (restyled to our stone, moss and blood) and cosmetics (top hat, blue glasses, DEV badge) models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>, <code>assets/statue.glb</code>, <code>assets/cosmetics.glb</code>). Wear them with <code>?wear=hat,glasses,badge</code> (or <code>all</code> / <code>none</code>). The lobby boombox: model and music by Shady (model made with Tripo; <code>assets/boombox.glb</code>, <code>assets/radio/</code>).</small>
+  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (his own design, with our three-finger hands, eyeballs and talking mouth), Bonegrin (the monster), flashlight, skull pile, statue (restyled to our stone, moss and blood) and cosmetics (top hat, blue glasses, DEV badge) models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>, <code>assets/statue.glb</code>, <code>assets/cosmetics.glb</code>). Wear them with <code>?wear=hat,glasses,badge</code> (or <code>all</code> / <code>none</code>). The lobby boombox: model and music by Shady (model made with Tripo; <code>assets/boombox.glb</code>, <code>assets/radio/</code>).</small>
   <div id="tune"></div>
 </div>
 <script type="module">
@@ -94,10 +94,13 @@ const SNAP_RELEASE = 0.3;      // ...and must come back inside this before the n
 const URLQ = new URLSearchParams(location.search);
 // height: your ape head above the floor (m; 0.8 since Shady's Dec 12 playtest: 0.68 was too short); color: your coat (the lobby's dye station)
 const HEIGHT_DEFAULT = 0.8;
-const settings = { volume: 0.7, brightness: 1.0, goreLow: false, height: HEIGHT_DEFAULT, color: 0x5a7ec0, v: 2 };
+// the default coat is Shady's design's slate (Dec 12); blue apes from before keep the dye station's blue only if they picked it
+const COAT_DEFAULT = 0x4f5f73;
+const settings = { volume: 0.7, brightness: 1.0, goreLow: false, height: HEIGHT_DEFAULT, color: COAT_DEFAULT, v: 3 };
 try {
   const saved = JSON.parse(localStorage.getItem('ape-settings') || '{}');
   if (!(saved.v >= 2)) { delete saved.height; saved.v = 2; }   // settings from before the new default height: take the new one
+  if (!(saved.v >= 3)) { if (saved.color === 0x5a7ec0) delete saved.color; saved.v = 3; }   // the old default blue coat: take his slate
   Object.assign(settings, saved);
 } catch { /* ignore */ }
 if (URLQ.get('gore') === 'low') settings.goreLow = true;
@@ -398,9 +401,9 @@ const BONE_TEX = canvasTexture(128, (c, n) => {
 }, 1);
 
 const APE = {
-  fur: new THREE.MeshLambertMaterial({ color: 0x5a7ec0, map: FUR_TEX }),
+  fur: new THREE.MeshLambertMaterial({ color: COAT_DEFAULT, map: FUR_TEX }),
   furDark: new THREE.MeshLambertMaterial({ color: 0x46649e, map: FUR_TEX }),
-  skin: new THREE.MeshLambertMaterial({ color: 0xe9b98c }),
+  skin: new THREE.MeshLambertMaterial({ color: 0xc4c3c0 }),
   eye: new THREE.MeshLambertMaterial({ color: 0xffa531, emissive: 0x3a1a00 }),
   pupil: new THREE.MeshBasicMaterial({ color: 0x111111 }),
   mouth: new THREE.MeshLambertMaterial({ color: 0x3a0608 }),
@@ -2485,7 +2488,12 @@ const furLambert = (color, tex, scale) => triplanar(new THREE.MeshLambertMateria
 // mouth come from the vertex 'tone' (skin, mouth: signed distances, 0.5 on the patch edge, see
 // tools/blender/build_ape.py), so the patch edges stay crisp whatever the triangles; 'color' is the baked
 // ambient occlusion (and the blood stains). Back faces are the dark red body lining.
-const APE_SKIN = 0xe9b98c, APE_MOUTH = 0x2c0707;
+// Colours of Shady's design (his model's painting): slate fur, light grey face, ears and chest plate.
+const APE_SKIN = 0xc4c3c0, APE_MOUTH = 0x2c0707, APE_DARK = 0x141518;
+// his painted patches in his UVs (R light patches, G dark details: 0.5 on the edge), see splitTone
+const APE_DARK_COL = new THREE.Color(APE_DARK);
+const TONE_TEX = new THREE.TextureLoader().load('assets/ape-tone.png');
+TONE_TEX.flipY = false; TONE_TEX.colorSpace = THREE.NoColorSpace; TONE_TEX.anisotropy = 4;
 // furInside: the shell's inside faces draw as dark fur (the dummies: where a swinging arm's skin dips into
 // the body at the armpit, that reads as a crease; a torn joint gets its own cut faces). Otherwise they draw
 // as dark red flesh, for the inside of the mouth.
@@ -2495,23 +2503,28 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false) {
   mat.userData.skinHex = skin;
   const mouthCol = new THREE.Color(mouth);
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { furMap: { value: FUR_TEX }, skinMap: { value: SKIN_TEX }, skinCol: { value: mat.userData.skin }, mouthCol: { value: mouthCol } });
+    Object.assign(sh.uniforms, { furMap: { value: FUR_TEX }, skinMap: { value: SKIN_TEX }, toneMap: { value: TONE_TEX }, skinCol: { value: mat.userData.skin }, mouthCol: { value: mouthCol }, darkCol: { value: APE_DARK_COL } });
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 tone;\nvarying vec2 vTone;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 tone;\nattribute vec2 toneUv;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nvarying vec2 vTone;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <map_fragment>', `
         vec3 tw = pow(abs(normalize(vTriN)), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
         vec3 furT = (texture2D(furMap, vTriP.zy * 7.0) * tw.x + texture2D(furMap, vTriP.xz * 7.0) * tw.y + texture2D(furMap, vTriP.xy * 7.0) * tw.z).rgb;
         vec3 skinT = (texture2D(skinMap, vTriP.zy * 9.0) * tw.x + texture2D(skinMap, vTriP.xz * 9.0) * tw.y + texture2D(skinMap, vTriP.xy * 9.0) * tw.z).rgb;
-        vec2 aa = fwidth(vTone) * 0.75 + 0.002;
-        float sk = smoothstep(0.5 - aa.x, 0.5 + aa.x, vTone.x), mo = smoothstep(0.5 - aa.y, 0.5 + aa.y, vTone.y);
-        diffuseColor.rgb = mix(mix(diffuseColor.rgb * furT, skinCol * skinT, sk), mouthCol, mo);
+        vec2 aa = fwidth(vTone.xy) * 0.75 + 0.002;
+        float sk = smoothstep(0.5 - aa.x, 0.5 + aa.x, vTone.x), mo = smoothstep(0.5 - aa.y, 0.5 + aa.y, vTone.y), dk = 0.0;
+        if (vTone.z > 0.001) {   // his painted design: crisp edges from the tone map
+          vec2 tm = texture2D(toneMap, vToneUv).rg, ta = fwidth(tm) * 0.7 + 0.02;
+          sk = mix(sk, smoothstep(0.5 - ta.x, 0.5 + ta.x, tm.r), vTone.z);
+          dk = vTone.z * smoothstep(0.5 - ta.y, 0.5 + ta.y, tm.g);
+        }
+        diffuseColor.rgb = mix(mix(mix(diffuseColor.rgb * furT, skinCol * skinT, sk), darkCol, dk), mouthCol, mo);
         if (!gl_FrontFacing) diffuseColor.rgb = ${furInside ? 'diffuseColor.rgb * 0.4' : 'vec3(0.16, 0.012, 0.018)'};`)
       // soft fur: a pale sheen where the fur turns away from you, so the coat reads velvety and fuzzy
       .replace('#include <opaque_fragment>', `
-        float furRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.5) * (1.0 - sk) * (1.0 - mo);
+        float furRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.5) * (1.0 - sk) * (1.0 - mo) * (1.0 - dk);
         if (gl_FrontFacing) outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.3) * furRim * 0.2;
         #include <opaque_fragment>`);
   };
@@ -2625,12 +2638,20 @@ function spreadPoints(pos, k) {
 
 // glTF COLOR_0 from Blender holds (ambient occlusion, skin, mouth): AO becomes the grey vertex colour,
 // skin and mouth the 'tone' attribute that toneMat reads.
+// Shady's design (since Dec 12): where the alpha is 0 (his own skin) the patches come from his painting
+// instead, the tone map (assets/ape-tone.png) in his UVs: tone.z is how much.
 function splitTone(geo) {
+  if (geo.attributes.tone) return geo;
   const c = geo.attributes.color, n = geo.attributes.position.count;
-  const col = new Float32Array(n * 3).fill(1), tone = new Float32Array(n * 2);
-  if (c) for (let i = 0; i < n; i++) { const a = c.getX(i); col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = a; tone[i * 2] = c.getY(i); tone[i * 2 + 1] = c.getZ(i); }
+  const col = new Float32Array(n * 3).fill(1), tone = new Float32Array(n * 3);
+  const four = c && c.itemSize === 4;
+  if (c) for (let i = 0; i < n; i++) {
+    const a = c.getX(i); col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = a; tone[i * 3] = c.getY(i); tone[i * 3 + 1] = c.getZ(i);
+    tone[i * 3 + 2] = four && geo.attributes.uv ? 1 - c.getW(i) : 0;
+  }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  geo.setAttribute('tone', new THREE.BufferAttribute(tone, 2));
+  geo.setAttribute('tone', new THREE.BufferAttribute(tone, 3));
+  geo.setAttribute('toneUv', geo.attributes.uv || new THREE.BufferAttribute(new Float32Array(n * 2), 2));
   return geo;
 }
 // The dummy is one smooth body cut into parts. So that a ragdoll joint bends like a body and doesn't open
