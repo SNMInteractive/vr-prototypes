@@ -252,7 +252,7 @@ export async function startNet(G) {
       G.resetDummies();
     } else if (code === EV.STATE_REQ) {
       const poses = G.bodies.filter((b) => b.ape && !b.pinned && !b.netHeld).map((b) => [b.ape.id, b.pieces[0].name, ...pose7(b.obj.matrixWorld), 0, ...ragPose(b)]);
-      send(EV.STATE, { seed: NET.lookSeed, rips: ripLog, poses }, { targetActors: [from] });
+      send(EV.STATE, { seed: NET.lookSeed, rips: ripLog, poses, radio: net.map === 'lobby' ? NET.radioState?.() : undefined }, { targetActors: [from] });
     } else if (code === EV.STATE) {
       NET.lookSeed = data.seed;
       G.resetDummies();
@@ -260,6 +260,7 @@ export async function startNet(G) {
       ripLog = [];
       for (const r of data.rips || []) if (applyRip(r[0], r[1], r[2], true)) ripLog.push(r);
       for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, rootOf(e), true, linksOf(e)); }
+      if (data.radio) NET.onRadio?.(data.radio);   // the lobby boombox: its track and where it is
     } else if (code === EV.RTC) {
       voice.signal(from, data);
     } else if (code === EV.GAME) {
