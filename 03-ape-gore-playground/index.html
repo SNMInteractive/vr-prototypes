@@ -5075,10 +5075,13 @@ function makeModePicker(parent, pos, yaw, modes, onGo, colliderList) {
   g.add(screen, frame);
   pk.redraw = () => { for (const t of pk.tiles) t.ct.draw(); scr.draw(); goMat.color.setHex(pk.sel >= 0 && !modes[pk.sel].soon ? modes[pk.sel].color : 0x555555); };
   g.updateMatrixWorld(true);
-  const bb = new THREE.Box3().setFromObject(body).union(new THREE.Box3().setFromObject(top)).union(new THREE.Box3().setFromObject(frame));
-  colliderList.push({ min: bb.min.clone(), max: new THREE.Vector3(bb.max.x, H + 0.12, bb.max.z) });
-  const fb = new THREE.Box3().setFromObject(frame);   // the screen (thin, behind the deck)
-  colliderList.push({ min: fb.min.clone(), max: fb.max.clone() });
+  // Colliders only round the cabinet below the sloped top, and the screen's frame. (Shady, Dec 13: "the mode
+  // buttons have big collision boxes and we can't click them": the box went up over the whole deck, so your
+  // hand's fingers were held off above the tiles and GO, out of reach of a poke.)
+  const bb = new THREE.Box3().setFromObject(body);
+  colliderList.push({ min: bb.min.clone(), max: new THREE.Vector3(bb.max.x, H - 0.04, bb.max.z) });
+  const fb = new THREE.Box3().setFromObject(frame);   // the screen (thin, behind the deck), from its bottom edge up
+  colliderList.push({ min: new THREE.Vector3(fb.min.x, H + 0.2, fb.min.z), max: fb.max.clone() });
   modePickers.push(pk);
   return pk;
 }
@@ -5099,7 +5102,7 @@ function pressModeGo(pk) {
   playSound('click', pk.go.mesh.getWorldPosition(_cap), 1, m && !m.soon ? 0.6 : 0.4);
   if (m && !m.soon) pk.onGo(m.map);
 }
-const _pkp = new THREE.Vector3();
+const _pkp = new THREE.Vector3(), _pkt = new THREE.Vector3();
 function stepModePickers(dt) {
   for (const pk of modePickers) {
     pk.cool -= dt;
@@ -5113,9 +5116,11 @@ function stepModePickers(dt) {
       if (!h.source) continue;
       pk.deck.worldToLocal(_pkp.copy(h.pos));
       let hit = null;
-      if (_pkp.y > -0.03 && _pkp.y < 0.09) {
-        for (const t of pk.tiles) if (Math.abs(_pkp.x - t.mesh.position.x) < 0.16 && Math.abs(_pkp.z - t.mesh.position.z) < 0.16) hit = t;
-        if (Math.hypot(_pkp.x - pk.go.x, _pkp.z - pk.go.z) < 0.14) hit = pk.go;
+      // the palm (grip) or the index fingertip down on a tile or GO, from a little above it to into the deck
+      for (const q of [_pkp, h.apeHand?.index?.tip ? pk.deck.worldToLocal(h.apeHand.index.tip.getWorldPosition(_pkt)) : null]) {
+        if (!q || hit || q.y < -0.06 || q.y > 0.13) continue;
+        for (const t of pk.tiles) if (Math.abs(q.x - t.mesh.position.x) < 0.17 && Math.abs(q.z - t.mesh.position.z) < 0.17) hit = t;
+        if (Math.hypot(q.x - pk.go.x, q.z - pk.go.z) < 0.15) hit = pk.go;
       }
       const was = pk.inside.get(h);
       pk.inside.set(h, hit);
