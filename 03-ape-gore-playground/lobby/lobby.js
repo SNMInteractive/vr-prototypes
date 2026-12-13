@@ -231,7 +231,7 @@ export function buildLobby(G) {
   place(sign([{ text: 'STORE ↑', size: 64 }], 1.4, 0.42), HALL.x0 + 0.02, 2.2, -9.5, FACE.east);
   place(sign([{ text: 'MODES ↑', size: 64 }, { text: 'STORE ↑', size: 44, color: '#c8b890' }], 1.4, 0.7), HALL.x1 - 0.02, 2.0, -9.5, FACE.west);
   // inside the mode room
-  place(sign([{ text: 'MODE ROOM', size: 110, color: '#ffd77a' }, { text: 'PUSH A BUTTON TO GO', size: 40 }], 4.2, 1.2), (MODE.x0 + MODE.x1) / 2, 3.6, MODE.z0 + 0.02, FACE.south);
+  place(sign([{ text: 'MODE ROOM', size: 110, color: '#ffd77a' }, { text: 'POKE A MODE, THEN GO', size: 40 }], 4.2, 1.2), (MODE.x0 + MODE.x1) / 2, 3.6, MODE.z0 + 0.02, FACE.south);
 
   // ---- torches: an iron bracket, a stick, a flame that flickers ----
   const flames = [];
@@ -332,7 +332,7 @@ export function buildLobby(G) {
   poster(3.3, 1.8, LOBBY.z0 + 0.02, FACE.south, 'BONEGRIN', 'DO NOT FEED', 19);
   plant(-2.2, LOBBY.z0 + 0.55, 1.1, 3); plant(2.2, LOBBY.z0 + 0.55, 1.1, 5);
   crate(-6.9, -6.2, 0.75); crate(-6.1, -6.25, 0.6); crate(-6.85, -6.15, 0.55, 0.75); barrel(-5.2, -6.35);
-  // skull piles: north-east corner of the lobby and in the mode room next to Bonegrin's button
+  // skull piles: north-east corner of the lobby and in a corner of the mode room
   // (turned in quarter turns so a box can follow them; the box takes the model's own size once it loads)
   const piles = [{ x: 6.6, z: -5.7, s: 1.5, ry: Math.PI / 2 }, { x: -22.8, z: -18.9, s: 1.4, ry: Math.PI }];
   for (const p of piles) { p.col = { min: new THREE.Vector3(p.x - 0.3 * p.s, 0, p.z - 0.3 * p.s), max: new THREE.Vector3(p.x + 0.3 * p.s, 0.3 * p.s, p.z + 0.3 * p.s) }; colliders.push(p.col); }
@@ -493,26 +493,19 @@ export function buildLobby(G) {
   }
   drawBoard();
 
-  // ---- the mode room: buttons to the other maps on stone daises, facing the door ----
-  const MODE_BUTTONS = [
-    { z: -11.2, label: 'PLAYGROUND', sub: 'RIP DUMMIES APART', color: 0x30c060, map: 'playground' },
-    { z: -14, label: 'BONEGRIN', sub: 'THE DARK MAP. 2-20 APES', color: 0xd02020, map: 'baboon' },
+  // ---- the mode room: one low console facing the door (Shady, Dec 13: a better, lower mode picker instead of
+  // the tall push buttons): poke a mode's tile on its sloped top, then GO ----
+  const MODES = [
+    { label: 'PLAYGROUND', sub: 'RIP DUMMIES APART', color: 0x30c060, map: 'playground' },
+    { label: 'BONEGRIN', sub: 'THE DARK MAP. 2-20 APES', color: 0xd02020, map: 'baboon' },
+    { label: 'NEW MODE', sub: 'ON ITS WAY', soon: true },
   ];
-  const daisX = MODE.x0 + 3.2;
-  for (const b of MODE_BUTTONS) {
-    box2(daisX - 0.8, 0, b.z - 0.8, daisX + 0.8, 0.2, b.z + 0.8, MAT.stone);
-    G.makeMapButton?.(group, new THREE.Vector3(daisX, 0.2, b.z), FACE.east, b.label, b.sub, b.color, () => G.setMap(b.map), colliders);
+  const pickX = MODE.x0 + 3.6, pickZ = -14;
+  const picker = G.makeModePicker?.(group, new THREE.Vector3(pickX, 0, pickZ), FACE.east, MODES, (map) => G.setMap(map), colliders);
+  if (!picker) {   // (an older game page: the push buttons)
+    MODES.filter((m) => !m.soon).forEach((b, i) => G.makeMapButton?.(group, new THREE.Vector3(pickX, 0, pickZ + 1.4 - i * 2.8), FACE.east, b.label, b.sub, b.color, () => G.setMap(b.map), colliders));
   }
-  // a third dais waits for the next mode
-  box2(daisX - 0.8, 0, -16.8 - 0.8, daisX + 0.8, 0.2, -16.8 + 0.8, MAT.stone);
-  box(daisX, 0.63, -16.8, 0.36, 0.86, 0.36, MAT.iron);
-  place(sign([{ text: 'SOON', size: 70, color: '#e8b81c' }], 0.5, 0.25), daisX + 0.19, 0.78, -16.8, FACE.east);
-  // a board over each button with the mode's name
-  for (const b of MODE_BUTTONS) {
-    const col = '#' + new THREE.Color(b.color).getHexString();
-    place(sign([{ text: b.label, size: 84, color: col }, { text: b.sub, size: 36 }], 2.3, 0.75), MODE.x0 + 0.03, 2.75, b.z, FACE.east);
-  }
-  place(sign([{ text: 'NEW MODE', size: 84, color: '#a8a8a8' }, { text: 'COMING SOON', size: 36, color: '#e8b81c' }], 2.3, 0.75), MODE.x0 + 0.03, 2.75, -16.8, FACE.east);
+  place(sign([{ text: 'PICK A MODE', size: 84, color: '#ffd77a' }, { text: 'PLAYGROUND  ·  BONEGRIN  ·  SOON', size: 34 }], 3.2, 0.75), MODE.x0 + 0.03, 2.75, pickZ, FACE.east);
   bones(-22.6, -17.2, 10, 41); bones(-20.5, -19.2, 6, 43);
   crate(-13, -19.3, 0.7); crate(-13.8, -19.35, 0.55); barrel(-13.1, -8.7);
   plant(-12.7, -10.8, 1.0, 9); plant(-12.7, -17.2, 1.0, 13);

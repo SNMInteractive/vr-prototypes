@@ -248,10 +248,12 @@ export function buildBaboonMap(scene) {
     const c = Math.abs(Math.cos(yaw)), sn = Math.abs(Math.sin(yaw));
     const ext = (w, d) => [(w * c + d * sn) / 2 * s, (w * sn + d * c) / 2 * s];
     const [px, pz] = ext(0.58, 0.64), [bx, bz] = ext(0.42, 0.62);
-    statues.push({ x, z, s, yaw });
+    // (until the model is in: loadStatues swaps these two for boxes fitted to its shape)
+    const cols = [{ min: new THREE.Vector3(x - px, 0, z - pz), max: new THREE.Vector3(x + px, 0.4 * s, z + pz) },
+      { min: new THREE.Vector3(x - bx, 0, z - bz), max: new THREE.Vector3(x + bx, 0.96 * s, z + bz) }];
+    statues.push({ x, z, s, yaw, cols });
     taken.push([x, z, 0.5 * s]);
-    colliders.push({ min: new THREE.Vector3(x - px, 0, z - pz), max: new THREE.Vector3(x + px, 0.4 * s, z + pz) });
-    colliders.push({ min: new THREE.Vector3(x - bx, 0, z - bz), max: new THREE.Vector3(x + bx, 0.96 * s, z + bz) });
+    colliders.push(...cols);
     const st = new THREE.Mesh(stainGeo, MAT.blood);
     st.rotation.x = -Math.PI / 2;
     st.position.set(x + Math.sin(yaw) * 0.3 * s, 0.006 + statues.length * 0.0001, z + Math.cos(yaw) * 0.3 * s);   // dripped off its teeth
@@ -282,12 +284,85 @@ export function buildBaboonMap(scene) {
     addStatue(x, z, s, yaw);
     i++;
   }
+// Statue colliders fitted to the model: horizontal layers, each layer's footprint (filled in) covered by a few
+// rectangles on a grid, rectangles that match the layer below merged up.
+function fitStatueBoxes(geo, x, z, s, yaw, { cell = 0.15, layer = 0.4, fill = 0.8 } = {}) {
+  const pos = geo.attributes.position.array, idx = geo.index ? geo.index.array : Array.from({ length: pos.length / 3 }, (_, i) => i);
+  const c = Math.cos(yaw), sn = Math.sin(yaw);
+  const P = [];
+  const put = (px, py, pz) => P.push(x + (px * c + pz * sn) * s, py * s, z + (-px * sn + pz * c) * s);
+  const W = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]];
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, d = idx[t + 2] * 3;
+    for (const [u, v, w] of W) put(pos[a] * u + pos[b] * v + pos[d] * w, pos[a + 1] * u + pos[b + 1] * v + pos[d + 1] * w, pos[a + 2] * u + pos[b + 2] * v + pos[d + 2] * w);
+  }
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, top = 0;
+  for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); top = Math.max(top, P[i + 1]); }
+  const ox = x0 - cell, oz = z0 - cell, NX = Math.ceil((x1 - ox) / cell) + 2, NZ = Math.ceil((z1 - oz) / cell) + 2;
+  const NL = Math.max(1, Math.round(top / layer)), LH = top / NL;
+  const out = [];
+  let prev = [];
+  for (let L = 0; L < NL; L++) {
+    const yA = L * LH, yB = (L + 1) * LH;
+    const g = new Uint8Array(NX * NZ);
+    const lo = new Float32Array(NX * NZ * 2).fill(Infinity), hi = new Float32Array(NX * NZ * 2).fill(-Infinity);
+    for (let i = 0; i < P.length; i += 3) {
+      if (P[i + 1] < yA - 0.02 || P[i + 1] > yB + 0.02) continue;
+      const a = Math.floor((P[i] - ox) / cell), b = Math.floor((P[i + 2] - oz) / cell), q = b * NX + a;
+      g[q] = 1;
+      lo[q * 2] = Math.min(lo[q * 2], P[i]); hi[q * 2] = Math.max(hi[q * 2], P[i]);
+      lo[q * 2 + 1] = Math.min(lo[q * 2 + 1], P[i + 2]); hi[q * 2 + 1] = Math.max(hi[q * 2 + 1], P[i + 2]);
+    }
+    // inside the outline counts as solid: flood the outside
+    const st = [0]; g[0] = 2;
+    while (st.length) { const q = st.pop(), a = q % NX, b = (q / NX) | 0;
+      for (const [da, db] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const u = a + da, v = b + db; if (u < 0 || v < 0 || u >= NX || v >= NZ) continue; const r = v * NX + u; if (!g[r]) { g[r] = 2; st.push(r); } } }
+    const solid = (a, b) => g[b * NX + a] !== 2;
+    const used = new Uint8Array(NX * NZ), rects = [];
+    const frac = (a0, b0, a1, b1) => { let n = 0, f = 0; for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) { n++; if (solid(a, b) && !used[b * NX + a]) f++; } return f / n; };
+    for (let b = 0; b < NZ; b++) for (let a = 0; a < NX; a++) {
+      if (!solid(a, b) || used[b * NX + a]) continue;
+      let a1 = a, b1 = b, grew = true;
+      while (grew) {
+        grew = false;
+        if (a1 + 1 < NX && frac(a, b, a1 + 1, b1) >= fill && frac(a1 + 1, b, a1 + 1, b1) >= 0.5) { a1++; grew = true; }
+        if (b1 + 1 < NZ && frac(a, b, a1, b1 + 1) >= fill && frac(a, b1 + 1, a1, b1 + 1) >= 0.5) { b1++; grew = true; }
+      }
+      let ax0 = Infinity, ax1 = -Infinity, az0 = Infinity, az1 = -Infinity, inner = false;
+      for (let v = b; v <= b1; v++) for (let u = a; u <= a1; u++) {
+        const q = v * NX + u; if (!solid(u, v)) continue; used[q] = 1;
+        if (g[q] === 1) { ax0 = Math.min(ax0, lo[q * 2]); ax1 = Math.max(ax1, hi[q * 2]); az0 = Math.min(az0, lo[q * 2 + 1]); az1 = Math.max(az1, hi[q * 2 + 1]); } else inner = true;
+      }
+      // tight to the surface points it holds (cells only inside the outline keep their own edges)
+      const cx0 = ox + a * cell, cx1 = ox + (a1 + 1) * cell, cz0 = oz + b * cell, cz1 = oz + (b1 + 1) * cell;
+      const r = inner || ax0 > ax1 ? [Math.min(cx0 + cell * 0.5, ax0 === Infinity ? cx0 : ax0), Math.max(cx1 - cell * 0.5, ax1 === -Infinity ? cx1 : ax1), Math.min(cz0 + cell * 0.5, az0 === Infinity ? cz0 : az0), Math.max(cz1 - cell * 0.5, az1 === -Infinity ? cz1 : az1)] : [ax0, ax1, az0, az1];
+      if (r[1] - r[0] < 0.04 || r[3] - r[2] < 0.04) continue;   // a sliver: skip
+      rects.push(r);
+    }
+    // a rectangle (nearly) the same as one in the layer below makes that box taller
+    const now = [];
+    for (const r of rects) {
+      const m = prev.find((B) => !B.took && Math.abs(B.min[0] - r[0]) < cell * 0.7 && Math.abs(B.max[0] - r[1]) < cell * 0.7 && Math.abs(B.min[2] - r[2]) < cell * 0.7 && Math.abs(B.max[2] - r[3]) < cell * 0.7);
+      if (m) { m.took = true; m.max[1] = yB; m.min[0] = Math.min(m.min[0], r[0]); m.max[0] = Math.max(m.max[0], r[1]); m.min[2] = Math.min(m.min[2], r[2]); m.max[2] = Math.max(m.max[2], r[3]); now.push(m); }
+      else { const B = { min: [r[0], yA, r[2]], max: [r[1], yB, r[3]] }; out.push(B); now.push(B); }
+    }
+    for (const B of now) B.took = false;
+    prev = now;
+  }
+  return out.map((B) => ({ min: B.min, max: B.max }));
+}
   let statuesLoading = null;
   function loadStatues(url = 'assets/statue.glb') {
     statuesLoading ??= new GLTFLoader().loadAsync(url).then((gltf) => {
       const near = gltf.scene.getObjectByName('Statue'), far = gltf.scene.getObjectByName('Statue_far');
       const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
       for (const p of statues) {
+        // Shady, Dec 13: "make the collision for the statues fit on them, not bigger than them". The two boxes
+        // were sized for the whole statue and, turned, their world-aligned bounds grew up to twice as big
+        // (you stopped half a metre off it). Now boxes are fitted to the model as it stands.
+        for (const c of p.cols) { const i = colliders.indexOf(c); if (i >= 0) colliders.splice(i, 1); }
+        p.cols = fitStatueBoxes(near.geometry, p.x, p.z, p.s, p.yaw).map((B) => ({ min: new THREE.Vector3(...B.min), max: new THREE.Vector3(...B.max) }));
+        colliders.push(...p.cols);
         const lod = new THREE.LOD();
         lod.addLevel(new THREE.Mesh(near.geometry, mat), 0);
         lod.addLevel(new THREE.Mesh(far.geometry, mat), 12);
