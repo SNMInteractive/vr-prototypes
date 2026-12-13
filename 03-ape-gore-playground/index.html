@@ -32,12 +32,12 @@
   You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). Y: reset dummies.<br>
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
   <b>Online:</b> you join the public room on your own, and other players' apes show up with their heads, hands, fingers and talking mouths; you hear them from their ape (voice needs the mic you allow when entering VR). Tears, carried and thrown parts and Y resets are shared. The computer in the lobby (and left of spawn in the playground) joins a room by code: poke the digits with a straight index finger, then JOIN (PUB: back to the public room, MIC: mute). Same code = same room, on every map (the lobby, the playground and Bonegrin's map each have their own rooms). <code>?offline=1</code> plays alone, <code>?region=us</code> picks another Photon region (everyone has to use the same one).<br>
-  <b>Bonegrin's map:</b> the red BONEGRIN button in the mode room takes you to a dark map (its LOBBY button brings you back). A: flashlight (F on desktop). The green ring at spawn is a safe zone Bonegrin can't enter. Alone, Bonegrin hunts you: it has to see you (in front of it, nothing in the way) or hear you (close by, or running near it), then it comes to look, rears up with a hoot and charges. It leaps onto roofs and throws a baseball that knocks you down. With 2 to 20 players a wheel picks one of you to be Bonegrin: a big, loud monster that runs on its knuckles and leaves blood behind it. Only Bonegrin can rip apes apart: pick one up with one hand, grab with both and pull. Losing an arm leaves you alive; losing your head or body kills you. As Bonegrin, take the baseball from your left wrist with your right hand and throw it with your arm (20 s cooldown); a hit knocks an ape down for half a second. The apes win if anyone is still alive after 3 minutes. The map has its own online rooms; a room code carries over.<br>
+  <b>Bonegrin's map:</b> the red BONEGRIN button in the mode room takes you to a dark map (its LOBBY button brings you back). A: flashlight (F on desktop). The green ring at spawn is a safe zone Bonegrin can't enter. Alone, Bonegrin hunts you: it has to see you (in front of it, nothing in the way) or hear you (close by, or running near it), then it comes to look, rears up with a hoot and charges. It leaps onto roofs and throws a baseball that knocks you down. On the table by the spawn stands the <b>Bonegrin scanner</b>: grip to pick it up (it sits in your fist like a pistol), pull the trigger to scan: a faint hum, a pulse over the ground, then Bonegrin glows red through the walls under a beam of light for 6 s while the scanner's screen points at it and shows how far. 3 scans a match (alone: each life); with none left it only buzzes. Let go and it drops; it is back on the table for the next match. With 2 to 20 players a wheel picks one of you to be Bonegrin: a big, loud monster that runs on its knuckles and leaves blood behind it. Only Bonegrin can rip apes apart: pick one up with one hand, grab with both and pull. Losing an arm leaves you alive; losing your head or body kills you. As Bonegrin, take the baseball from your left wrist with your right hand and throw it with your arm (20 s cooldown); a hit knocks an ape down for half a second. The apes win if anyone is still alive after 3 minutes. The map has its own online rooms; a room code carries over.<br>
   <b>Cosmetics:</b> get them in the lobby's cosmetics store (north end of the hall). Shortcuts: <a href="?wear=hat,glasses" style="color:#ffa531">hat and glasses</a>, <a href="?wear=hat" style="color:#ffa531">top hat</a>, <a href="?wear=glasses" style="color:#ffa531">blue glasses</a>, <a href="?wear=none" style="color:#ffa531">nothing</a>. Your choice is kept, and other players see it. (The DEV badge is for devs only and isn't in the store.)<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
   <label style="display:block;margin-top:6px"><input type="checkbox" id="goreLow"> Reduced gore (also on the watch, or <code>?gore=low</code>)</label>
   Gore test scene: <a href="?scene=goretest" style="color:#ffa531">?scene=goretest</a> (one torn limb end and one body wound).<br>
-  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (his own design, with our three-finger hands, eyeballs and talking mouth), Bonegrin (the monster), flashlight, skull pile, statue (restyled to our stone, moss and blood) and cosmetics (top hat, blue glasses, DEV badge) models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>, <code>assets/statue.glb</code>, <code>assets/cosmetics.glb</code>). Wear them with <code>?wear=hat,glasses,badge</code> (or <code>all</code> / <code>none</code>). The lobby boombox: model and music by Shady (model made with Tripo; <code>assets/boombox.glb</code>, <code>assets/radio/</code>).</small>
+  <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (his own design, with our three-finger hands, eyeballs and talking mouth), Bonegrin (the monster), flashlight, skull pile, statue (restyled to our stone, moss and blood) and cosmetics (top hat, blue glasses, DEV badge) models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>, <code>assets/statue.glb</code>, <code>assets/cosmetics.glb</code>). Wear them with <code>?wear=hat,glasses,badge</code> (or <code>all</code> / <code>none</code>). The Bonegrin scanner: model by Shady (<code>assets/scanner.glb</code>). The lobby boombox: model and music by Shady (model made with Tripo; <code>assets/boombox.glb</code>, <code>assets/radio/</code>).</small>
   <div id="tune"></div>
 </div>
 <script type="module">
@@ -506,6 +506,8 @@ function stepHandPose(hand, dt) {
   const thumbDown = [3, 4, 5, 6].some((k) => b[k]?.touched || b[k]?.pressed);
   const target = { index: b[0]?.value ?? 0, big: b[1]?.value ?? 0, thumb: thumbDown ? 1 : 0 };
   if (flashlight.on && flashlight.hand === hand) for (const f in TORCH_GRIP) target[f] = Math.max(target[f], TORCH_GRIP[f]);   // the fist closes round the torch
+  const held = HOOKS.handGrip?.(hand);   // or round the Bonegrin scanner (baboon/scanner.js)
+  if (held) for (const f in held) target[f] = Math.max(target[f], held[f]);
   const ah = hand.apeHand;
   const k = Math.min(1, dt * 22);
   for (const f of ['index', 'big', 'thumb']) {
@@ -622,13 +624,13 @@ new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
 // and index finger), so it turns with your hand and the beam goes where the torch points (Shady, Dec 12:
 // a light that followed the headset looked stuck in the hand and shone wherever his face went).
 const TORCH_IN_FIST = new THREE.Vector3(0, 0, 0.01), TORCH_GRIP = { index: 0.8, big: 0.85, thumb: 0.8 };
-function setFlashlight(on) {
+function setFlashlight(on, quiet = false) {
   flashlight.on = on;
-  const right = hands.find((h) => h.handedness === 'right') ?? hands[1];
+  const right = HOOKS.torchHand?.() ?? hands.find((h) => h.handedness === 'right') ?? hands[1];   // (the scanner in your right hand: the left)
   if (flashlight.hand !== right) { right.grip.add(torch); torch.position.copy(TORCH_IN_FIST); torch.quaternion.identity(); flashlight.hand = right; }
   for (const m of torchParts) m.visible = on;
   flashLight.intensity = on ? 40 : 0;
-  playSound('click', right.pos, 0.8, on ? 1.2 : 0.9);
+  if (!quiet) playSound('click', right.pos, 0.8, on ? 1.2 : 0.9);
 }
 
 // ---------- Live tuning: state, URL, page sliders ----------
@@ -2024,7 +2026,7 @@ function attachHand(b, h) {
 
 // Hooks the baboon game (baboon/game.js) fills in: who may rip things, a grab that catches a player and
 // its release, and whether the baboon is carrying you (then it moves you, see stepLocomotion).
-const HOOKS = { canRip: () => true, onGrab: null, onRelease: null, carried: false, stun: 0 };
+const HOOKS = { canRip: () => true, onGrab: null, onRelease: null, carried: false, stun: 0, handGrip: null, torchHand: null };   // handGrip(hand): finger curls round a held thing; torchHand(): the hand the torch goes to
 // Arms the baboon tore off you: that hand can't push, grab or be seen (posePlayerArm folds the arm away).
 const LOST_ARMS = { L: false, R: false };
 const sideOf = (h) => ((h.source ? h.handedness === 'left' : h.i === 0) ? 'L' : 'R');
@@ -2075,8 +2077,8 @@ function grab(h) {
   playSound('squish', h.pos, 0.6);
 }
 
-function release(h) {
-  if (HOOKS.onRelease?.(h)) return;
+function release(h, teleporting = false) {
+  if (HOOKS.onRelease?.(h, teleporting)) return;
   const b = h.held;
   h.piece = null;
   if (!b) return;
@@ -3858,7 +3860,7 @@ renderer.domElement.addEventListener('click', (e) => {
   const pB = pA.kind === 'torso' ? pick(`torso_${other}`) : (pick(`torso_${side}`) ?? pick(`torso_${other}`) ?? b.pieces.find((p) => p !== pA));
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { get ELBOW_W() { return ELBOW_W; }, keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -5192,7 +5194,7 @@ function setPlayerLook({ visible = true, ghost = false } = {}) {
   for (const m of ghostMats) { m.transparent = ghost; m.opacity = ghost ? 0.3 : 1; m.depthWrite = !ghost; }
 }
 function teleport(pos, yaw) {
-  for (const h of hands) { release(h); h.anchor = null; h.lastW = null; }
+  for (const h of hands) { release(h, true); h.anchor = null; h.lastW = null; }   // (a tool in your hand, like the scanner, comes along)
   rig.quaternion.setFromAxisAngle(UP, yaw);
   _tp.copy(camera.position).multiplyScalar(playerBody.scale.x).applyQuaternion(rig.quaternion);
   rig.position.set(pos.x - _tp.x, pos.y, pos.z - _tp.z);
@@ -5251,10 +5253,14 @@ function applyMap(name, game) {
     HOOKS.canRip = game.canRip;
     HOOKS.onGrab = game.onGrab;
     HOOKS.onRelease = game.onRelease;
+    HOOKS.handGrip = game.handGrip;
+    HOOKS.torchHand = game.torchHand;
   } else {
     HOOKS.canRip = () => true;
     HOOKS.onGrab = null;
     HOOKS.onRelease = null;
+    HOOKS.handGrip = null;
+    HOOKS.torchHand = null;
     HOOKS.carried = false;
     LOST_ARMS.L = LOST_ARMS.R = false;
     if (name === 'lobby') {
