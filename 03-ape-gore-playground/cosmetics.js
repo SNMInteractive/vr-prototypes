@@ -2,8 +2,9 @@
 // Shady's own models, made with Tripo: a black top hat, round blue glasses and the DEV badge. Fitted to the
 // player ape by tools/blender/build_cosmetics.py: every piece is stored in the ape's head frame (origin
 // between the eyes, the face looks down -z), so the hat and glasses go straight into the head group and the
-// badge rides on the chest bone. No store yet (it is "coming soon" in the lobby) and no player IDs yet, so
-// for now you pick what you wear with the URL: ?wear=hat,glasses,badge (or all / none); the choice is kept.
+// badge rides on the chest bone. The lobby's cosmetics store (lobby/store.js) sells the hat and glasses (free
+// for now); the DEV badge is not in the store (devs only, once player IDs exist). The URL still works as a
+// shortcut: ?wear=hat,glasses,badge (or all / none); the choice is kept.
 // Other players see it: the pose message carries it as a bit mask (cos).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';

@@ -3,8 +3,8 @@
 //     bucket to change your coat, a mirror to see it, and a board that lists every ape in this lobby;
 //   - a hall north from the lobby, with a side hall west (sign: MODE ROOM) to the mode room, where the
 //     big buttons take you to the playground or Bonegrin's map;
-//   - at the end of the north hall, the cosmetics store: closed for now, a sticky note on its door says
-//     COMING SOON, with barriers and scaffolding in front.
+//   - at the end of the north hall, past the foyer, the cosmetics store (lobby/store.js): Shady's top hat
+//     and blue glasses on stands, a button to wear each, a mirror (open since Dec 13; it was "coming soon").
 // Shady's boombox by the south wall plays his music (lobby/boombox.js).
 // Decoration: torches, vines, crates, barrels, skull piles (Shady's model), wanted posters, log stairs
 // to a ledge, jungle plants, a rug, and a placeholder Christmas tree where Shady's tree model will go.
@@ -16,13 +16,16 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildBoombox } from './boombox.js';
+import { buildStore } from './store.js';
 
 // ---- layout (m) ----
 const LOBBY = { x0: -8, x1: 8, z0: -7, z1: 7, h: 5 };
 const HALL = { x0: -1.4, x1: 1.4, z0: -21, z1: -7, h: 3.5 };          // lobby -> store
 const SIDE = { x0: -12, x1: -1.4, z0: -15.4, z1: -12.6, h: 3.5 };     // hall -> mode room
 const MODE = { x0: -24, x1: -12, z0: -20, z1: -8, h: 5 };
-const FOYER = { x0: -5, x1: 5, z0: -27, z1: -21, h: 4.5 };            // in front of the closed store
+const FOYER = { x0: -5, x1: 5, z0: -27, z1: -21, h: 4.5 };            // in front of the store
+const STORE = { x0: -5, x1: 5, z0: -35, z1: -27, h: 4.5 };            // the cosmetics store (its floor runs under the foyer's wall)
+const STORE_DOOR = { x0: -1.2, x1: 1.2, h: 2.9 };
 const T = 0.4;                                                         // wall thickness
 export const LOBBY_SPAWN = new THREE.Vector3(0, 0, 3.5);
 // the dye station's paint (your coat): the first is the game's own blue
@@ -80,11 +83,6 @@ const TEX = {
     for (let i = 0; i < 4; i++) { x.fillStyle = '#5a3a1c'; x.fillRect(0, i * 32, n, 2); }
     x.fillStyle = '#7a5028'; x.fillRect(0, 0, 10, n); x.fillRect(n - 10, 0, 10, n); x.fillRect(0, 0, n, 10); x.fillRect(0, n - 10, n, 10);
   }),
-  stripes: tiled(128, (x, n) => {  // hazard stripes for the barriers
-    x.fillStyle = '#e8b81c'; x.fillRect(0, 0, n, n);
-    x.fillStyle = '#1c1c1c';
-    for (let i = -2; i < 4; i++) { x.beginPath(); x.moveTo(i * 64, 0); x.lineTo(i * 64 + 32, 0); x.lineTo(i * 64 + 32 + n, n); x.lineTo(i * 64 + n, n); x.fill(); }
-  }),
   rug: canvas(512, 512, (x, n) => {
     x.fillStyle = '#7a2a22'; x.beginPath(); x.ellipse(n / 2, n / 2, n / 2 - 2, n / 2 - 2, 0, 0, 7); x.fill();
     for (const [r, c] of [[0.44, '#d8a040'], [0.4, '#7a2a22'], [0.3, '#2f6a5a'], [0.26, '#d8a040'], [0.22, '#7a2a22']]) { x.fillStyle = c; x.beginPath(); x.ellipse(n / 2, n / 2, n * r, n * r, 0, 0, 7); x.fill(); }
@@ -116,9 +114,9 @@ export function buildLobby(G) {
   const MAT = {
     floor: lam(0xffffff, { map: TEX.planks }), stone: lam(0xffffff, { map: TEX.stone }), beam: lam(0xffffff, { map: TEX.beams }),
     hallFloor: lam(0xb8b0a8, { map: TEX.stone }), wood: lam(0x7a4e2a), woodDark: lam(0x4a2e18), bark: lam(0xffffff, { map: TEX.bark }),
-    crate: lam(0xffffff, { map: TEX.crate }), metal: lam(0x3a3c40), iron: lam(0x24262a), stripes: lam(0xffffff, { map: TEX.stripes }),
+    crate: lam(0xffffff, { map: TEX.crate }), metal: lam(0x3a3c40), iron: lam(0x24262a),
     leaf: lam(0x3f8a3a, { side: THREE.DoubleSide }), leafDark: lam(0x2a6430, { side: THREE.DoubleSide }), vine: lam(0x35602a),
-    pot: lam(0xa85a38), bone: lam(0xe0d6bc), rock: lam(0x6a6660), scaffold: lam(0x8a8e94), cone: lam(0xe86a1c), white: lam(0xe8e4dc),
+    pot: lam(0xa85a38), bone: lam(0xe0d6bc), rock: lam(0x6a6660), white: lam(0xe8e4dc),
     needles: lam(0x2a6a3a), gold: lam(0xe8b830, { emissive: 0x3a2400 }), red: lam(0xb82a26), paper: lam(0xf0e6c8),
   };
 
@@ -179,7 +177,8 @@ export function buildLobby(G) {
   room(HALL, MAT.hallFloor, { w: [[SIDE.z0, SIDE.z1, H]] }, ['n', 's']);
   room(SIDE, MAT.hallFloor, {}, ['e', 'w']);
   room(MODE, MAT.floor, { e: [[SIDE.z0, SIDE.z1, H]] });
-  room(FOYER, MAT.hallFloor, { s: [[HALL.x0, HALL.x1, H]] });
+  room(FOYER, MAT.hallFloor, { s: [[HALL.x0, HALL.x1, H]], n: [[STORE_DOOR.x0, STORE_DOOR.x1, STORE_DOOR.h]] });
+  room(STORE, MAT.floor, {}, ['s']);
   // beams across the big rooms' ceilings
   for (let x = LOBBY.x0 + 2; x < LOBBY.x1; x += 4) box2(x - 0.15, LOBBY.h - 0.35, LOBBY.z0, x + 0.15, LOBBY.h, LOBBY.z1, MAT.woodDark, false);
   for (let z = MODE.z0 + 3; z < MODE.z1; z += 3) box2(MODE.x0, MODE.h - 0.35, z - 0.15, MODE.x1, MODE.h, z + 0.15, MAT.woodDark, false);
@@ -192,6 +191,7 @@ export function buildLobby(G) {
   const frameX = (x, z0, z1, h) => { box2(x - FD, 0, z0, x + FD, h, z0 + FW, MAT.wood); box2(x - FD, 0, z1 - FW, x + FD, h, z1, MAT.wood); box2(x - FD, h - 0.18, z0, x + FD, h, z1, MAT.wood); };
   frameZ(LOBBY.z0 - T / 2, HALL.x0, HALL.x1, H);
   frameZ(FOYER.z1 + T / 2, HALL.x0, HALL.x1, H);
+  frameZ(FOYER.z0 - T / 2, STORE_DOOR.x0, STORE_DOOR.x1, STORE_DOOR.h);
   frameX(MODE.x1 + T / 2, SIDE.z0, SIDE.z1, H);
   frameX(HALL.x0 - T / 2, SIDE.z0, SIDE.z1, H);
 
@@ -513,71 +513,28 @@ export function buildLobby(G) {
   const rug2 = new THREE.Mesh(new THREE.CircleGeometry(2.0, 40), rug.material);
   rug2.rotation.x = -Math.PI / 2; rug2.position.set(-17.5, 0.006, -14); group.add(rug2);
 
-  // ---- the store (north end): closed. Its door has a sticky note; barriers and scaffolding in front ----
-  const DOOR = { x: 0, z: FOYER.z0, w: 1.8, h: 2.7 };
-  box2(DOOR.x - DOOR.w / 2 - 0.2, 0, DOOR.z, DOOR.x + DOOR.w / 2 + 0.2, DOOR.h + 0.2, DOOR.z + 0.12, MAT.woodDark, false);   // frame
-  box2(DOOR.x - DOOR.w / 2, 0, DOOR.z + 0.1, DOOR.x, DOOR.h, DOOR.z + 0.18, MAT.wood, false);   // two closed door leaves
-  box2(DOOR.x + 0.01, 0, DOOR.z + 0.1, DOOR.x + DOOR.w / 2, DOOR.h, DOOR.z + 0.18, MAT.wood, false);
-  for (const [x0, x1] of [[DOOR.x - DOOR.w / 2, DOOR.x], [DOOR.x + 0.01, DOOR.x + DOOR.w / 2]]) for (const y of [0.6, 1.7]) box2(x0 + 0.1, y, DOOR.z + 0.18, x1 - 0.1, y + 0.7, DOOR.z + 0.2, MAT.woodDark, false);
-  for (const x of [-0.12, 0.13]) box(x, 1.3, DOOR.z + 0.22, 0.04, 0.24, 0.04, MAT.gold, false);   // handles
-  box2(DOOR.x - 0.7, 1.15, DOOR.z + 0.21, DOOR.x + 0.7, 1.25, DOOR.z + 0.24, MAT.iron, false);    // a chain bar across
-  collide(DOOR.x - DOOR.w / 2 - 0.2, 0, DOOR.z, DOOR.x + DOOR.w / 2 + 0.2, DOOR.h + 0.2, DOOR.z + 0.25);
-  const note = sign([], 0.42, 0.42, { flat: true, bg: '#f8e870', draw: (x, w, h) => {
-    x.fillStyle = 'rgba(0,0,0,0.08)'; x.fillRect(0, 0, w, 22);
-    x.fillStyle = '#2a2a6a'; x.textAlign = 'center'; x.font = 'bold 22px cursive, sans-serif';
-    x.fillText('Cosmetics', w / 2, 36); x.font = 'bold 30px cursive, sans-serif'; x.fillText('COMING', w / 2, 66); x.fillText('SOON!', w / 2, 92);
-    x.font = '16px cursive, sans-serif'; x.fillText('- the apes', w / 2 + 14, 116);
-  } });
-  note.rotation.z = 0.08;
-  place(note, DOOR.x + 0.45, 1.55, DOOR.z + 0.205, FACE.south);
-  place(sign([{ text: 'COSMETICS STORE', size: 78, color: '#ffd77a' }], 3.4, 0.6), 0, DOOR.h + 0.75, FOYER.z0 + 0.02, FACE.south);
-  place(sign([{ text: 'CLOSED', size: 70, color: '#ffffff' }], 0.9, 0.3, { bg: '#b82a26' }), DOOR.x - 0.45, 1.95, DOOR.z + 0.205, FACE.south).rotation.z = -0.1;
-  // striped barriers (sawhorses) and cones
-  function barrier(x, z, ry) {
-    const o = new THREE.Object3D(); o.position.set(x, 0, z); o.rotation.y = ry; o.updateMatrix();
-    const at = (lx, ly, lz) => new THREE.Vector3(lx, ly, lz).applyMatrix4(o.matrix);
-    for (const y of [0.55, 0.9]) { const p = at(0, y, 0); put(uvWorld(new THREE.BoxGeometry(1.5, 0.14, 0.04), 0.5), MAT.stripes, p.x, p.y, p.z, ry); }
-    for (const lx of [-0.65, 0.65]) for (const s of [-1, 1]) { const p = at(lx, 0.47, s * 0.12); put(new THREE.BoxGeometry(0.05, 0.98, 0.05), MAT.white, p.x, p.y, p.z, ry, s * 0.25); }
-    collide(x - 0.75, 0.48, z - 0.04, x + 0.75, 0.97, z + 0.04);   // the two rails
-    for (const lx of [-0.65, 0.65]) collide(x + lx - 0.04, 0, z - 0.2, x + lx + 0.04, 0.5, z + 0.2);   // the splayed legs
-  }
-  barrier(-1.1, FOYER.z0 + 1.6, 0); barrier(1.15, FOYER.z0 + 1.7, 0);
-  for (const [x, z] of [[-2.4, -24.0], [2.5, -24.2], [0.05, -23.2], [-3.6, -22.0]]) {
-    put(new THREE.ConeGeometry(0.15, 0.5, 8), MAT.cone, x, 0.29, z);
-    put(new THREE.CylinderGeometry(0.11, 0.12, 0.06, 8), MAT.white, x, 0.3, z);
-    put(new THREE.BoxGeometry(0.34, 0.04, 0.34), MAT.cone, x, 0.02, z);
-  }
-  // scaffolding against the store wall: pipes, two plank decks, a ladder
-  const scaf = { x0: -4.6, x1: -1.6, z0: FOYER.z0 + 0.05, z1: FOYER.z0 + 1.15 };
-  for (const x of [scaf.x0, (scaf.x0 + scaf.x1) / 2, scaf.x1]) for (const z of [scaf.z0 + 0.05, scaf.z1]) box(x, 1.9, z, 0.06, 3.8, 0.06, MAT.scaffold, false);
-  for (const y of [1.3, 2.6]) {
-    box2(scaf.x0, y - 0.1, scaf.z0, scaf.x1, y, scaf.z1, MAT.wood, false);   // decks you can stand on
-    collide(scaf.x0, y - 0.3, scaf.z0, scaf.x1, y, scaf.z1);   // (thicker than they look, so you can't jump up through one)
-    box2(scaf.x0, y + 0.95, scaf.z1 - 0.03, scaf.x1, y + 1.0, scaf.z1 + 0.03, MAT.scaffold, false);   // guard rail
-  }
-  for (const y of [0.3, 0.75]) box2(scaf.x0, y, scaf.z1 - 0.03, scaf.x1, y + 0.05, scaf.z1 + 0.03, MAT.scaffold, false);
-  for (const s of [0, 1]) put(new THREE.CylinderGeometry(0.025, 0.025, 3.6, 5), MAT.scaffold, (scaf.x0 + scaf.x1) / 2, 1.9, scaf.z1 + 0.01, 0, 0, s ? 0.75 : -0.75);   // cross braces
-  for (let y = 0.3; y < 2.6; y += 0.32) box2(scaf.x1 + 0.1, y, scaf.z1 + 0.05, scaf.x1 + 0.6, y + 0.04, scaf.z1 + 0.1, MAT.wood, false);   // ladder rungs
-  for (const x of [scaf.x1 + 0.1, scaf.x1 + 0.6]) box2(x - 0.03, 0, scaf.z1 + 0.04, x + 0.03, 2.7, scaf.z1 + 0.11, MAT.wood, false);
-  collide(scaf.x1 + 0.07, 0, scaf.z1 + 0.04, scaf.x1 + 0.63, 2.7, scaf.z1 + 0.12);   // the ladder: climb it like a wall
-  // a paint tin and planks on the scaffold, a tarp-covered pile on the other side
+  // ---- the store (north end): open since Dec 13 (Shady). The foyer keeps a few crates and planks ----
+  place(sign([{ text: 'COSMETICS STORE', size: 78, color: '#ffd77a' }], 3.4, 0.6), 0, STORE_DOOR.h + 0.55, FOYER.z0 + 0.02, FACE.south);
+  place(sign([{ text: 'OPEN', size: 72, color: '#ffffff' }], 0.9, 0.3, { bg: '#3a8a3a' }), STORE_DOOR.x1 + 0.7, 1.9, FOYER.z0 + 0.02, FACE.south).rotation.z = -0.06;
   crate(3.6, FOYER.z0 + 0.6, 0.7); crate(3.9, FOYER.z0 + 1.45, 0.5); crate(3.6, FOYER.z0 + 0.6, 0.5, 0.7);
   for (let i = 0; i < 4; i++) put(new THREE.BoxGeometry(2.2, 0.04, 0.22), MAT.wood, 2.7, 0.02 + i * 0.045, FOYER.z1 - 0.8 - i * 0.03, 0.2 + i * 0.05);
-  place(sign([{ text: 'UNDER', size: 60, color: '#1c1c1c' }, { text: 'CONSTRUCTION', size: 46, color: '#1c1c1c' }], 1.5, 0.5, { bg: '#e8b81c' }), 0, 0.74, FOYER.z0 + 1.68, FACE.south).rotation.z = 0.04;
+  plant(-4.4, FOYER.z0 + 0.6, 1.0, 17); plant(-2.4, FOYER.z0 + 0.55, 0.8, 19);
+  const store = buildStore(G, { group, MAT, FACE, box, box2, put, collide, sign, place, torch, plant, crate, round, ROOM: STORE });
 
-  // ---- lights: two point lights for the mode room and the store foyer (the lobby uses the game's lamp).
+  // ---- lights: point lights for the mode room, the store foyer and the store (the lobby uses the game's lamp).
   // They stay in the scene on every map (off there), so the light count, and so the shaders, never change.
-  const extraLights = [new THREE.Vector3((MODE.x0 + MODE.x1) / 2, MODE.h - 0.6, (MODE.z0 + MODE.z1) / 2), new THREE.Vector3(0, FOYER.h - 0.5, (FOYER.z0 + FOYER.z1) / 2)].map((p) => {
+  const extraLights = [new THREE.Vector3((MODE.x0 + MODE.x1) / 2, MODE.h - 0.6, (MODE.z0 + MODE.z1) / 2), new THREE.Vector3(0, FOYER.h - 0.5, (FOYER.z0 + FOYER.z1) / 2), store.lightPos].map((p) => {
     const l = new THREE.PointLight(0xffc890, 0, 13, 2); l.position.copy(p); G.scene.add(l); return l;
   });
   // a hanging lamp under each light (and under the lobby's)
-  for (const [x, y, z] of [[0, LOBBY.h, 0], [(MODE.x0 + MODE.x1) / 2, MODE.h, (MODE.z0 + MODE.z1) / 2], [0, FOYER.h, (FOYER.z0 + FOYER.z1) / 2]]) {
+  const LAMPS = [[0, LOBBY.h, 0], [(MODE.x0 + MODE.x1) / 2, MODE.h, (MODE.z0 + MODE.z1) / 2], [0, FOYER.h, (FOYER.z0 + FOYER.z1) / 2], [store.lightPos.x, STORE.h, store.lightPos.z]];
+  for (const [x, y, z] of LAMPS) {
     put(new THREE.CylinderGeometry(0.015, 0.015, 0.7, 4), MAT.iron, x, y - 0.35, z);
     put(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 10), MAT.woodDark, x, y - 0.72, z);   // a wheel of wood with candles on it
     for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; put(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 5), MAT.white, x + Math.cos(a) * 0.36, y - 0.63, z + Math.sin(a) * 0.36); }
   }
   const candleFlames = [];
-  for (const [x, y, z] of [[0, LOBBY.h, 0], [(MODE.x0 + MODE.x1) / 2, MODE.h, (MODE.z0 + MODE.z1) / 2], [0, FOYER.h, (FOYER.z0 + FOYER.z1) / 2]]) {
+  for (const [x, y, z] of LAMPS) {
     for (let i = 0; i < 6; i++) {
       const a = i / 6 * Math.PI * 2, f = new THREE.Mesh(innerGeo, innerMat);
       f.position.set(x + Math.cos(a) * 0.36, y - 0.57, z + Math.sin(a) * 0.36);
@@ -648,12 +605,14 @@ export function buildLobby(G) {
     boardT += dt;
     if (boardT > 0.5) { boardT = 0; drawBoard(); }
     radio.step(dt);
+    store.step(dt);
   }
   // desktop page: click a bucket
   const ray = new THREE.Raycaster();
   G.renderer.domElement.addEventListener('click', (e) => {
     if (G.renderer.xr.isPresenting || !group.visible) return;
     ray.setFromCamera(new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1), G.camera);
+    if (store.click(ray)) return;
     const hit = ray.intersectObjects(buckets.map((b) => b.g), true)[0];
     if (!hit) return;
     const bk = buckets.find((b) => { let o = hit.object; while (o) { if (o === b.g) return true; o = o.parent; } return false; });
@@ -667,9 +626,9 @@ export function buildLobby(G) {
   }
 
   return {
-    group, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, setTree, buckets, dip, drawBoard, radio,
+    group, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, setTree, buckets, dip, drawBoard, radio, store,
     terminal: { pos: new THREE.Vector3(LOBBY.x0 + 0.75, 0, -1.0), yaw: Math.PI / 2 },   // its front faces east, into the room
     env: { background: 0x0c0a08, fog: [10, 48], hemi: 1.15, hemiColors: [0xd8c8b0, 0x3a2a1c], lamp: 30, lampPos: new THREE.Vector3(0, LOBBY.h - 0.9, 0) },
-    rooms: { LOBBY, HALL, SIDE, MODE, FOYER },
+    rooms: { LOBBY, HALL, SIDE, MODE, FOYER, STORE },
   };
 }
