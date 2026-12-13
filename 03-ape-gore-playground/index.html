@@ -24,20 +24,17 @@
 <div id="info">
   <b>Ape gore playground</b><br>
   <b>The lobby</b> is where you start: the computer on the left wall joins a room by code, the board above it lists every ape in this lobby, and at the dye station on the right you dip a hand in a paint bucket to change your coat (everyone sees it; it is kept for next time), with a mirror to see it. The hall north has a side hall to the <b>mode room</b> (push a button: PLAYGROUND or BONEGRIN) and ends at the cosmetics store, closed for now (coming soon). Climb the log stairs in the back corner to the ledge. Shady's boombox by the back wall plays his music: poke (or click) its buttons to pause, play on, or skip to the next song; everyone in the room hears the same, and it gets quieter as you walk away. Each map has a gold LOBBY button to come back. <code>?map=playground</code> or <code>?map=baboon</code> start on those maps.<br>
-  Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is 7.5 m/s² (a bit lighter than Earth's; the floaty preset, B, keeps the old low gravity).<br>
+  Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is 6.5 m/s². The movement settings are fixed (gravity 6.5, jump 1.10, top speed 10, air damping 0.15, wall slip 0.25); the wrist panel shows them.<br>
   Grip: grab an ape dummy. Grab two parts of it with both grips and pull your hands apart: the joint between them tears. Grab a hand and the body and the hand comes off; the head comes off at the neck, arms at the shoulder or elbow; both halves of the body split it down the middle. The skin stretches before it tears. Parts and chunks can be thrown. What you hold stays on top of the floor (you can't push it in); push it into a wall or a box and let go and it pops back out.<br>
   Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
   Watch on the back of your right wrist: poke - / + with your left index finger (keep the left trigger released) for volume, brightness and height (lower it if your hands can't reach the floor).<br>
   Look in the mirror next to spawn to see yourself: the same ape as the dummies, with your head, arms, hands and fingers following you.<br>
-  You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). B: cycle tuning preset. Y: reset dummies.<br>
+  You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). Y: reset dummies.<br>
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
   <b>Online:</b> you join the public room on your own, and other players' apes show up with their heads, hands, fingers and talking mouths; you hear them from their ape (voice needs the mic you allow when entering VR). Tears, carried and thrown parts and Y resets are shared. The computer in the lobby (and left of spawn in the playground) joins a room by code: poke the digits with a straight index finger, then JOIN (PUB: back to the public room, MIC: mute). Same code = same room, on every map (the lobby, the playground and Bonegrin's map each have their own rooms). <code>?offline=1</code> plays alone, <code>?region=us</code> picks another Photon region (everyone has to use the same one).<br>
   <b>Bonegrin's map:</b> the red BONEGRIN button in the mode room takes you to a dark map (its LOBBY button brings you back). A: flashlight (F on desktop). The green ring at spawn is a safe zone Bonegrin can't enter. Alone, Bonegrin hunts you: it has to see you (in front of it, nothing in the way) or hear you (close by, or running near it), then it comes to look, rears up with a hoot and charges. It leaps onto roofs and throws a baseball that knocks you down. With 2 to 20 players a wheel picks one of you to be Bonegrin: a big, loud monster that runs on its knuckles and leaves blood behind it. Only Bonegrin can rip apes apart: pick one up with one hand, grab with both and pull. Losing an arm leaves you alive; losing your head or body kills you. As Bonegrin, take the baseball from your left wrist with your right hand and throw it with your arm (20 s cooldown); a hit knocks an ape down for half a second. The apes win if anyone is still alive after 3 minutes. The map has its own online rooms; a room code carries over.<br>
   <b>Cosmetics (preview, the store is coming soon):</b> <a href="?wear=all" style="color:#ffa531">wear everything</a>, <a href="?wear=hat" style="color:#ffa531">top hat</a>, <a href="?wear=glasses" style="color:#ffa531">blue glasses</a>, <a href="?wear=badge" style="color:#ffa531">DEV badge</a>, <a href="?wear=none" style="color:#ffa531">nothing</a> (mix them: <code>?wear=hat,glasses</code>). Your choice is kept, and other players see it.<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
-  Left thumbstick: up/down picks a value on the wrist panel, left/right changes it.<br>
-  X button: reset the picked value to the preset.<br>
-  Values are kept in the page URL (e.g. <code>?preset=floaty&amp;gravity=7</code>), so reload or bookmark to keep them.
   <label style="display:block;margin-top:6px"><input type="checkbox" id="goreLow"> Reduced gore (also on the watch, or <code>?gore=low</code>)</label>
   Gore test scene: <a href="?scene=goretest" style="color:#ffa531">?scene=goretest</a> (one torn limb end and one body wound).<br>
   <small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan); reshaped for this ape, shared under CC BY-SA 4.0. See <code>assets/LICENSE-organs.md</code>. Your ape and the dummies (his own design, with our three-finger hands, eyeballs and talking mouth), Bonegrin (the monster), flashlight, skull pile, statue (restyled to our stone, moss and blood) and cosmetics (top hat, blue glasses, DEV badge) models: by Shady, made with Tripo (<code>assets/ape-player.glb</code>, <code>assets/ape-dummy.glb</code>, <code>assets/baboon.glb</code>, <code>assets/flashlight.glb</code>, <code>assets/skull-pile.glb</code>, <code>assets/statue.glb</code>, <code>assets/cosmetics.glb</code>). Wear them with <code>?wear=hat,glasses,badge</code> (or <code>all</code> / <code>none</code>). The lobby boombox: model and music by Shady (model made with Tripo; <code>assets/boombox.glb</code>, <code>assets/radio/</code>).</small>
@@ -58,10 +55,11 @@ import { buildLobby } from './lobby/lobby.js';
 const PRESETS = [
   // gravity drives you, the dummies, gore and blood. Earth's (9.8) by default (Shady, Dec 11: the old 3.5
   // was too low); floaty keeps the old low gravity
-  { name: 'default', jumpMult: 1.1, maxSpeed: 6.5, airDamping: 0.15, wallSlip: 0.25, gravity: 7.5 },   // 7.5: Shady, Dec 12
-  { name: 'floaty',  jumpMult: 1.3, maxSpeed: 8.0, airDamping: 0.05, wallSlip: 0.10, gravity: 3.5 },
-  { name: 'heavy',   jumpMult: 1.0, maxSpeed: 5.0, airDamping: 0.30, wallSlip: 0.50, gravity: 14 },
+  // Shady, Dec 13: these are the game's settings (from his wrist-panel screenshot) and players can't
+  // change them any more: no presets, no wrist/page/URL editing. The panel only shows them.
+  { name: 'default', jumpMult: 1.1, maxSpeed: 10.0, airDamping: 0.15, wallSlip: 0.25, gravity: 6.5 },
 ];
+const TUNING_LOCKED = true;
 // Tunable values with their slider range and step
 const PARAMS = [
   { key: 'gravity',    min: 0,   max: 20,  step: 0.5 },
@@ -558,7 +556,7 @@ function pollButtons() {
   if (stickDown && !btnPrev.stick) { respawn(); pulse(left, 0.5, 60); }
   btnPrev.stick = stickDown;
   const bDown = !!right?.source?.gamepad?.buttons[5]?.pressed;
-  if (bDown && !btnPrev.b) { setPreset((presetIndex + 1) % PRESETS.length); pulse(right, 0.5, 60); }
+  if (bDown && !btnPrev.b && !TUNING_LOCKED) { setPreset((presetIndex + 1) % PRESETS.length); pulse(right, 0.5, 60); }
   btnPrev.b = bDown;
   const aDown = !!right?.source?.gamepad?.buttons[4]?.pressed;   // A on the right Quest Touch (xr-standard index 4)
   if (aDown && !btnPrev.a) { setFlashlight(!flashlight.on); pulse(right, 0.3, 40); }
@@ -601,13 +599,24 @@ new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
   holder.rotation.y = -Math.PI / 2;   // -x (the lens) to -z
   holder.position.z = -0.03;
   torch.add(holder);
-  const [body, lens] = torchParts;   // the simple torch's body goes; its glowing lens moves to the model's lens
+  const [body, lens] = torchParts;   // the simple torch's body and flat lens go: the glow is fitted to the model's glass
   body.removeFromParent();
-  lens.position.z = -0.03 - L / 2 - 0.003;
-  lens.scale.setScalar(1.45);
-  torchParts.splice(0, torchParts.length, holder, lens);
+  lens.removeFromParent();
+  // The model's glass is a dish sunk ~1.7 cm into the octagonal head (centre x -0.393, edge x -0.46 at r 0.16,
+  // head axis at y 0.245, z 0, in model units). A flat disc out at the rim floated in front of it (Shady, Dec 13:
+  // "there is space"), so the glow is a thin bowl laid 0.005 units over that glass, inside the model's frame.
+  const GLASS = [[0, 0.393], [0.02, 0.393], [0.04, 0.394], [0.06, 0.401], [0.08, 0.411], [0.10, 0.422], [0.12, 0.431], [0.14, 0.448], [0.158, 0.458]];
+  const glowGeo = new THREE.LatheGeometry(GLASS.map(([r, x]) => new THREE.Vector2(r, x + 0.005)), 24);
+  glowGeo.rotateZ(Math.PI / 2);   // lathe axis +y -> model -x (the lens end)
+  glowGeo.translate(0, 0.245, 0);
+  const glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ color: 0xfff4d0, side: THREE.DoubleSide }));
+  m.add(glow);
+  torchParts.splice(0, torchParts.length, holder);
   for (const p of torchParts) p.visible = flashlight.on;
-  flashLight.position.z = lens.position.z - 0.004;   // the light at the lens
+  // the light sits on the glass centre: model (-0.393, 0.245, 0) -> torch frame
+  const k = holder.scale.x;
+  flashLight.position.set(0, (0.245 - c.y) * k, holder.position.z + (-0.393 - 0.006 - c.x) * k);
+  flashTarget.position.set(0, flashLight.position.y, flashLight.position.z - 1);
 }).catch((e) => console.warn('flashlight model not loaded, the simple torch stays', e));
 // The torch sits in your right fist (grip space: a rod held in the fist runs along its -z, out past the thumb
 // and index finger), so it turns with your hand and the beam goes where the torch points (Shady, Dec 12:
@@ -634,12 +643,14 @@ function setPreset(i) {
 }
 
 function setParam(p, v) {
+  if (TUNING_LOCKED) return;
   v = Math.min(p.max, Math.max(p.min, Math.round(v / p.step) * p.step));
   P[p.key] = Number(fmt(p, v));
   onTuningChanged();
 }
 
 function onTuningChanged() {
+  if (TUNING_LOCKED) return;
   // Mirror into the URL: preset name + only the values that differ from it
   const q = new URLSearchParams();
   q.set('preset', PRESETS[presetIndex].name);
@@ -651,6 +662,7 @@ function onTuningChanged() {
 }
 
 function loadFromUrl() {
+  if (TUNING_LOCKED) return;   // ?gravity= etc. no longer change the game
   const q = new URLSearchParams(location.search);
   const name = q.get('preset');
   if (name !== null) {
@@ -666,6 +678,10 @@ function loadFromUrl() {
 const tuneEl = document.getElementById('tune');
 const pageSliders = {};
 function buildPageSliders() {
+  if (TUNING_LOCKED) {   // read-only list of the fixed values
+    tuneEl.textContent = 'Settings: ' + PARAMS.map((p) => `${p.key} ${fmt(p, P[p.key])}`).join(', ');
+    return;
+  }
   const sel = document.createElement('select');
   for (const [i, pr] of PRESETS.entries()) sel.add(new Option(pr.name, i));
   sel.addEventListener('change', () => setPreset(Number(sel.value)));
@@ -683,6 +699,7 @@ function buildPageSliders() {
   }
 }
 function syncPageSliders() {
+  if (TUNING_LOCKED) return;
   pageSliders.preset.value = presetIndex;
   for (const p of PARAMS) {
     const { input, out } = pageSliders[p.key];
@@ -701,6 +718,8 @@ function pollTuningInput(dt) {
   const ax = gp.axes.length >= 4 ? gp.axes[2] : gp.axes[0] ?? 0;
   const ay = gp.axes.length >= 4 ? gp.axes[3] : gp.axes[1] ?? 0;
 
+  if (TUNING_LOCKED) { /* values are fixed: the stick and X do nothing here */ }
+  else {
   if (!stick.yLatched && Math.abs(ay) > 0.7 && Math.abs(ay) > Math.abs(ax)) {
     stick.yLatched = true;
     selParam = (selParam + (ay > 0 ? 1 : -1) + PARAMS.length) % PARAMS.length;   // stick down = next row
@@ -722,6 +741,7 @@ function pollTuningInput(dt) {
     pulse(left, 0.4, 40);
   }
   stick.aDown = aDown;
+  }
 
   const yDown = !!gp.buttons[5]?.pressed;   // Y on the left Quest Touch: reset dummies and gore
   if (yDown && !stick.yDown) {
@@ -864,12 +884,12 @@ function drawHud(fps, speed) {
   c.fillText(`${speed.toFixed(1)} m/s`, 260, 48);
   const modified = PARAMS.some(isModified);
   c.font = '34px monospace';
-  c.fillText(`preset: ${PRESETS[presetIndex].name}${modified ? '*' : ''}`, 16, 96);
+  c.fillText(TUNING_LOCKED ? 'settings' : `preset: ${PRESETS[presetIndex].name}${modified ? '*' : ''}`, 16, 96);
 
   // one slider row per tunable value
   PARAMS.forEach((p, i) => {
     const y = 124 + i * 64;
-    const sel = i === selParam;
+    const sel = !TUNING_LOCKED && i === selParam;
     if (sel) { c.fillStyle = 'rgba(255,200,80,0.18)'; c.fillRect(4, y, HUD_W - 8, 60); }
     c.font = '28px monospace';
     c.fillStyle = sel ? '#ffd27a' : '#bbb';
@@ -887,7 +907,7 @@ function drawHud(fps, speed) {
     c.fillRect(bx, by, bw * t, 12);
     const pt = (PRESETS[presetIndex][p.key] - p.min) / (p.max - p.min);   // preset value marker
     c.fillStyle = '#fff';
-    c.fillRect(bx + bw * pt - 1, by - 4, 3, 20);
+    if (!TUNING_LOCKED) c.fillRect(bx + bw * pt - 1, by - 4, 3, 20);
   });
   hudTex.needsUpdate = true;
   hudDirty = false;
@@ -1948,7 +1968,11 @@ function drawStrand(st, span) {
     _sn.normalize();
     _sbn.crossVectors(_sd, _sn);
     let r = st.r * taut * (0.85 + 0.15 * Math.sin(k * 2.1 + st.r * 900));   // a little lumpy
-    if (st.cut >= 0 && (k === st.cut || k === st.cut + 1)) r *= 0.25;      // torn end
+    // torn end: a point. (Shady, Dec 13: "when you rip the dummies the little veins don't cut". They did
+    // snap, but the tube still joined the two torn ends with a 1 mm thread, so a part carried or thrown away
+    // trailed thin red lines metres long back to the body. With both torn rings shrunk to a point, the stretch
+    // of tube between them has no width and doesn't draw.)
+    if (st.cut >= 0 && (k === st.cut || k === st.cut + 1)) r = 0;
     for (let j = 0; j < S; j++) {
       const a = (j / S) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), o = (k * S + j) * 3;
       const nx = _sn.x * c + _sbn.x * s, ny = _sn.y * c + _sbn.y * s, nz = _sn.z * c + _sbn.z * s;
@@ -3834,7 +3858,7 @@ renderer.domElement.addEventListener('click', (e) => {
   const pB = pA.kind === 'torso' ? pick(`torso_${other}`) : (pick(`torso_${side}`) ?? pick(`torso_${other}`) ?? b.pieces.find((p) => p !== pA));
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { get ELBOW_W() { return ELBOW_W; }, keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -3912,6 +3936,8 @@ const _hinge = new THREE.Vector3(), _ec = new THREE.Vector3(), _e1 = new THREE.V
 // Elbows stay out of the chest and belly: an ellipsoid round them in the torso frame (origin at the eyes, yaw only, -z forward)
 const ELBOW_KEEPOUT = { c: new THREE.Vector3(0, -0.47, 0.08), r: new THREE.Vector3(0.27, 0.3, 0.22) };
 const _elbowPole = [new THREE.Vector3(), new THREE.Vector3()], _elbowPoleSet = [false, false];
+const ELBOW_W = { relax: 3, bend: 0.4, bendMax: 1.4, lift: 80, liftFree: 0.12 };
+let _elbowTop = 0;   // the shoulder's height, for elbowCost
 // How bad an elbow at angle a round the IK circle looks, for a hand held at grip axes _gx (palm normal)
 // and _gy (back along the forearm): straying from a relaxed elbow (down, out, back), a bent wrist, a
 // forearm turned past what an arm can turn, jumping from last frame's elbow, and an elbow inside the body
@@ -3932,8 +3958,13 @@ function elbowCost(a, rho, wr, keepout, hasPrev) {
   _cx.copy(_gx).multiplyScalar(cb).add(_ct.crossVectors(_cev, _gx)).addScaledVector(_cev, _cev.dot(_gx) / Math.max(1e-4, 1 + cb));
   const tau = Math.atan2(_ct.crossVectors(_ehn, _cx).dot(_cf), _ehn.dot(_cx));
   // a wrist folded past ~75 degrees looks broken; a forearm turned past ~160 degrees can't happen
-  const bendOver = Math.max(0, bend - 1.3), twistOver = Math.max(0, Math.abs(tau) - 2.8);
-  let c = 3 * (a / Math.PI) ** 2 + 0.5 * bend * bend + 4 * bendOver * bendOver + 0.03 * tau * tau + 4 * twistOver * twistOver;
+  const E = ELBOW_W;
+  const bendOver = Math.max(0, bend - E.bendMax), twistOver = Math.max(0, Math.abs(tau) - 2.8);
+  let c = E.relax * (a / Math.PI) ** 2 + E.bend * bend * bend + 4 * bendOver * bendOver + 0.03 * tau * tau + 4 * twistOver * twistOver;
+  // an elbow hoisted above the shoulder and the hand reads as a wing or a broken arm (Shady, Dec 13: arms
+  // "going backward like they're broken, also frontward"): it only goes up there when the hand does
+  const lift = _ev.y - Math.max(_elbowTop, wr.y) + E.liftFree;
+  if (lift > 0) c += E.lift * lift * lift;
   if (hasPrev) c += 0.3 * Math.acos(Math.max(-1, Math.min(1, _cu.dot(_prev)))) ** 2;
   const face = Math.max(0, 0.34 - _ct.subVectors(_ev, apeTorso.position).length());   // the torso frame's origin is at your eyes
   c += 60 * face * face;
@@ -3964,6 +3995,7 @@ function solveElbow(side, sh, wr, ua, la, gm, dt, keepout) {
   const hasPrev = _elbowPoleSet[side];
   if (hasPrev) { _prev.copy(P).applyQuaternion(_yawQ); _prev.addScaledVector(_dir, -_prev.dot(_dir)).normalize(); }
   let best = 0;
+  _elbowTop = sh.y;
   if (gm && rho > 0.003) {
     _gx.setFromMatrixColumn(gm, 0).normalize();
     _gy.setFromMatrixColumn(gm, 1).normalize();
@@ -4224,27 +4256,48 @@ function makeTalk(headG, jawG, mouthParts, headMesh) {
 // The body mesh's neck reaches up inside the head, into the mouth: flatten it at the top of the head's neck
 // skin blend, where the head's neck always covers it (model heights; the body's bind pose is the model's).
 // The hand mesh's wrist end is a round fur cuff, fatter than the end of the forearm: when the wrist bent,
-// it swung out of the sleeve as a ball (Shady's playtest, Dec 12). Taper it in the hand bone's frame
-// (+y toward the fingers, the forearm along -y): behind the wrist it shrinks and pulls in, so it stays
-// inside the sleeve; the back of the hand eases back to full size 7 cm past the wrist. Once per geometry.
+// it swung out of the sleeve as a ball (Shady's playtest, Dec 12). That fix shrank the cuff to about half,
+// which left a skinny pale neck between the sleeve and the hand (Shady, Dec 13: "fix the player's wrist").
+// Now the cuff keeps (nearly) its size and its back part rides on the forearm's twist bone instead of the
+// hand: from 5 cm past the wrist (all hand) back to 1 cm behind it (mostly forearm) the skin blends, so a
+// bent wrist bends the cuff round like a sleeve and it never swings out or thins. In the hand bone's frame
+// (+y toward the fingers, the forearm along -y). Once per geometry.
 function taperWristCuff(o) {
   const g = o.geometry;
   if (g.userData.wristTapered || !o.skeleton) return;
   const S = o.name.slice(-1), hi = o.skeleton.bones.findIndex((b) => b.name === `hand_${S}`);
+  const ti = o.skeleton.bones.findIndex((b) => b.name === `ftwist_${S}`);
   if (hi < 0) return;
   g.userData.wristTapered = true;
   const toHand = new THREE.Matrix4().multiplyMatrices(o.skeleton.boneInverses[hi], o.bindMatrix), back = toHand.clone().invert();
   const p = g.attributes.position, v = new THREE.Vector3();
+  const si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i).applyMatrix4(toHand);
-    if (v.y > 0.07) continue;
-    const k = v.y < 0 ? 0.55 : 0.55 + 0.45 * Math.min(1, v.y / 0.07) ** 1.5;   // radius scale
+    if (v.y > 0.05) continue;
+    // a little slimmer behind the wrist, so the cuff sits just inside the sleeve's end
+    const k = v.y < 0 ? 0.88 : 0.88 + 0.12 * Math.min(1, v.y / 0.05);
     v.x *= k; v.z *= k;
-    if (v.y < 0) v.y *= 0.35;   // the cuff's tail comes in close behind the wrist
+    if (ti >= 0 && si && sw) {
+      const t = THREE.MathUtils.smoothstep(0.05 - v.y, 0, 0.06) * 0.9;   // share on the forearm
+      let hs = -1, free = -1;
+      for (let c = 0; c < si.itemSize; c++) {
+        if (si.getComponent(i, c) === hi && sw.getComponent(i, c) > 0) hs = c;
+        else if (sw.getComponent(i, c) === 0 && free < 0) free = c;
+      }
+      if (hs >= 0 && free >= 0 && t > 0) {
+        const wh = sw.getComponent(i, hs);
+        sw.setComponent(i, hs, wh * (1 - t));
+        si.setComponent(i, free, ti);
+        sw.setComponent(i, free, wh * t);
+      }
+    }
     v.applyMatrix4(back);
     p.setXYZ(i, v.x, v.y, v.z);
   }
   p.needsUpdate = true;
+  if (si) si.needsUpdate = true;
+  if (sw) sw.needsUpdate = true;
   g.computeVertexNormals();
   g.computeBoundingSphere();
 }
@@ -4702,7 +4755,54 @@ async function startMic() {
     voice.analyser.fftSize = 512;
     src.connect(voice.analyser);   // analysed only, never played back
     voice.data = new Float32Array(voice.analyser.fftSize);
+    routeAudioForEchoCancel();
   } catch (e) { console.warn('mic unavailable, mouth stays closed', e); }
+}
+// Shady, Dec 13: "if you have your mic on and talk you hear yourself". Other players' voices (and every game
+// sound) play through Web Audio, and Chromium's echo canceller (Quest Browser too) never sees Web Audio output:
+// their headset speakers play your voice into their open mic and it comes back to you. The fix (the same trick
+// Mozilla Hubs used): send the game's whole mix through a local WebRTC loopback into an <audio> element, which
+// the echo canceller does hear, so it removes it from the mic. Stereo Opus keeps the positional sound. The
+// direct output stays on until the loopback really plays, so a failure never leaves the game silent.
+async function routeAudioForEchoCancel() {
+  if (typeof RTCPeerConnection === 'undefined' || voice.aec) return;
+  voice.aec = 'starting';
+  const ctx = listener.context, out = listener.gain;
+  const dest = ctx.createMediaStreamDestination();
+  const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+  const stereo = (sdp) => sdp.replace(/(a=fmtp:\d+ [^\r\n]*useinbandfec=1)/g, '$1;stereo=1;sprop-stereo=1;maxaveragebitrate=256000');
+  try {
+    a.onicecandidate = (e) => { if (e.candidate) b.addIceCandidate(e.candidate).catch(() => {}); };
+    b.onicecandidate = (e) => { if (e.candidate) a.addIceCandidate(e.candidate).catch(() => {}); };
+    const el = new Audio();
+    el.autoplay = true;
+    const gotTrack = new Promise((res) => { b.ontrack = (e) => res(e.streams[0] ?? new MediaStream([e.track])); });
+    out.connect(dest);
+    for (const t of dest.stream.getAudioTracks()) a.addTrack(t, dest.stream);
+    const offer = await a.createOffer();
+    offer.sdp = stereo(offer.sdp);
+    await a.setLocalDescription(offer);
+    await b.setRemoteDescription(offer);
+    const answer = await b.createAnswer();
+    answer.sdp = stereo(answer.sdp);
+    await b.setLocalDescription(answer);
+    await a.setRemoteDescription(answer);
+    el.srcObject = await Promise.race([gotTrack, new Promise((_, rej) => setTimeout(() => rej(new Error('no loopback track')), 5000))]);
+    await el.play();
+    await new Promise((res, rej) => {   // wait until audio really flows before muting the direct path
+      const t0 = performance.now();
+      const tick = () => (a.connectionState === 'connected' || b.iceConnectionState === 'connected' || b.iceConnectionState === 'completed') ? res()
+        : performance.now() - t0 > 5000 ? rej(new Error('loopback not connected')) : setTimeout(tick, 100);
+      tick();
+    });
+    out.disconnect(ctx.destination);
+    voice.aec = { a, b, el, dest };
+  } catch (e) {
+    console.warn('echo-cancel loopback failed, game audio plays directly', e);
+    try { out.disconnect(dest); } catch { /* not connected */ }
+    a.close(); b.close();
+    voice.aec = 'failed';
+  }
 }
 function stepVoice(dt) {
   let target = 0;
@@ -4886,6 +4986,145 @@ function makeMapButton(parent, pos, yaw, label, sub, color, onPress, colliderLis
   mapButtons.push(b);
   return b;
 }
+// The mode picker (lobby's mode room; Shady, Dec 13: "instead of that button you have to press, make it lower,
+// on something better"). A low console, about knee to hip high on your ape, with a tile for each mode on its
+// sloped top: poke a tile to pick it (it lights up and the screen behind says what it is), then poke the big
+// GO button. modes: [{ label, sub, color, map } | { label, sub, soon: true }]. onGo(map).
+const modePickers = [];
+function makeModePicker(parent, pos, yaw, modes, onGo, colliderList) {
+  const g = new THREE.Group();
+  g.position.copy(pos); g.rotation.y = yaw;
+  parent.add(g);
+  const wood = new THREE.MeshLambertMaterial({ color: 0x4a3220 }), iron = new THREE.MeshLambertMaterial({ color: 0x24262b });
+  const W = 1.6, H = 0.34, D = 0.52;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), wood);
+  body.position.y = H / 2;
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(W + 0.04, 0.04, D + 0.04), iron);
+  trim.position.y = 0.02;
+  // the sloped top: front edge low, back edge high (tilted toward you)
+  const deck = new THREE.Group();
+  deck.position.set(0, H + 0.06, 0);
+  deck.rotation.x = 0.32;
+  const top = new THREE.Mesh(new THREE.BoxGeometry(W, 0.05, D + 0.06), iron);
+  top.position.y = -0.025;
+  deck.add(top);
+  g.add(body, trim, deck);
+  const canvasTex = (w, h, draw) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    return { c, x: c.getContext('2d'), t, draw: () => { draw(c.getContext('2d'), w, h); t.needsUpdate = true; } };
+  };
+  const hexCss = (c) => '#' + new THREE.Color(c).getHexString();
+  const pk = { g, deck, tiles: [], sel: -1, go: null, cool: 0, onGo, inside: new Map() };
+  // tiles
+  const TS = 0.3, step = 0.36, x0 = -W / 2 + 0.22;
+  modes.forEach((m, i) => {
+    const col = m.soon ? 0x6a6a6a : m.color;
+    const ct = canvasTex(256, 256, (x, w, h) => {
+      const on = pk.sel === i;
+      x.fillStyle = on ? hexCss(col) : '#15161a'; x.fillRect(0, 0, w, h);
+      x.strokeStyle = hexCss(col); x.lineWidth = on ? 22 : 14; x.strokeRect(8, 8, w - 16, h - 16);
+      x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillStyle = on ? '#111' : '#fff';
+      let fs = 46; x.font = `bold ${fs}px monospace`;
+      while (x.measureText(m.label).width > w - 40 && fs > 20) { fs -= 2; x.font = `bold ${fs}px monospace`; }
+      x.fillText(m.label, w / 2, h / 2 - 18);
+      x.font = 'bold 26px monospace'; x.fillStyle = on ? '#222' : m.soon ? '#e8b81c' : '#bbb';
+      x.fillText(m.soon ? 'SOON' : 'MODE', w / 2, h / 2 + 34);
+    });
+    ct.draw();
+    const side = new THREE.MeshLambertMaterial({ color: col });
+    const tile = new THREE.Mesh(new THREE.BoxGeometry(TS, 0.03, TS), [side, side, new THREE.MeshBasicMaterial({ map: ct.t }), side, side, side]);
+    tile.position.set(x0 + i * step + TS / 2 - 0.15, 0.015, 0.02);
+    deck.add(tile);
+    pk.tiles.push({ mesh: tile, m, i, ct, down: 0 });
+  });
+  // GO: a big round button at the right end
+  const goMat = new THREE.MeshBasicMaterial({ color: 0x555555 });
+  const goRim = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 28), iron);
+  const go = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.05, 28), goMat);
+  const goX = W / 2 - 0.2;
+  goRim.position.set(goX, 0.015, 0.02); go.position.set(goX, 0.04, 0.02);
+  const goLabel = canvasTex(128, 64, (x, w, h) => { x.clearRect(0, 0, w, h); x.fillStyle = '#fff'; x.font = 'bold 48px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('GO', w / 2, h / 2); });
+  goLabel.draw();
+  const goText = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ map: goLabel.t, transparent: true }));
+  goText.rotation.x = -Math.PI / 2; goText.position.set(goX, 0.066, 0.02);
+  deck.add(goRim, go, goText);
+  pk.go = { mesh: go, x: goX, z: 0.02, down: 0 };
+  // the screen at the back says what you picked
+  const scr = canvasTex(640, 240, (x, w, h) => {
+    const m = modes[pk.sel];
+    x.fillStyle = '#0b0c0f'; x.fillRect(0, 0, w, h);
+    x.strokeStyle = m ? hexCss(m.soon ? 0x6a6a6a : m.color) : '#ffd77a'; x.lineWidth = 12; x.strokeRect(6, 6, w - 12, h - 12);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    if (!m) {
+      x.fillStyle = '#ffd77a'; x.font = 'bold 60px monospace'; x.fillText('PICK A MODE', w / 2, 90);
+      x.fillStyle = '#bbb'; x.font = 'bold 30px monospace'; x.fillText('POKE A TILE, THEN GO', w / 2, 165);
+      return;
+    }
+    x.fillStyle = m.soon ? '#a8a8a8' : hexCss(m.color); x.font = 'bold 64px monospace'; x.fillText(m.label, w / 2, 80);
+    x.fillStyle = '#ddd'; x.font = 'bold 30px monospace'; x.fillText(m.sub, w / 2, 140);
+    x.fillStyle = m.soon ? '#e8b81c' : '#fff'; x.font = 'bold 34px monospace'; x.fillText(m.soon ? 'COMING SOON' : 'POKE GO  >', w / 2, 195);
+  });
+  scr.draw();
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.45), new THREE.MeshBasicMaterial({ map: scr.t, toneMapped: false }));
+  screen.position.set(0, H + 0.42, -D / 2 - 0.02);
+  screen.rotation.x = -0.12;
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.53, 0.04), iron);
+  frame.position.set(0, H + 0.42, -D / 2 - 0.05); frame.rotation.x = -0.12;
+  g.add(screen, frame);
+  pk.redraw = () => { for (const t of pk.tiles) t.ct.draw(); scr.draw(); goMat.color.setHex(pk.sel >= 0 && !modes[pk.sel].soon ? modes[pk.sel].color : 0x555555); };
+  g.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(body).union(new THREE.Box3().setFromObject(top)).union(new THREE.Box3().setFromObject(frame));
+  colliderList.push({ min: bb.min.clone(), max: new THREE.Vector3(bb.max.x, H + 0.12, bb.max.z) });
+  const fb = new THREE.Box3().setFromObject(frame);   // the screen (thin, behind the deck)
+  colliderList.push({ min: fb.min.clone(), max: fb.max.clone() });
+  modePickers.push(pk);
+  return pk;
+}
+function pickMode(pk, i) {
+  if (pk.cool > 0) return;
+  pk.cool = 0.35;
+  const t = pk.tiles[i];
+  t.down = 0.2;
+  pk.sel = i;
+  pk.redraw();
+  playSound('click', t.mesh.getWorldPosition(_cap), 0.9, t.m.soon ? 0.7 : 1.1);
+}
+function pressModeGo(pk) {
+  if (pk.cool > 0) return;
+  pk.cool = 1.5;
+  pk.go.down = 0.3;
+  const m = pk.tiles[pk.sel]?.m;
+  playSound('click', pk.go.mesh.getWorldPosition(_cap), 1, m && !m.soon ? 0.6 : 0.4);
+  if (m && !m.soon) pk.onGo(m.map);
+}
+const _pkp = new THREE.Vector3();
+function stepModePickers(dt) {
+  for (const pk of modePickers) {
+    pk.cool -= dt;
+    for (const t of [...pk.tiles, pk.go]) { t.down = Math.max(0, t.down - dt); }
+    for (const t of pk.tiles) t.mesh.position.y = 0.015 - (t.down > 0 ? 0.012 : 0);
+    pk.go.mesh.position.y = 0.04 - (pk.go.down > 0 ? 0.025 : 0);
+    let o = pk.g, shown = true;
+    while (o) { if (!o.visible) { shown = false; break; } o = o.parent; }
+    if (!shown || !renderer.xr.isPresenting) continue;
+    for (const h of hands) {
+      if (!h.source) continue;
+      pk.deck.worldToLocal(_pkp.copy(h.pos));
+      let hit = null;
+      if (_pkp.y > -0.03 && _pkp.y < 0.09) {
+        for (const t of pk.tiles) if (Math.abs(_pkp.x - t.mesh.position.x) < 0.16 && Math.abs(_pkp.z - t.mesh.position.z) < 0.16) hit = t;
+        if (Math.hypot(_pkp.x - pk.go.x, _pkp.z - pk.go.z) < 0.14) hit = pk.go;
+      }
+      const was = pk.inside.get(h);
+      pk.inside.set(h, hit);
+      if (!hit || hit === was) continue;   // a poke counts when the hand comes onto it
+      pulse(h, 0.6, 50);
+      if (hit === pk.go) pressModeGo(pk); else pickMode(pk, hit.i);
+    }
+  }
+}
 const _cap = new THREE.Vector3();
 function pressMapButton(b) {
   if (b.cool > 0) return;
@@ -4913,6 +5152,14 @@ renderer.domElement.addEventListener('click', (e) => {
   if (renderer.xr.isPresenting) return;
   const ndc = new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
+  const pkHit = raycaster.intersectObjects(modePickers.flatMap((pk) => [...pk.tiles.map((t) => t.mesh), pk.go.mesh]))[0];
+  if (pkHit) {
+    for (const pk of modePickers) {
+      const t = pk.tiles.find((x) => x.mesh === pkHit.object);
+      if (t) { pk.cool = 0; pickMode(pk, t.i); return; }
+      if (pk.go.mesh === pkHit.object) { pk.cool = 0; pressModeGo(pk); return; }
+    }
+  }
   const hit = raycaster.intersectObjects(mapButtons.map((b) => b.cap))[0];
   const b = hit && mapButtons.find((m) => m.cap === hit.object);
   if (b) pressMapButton(b);
@@ -4956,7 +5203,7 @@ const G = {
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
-  makeMirror, makeMapButton, setMap: (n) => setMap(n), lamp,
+  makeMirror, makeMapButton, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); }, COSMETICS, dressApe,
@@ -5108,6 +5355,7 @@ renderer.setAnimationLoop(() => {
   stepBlood(dt);
   stepDecals(dt);
   stepMapButtons(dt);
+  stepModePickers(dt);
   if (currentMap === 'lobby') lobby.step(dt);
   if (currentMap === 'baboon') baboonGame?.step(dt);
   NET.step?.(dt);

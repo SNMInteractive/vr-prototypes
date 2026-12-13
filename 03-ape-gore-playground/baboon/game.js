@@ -841,6 +841,7 @@ export async function createBaboonGame(G) {
     ai.state = 'idle';
     ai.t = 0;
     ai.alert = 0;
+    ai.backT = 0; ai.wallT = 0;
     ai.m.teleport();
   }
   function aiHide() { if (ai.m) ai.m.root.visible = false; }
@@ -916,18 +917,68 @@ export async function createBaboonGame(G) {
     ai.alert = 0;
     ai.state = 'walk'; ai.t = 0;
     aiPick(true);
-    sound('breath', ai.m.eyeWorld(_v), 1.6, 0.6);
+    aiVoice('breath', 1.6, 0.6);
+  }
+  // Its voice (breath, growls, hoots, roars) gets louder and carries further the more it hears and sees you
+  // (Shady, Dec 13: "make bonegrin's voices louder the more he hears and sees you"): quiet and close while it
+  // knows nothing, up to ~1.8x and twice the reach once it's fully on you and can see you. Capped so the
+  // loudest roar doesn't clip.
+  function aiVoice(name, vol, rate = 1, ref = 5) {
+    const k = 0.6 + 0.8 * ai.alert + (ai.sees ? 0.3 : ai.hears ? 0.15 : 0);
+    sound(name, ai.m.eyeWorld(_v), Math.min(2.8, vol * k), rate, ref * (0.75 + 1.0 * ai.alert + (ai.sees ? 0.25 : 0)));
   }
   function aiNotice() {   // full alert: it rears up and hoots, then charges
     ai.state = 'notice'; ai.t = 0;
-    sound('spot', ai.m.eyeWorld(_v), 1.3, 1, 4);
+    aiVoice('spot', 1.3, 1, 4);
   }
+  // Walls (Shady, Dec 13: "when he runs into a wall he gets stuck, make it so he goes away from it"). Each
+  // frame the wall pushes it out, it remembers which way (ai.wallN). Heading into that wall it no longer
+  // grinds against it: the into-the-wall part of its way is swapped for a step away plus a slide along the
+  // wall toward where it was going. Not getting anywhere for a second anyway (a corner, a box head-on): it
+  // backs off from the wall for a moment and comes at it from the side; wandering, it also picks somewhere else.
+  const _wn = new THREE.Vector3(), _st = new THREE.Vector3();
+  ai.wallN = new THREE.Vector3(); ai.wallT = 0; ai.backT = 0; ai.progT = 0; ai.progAt = new THREE.Vector3();
+  function steerOffWalls(v, dt) {
+    ai.wallT -= dt;
+    if (ai.backT > 0) {   // backing off: away from the wall and round it
+      ai.backT -= dt;
+      _st.set(-ai.wallN.z * ai.side, 0, ai.wallN.x * ai.side);
+      v.copy(ai.wallN).multiplyScalar(0.8).add(_st).setY(0);
+      return true;
+    }
+    if (ai.wallT > 0 && v.lengthSq() > 1e-6) {
+      const into = v.dot(ai.wallN);
+      if (into < 0) {
+        const len = v.length();
+        v.addScaledVector(ai.wallN, -into);   // slide: drop the part into the wall
+        if (v.lengthSq() < 0.09 * len * len) v.set(-ai.wallN.z * ai.side, 0, ai.wallN.x * ai.side);   // head-on: pick a side
+        v.setLength(len).addScaledVector(ai.wallN, 0.35 * len);   // and lean off it
+      }
+    }
+    return false;
+  }
+  // no headway for a while toward a goal: back off the wall (and wander elsewhere)
+  function checkProgress(dt, wanting) {
+    if (!wanting || ai.backT > 0) { ai.progT = 0; ai.progAt.copy(ai.pos); return; }
+    ai.progT += dt;
+    if (ai.progT < 1.0) return;
+    const moved = Math.hypot(ai.pos.x - ai.progAt.x, ai.pos.z - ai.progAt.z);
+    ai.progT = 0; ai.progAt.copy(ai.pos);
+    if (moved < 0.45 && ai.wallT > -0.5) {
+      ai.backT = 0.7; ai.side = Math.random() < 0.5 ? 1 : -1;
+      if (ai.state === 'walk') aiPick();
+    }
+  }
+  const WANDERS = new Set(['walk', 'look', 'search', 'run']);
   function aiMove(dir, speed, dt) {
     _v.copy(dir).setY(0);
+    const backing = steerOffWalls(_v, dt);
+    if (backing) speed = Math.max(speed, AI.walkSpeed);
+    checkProgress(dt, speed > 0.6 && dir.lengthSq() > 1 && WANDERS.has(ai.state));
     // walking off somewhere behind it: it turns round on the spot first, stepping its hands round, instead
     // of setting off while it swings round (that left a hand planted behind it)
     let turning = false;
-    if (speed > 0 && speed < 3 && _v.lengthSq() > 1e-6) {
+    if (!backing && speed > 0 && speed < 3 && _v.lengthSq() > 1e-6) {
       const want = Math.atan2(_v.x, _v.z);
       if (Math.abs(Math.atan2(Math.sin(want - ai.yaw), Math.cos(want - ai.yaw))) > 1.0) { turning = true; speed = 0; aiTurnTo(want, dt, 6, 2); }
     }
@@ -936,15 +987,31 @@ export async function createBaboonGame(G) {
     ai.vel.z += (_v.z - ai.vel.z) * Math.min(1, dt * 5);
     ai.pos.x += ai.vel.x * dt;
     ai.pos.z += ai.vel.z * dt;
-    // walls: anything taller than a step pushes it out, round its body
+    // walls: anything taller than a step pushes it out, round its body (the push is remembered for steering)
+    _wn.set(0, 0, 0);
     for (const c of map.colliders) {
       if (c.max.y <= ai.pos.y + 0.7 || c.min.y > ai.pos.y + 1.5) continue;
       const nx = Math.max(c.min.x, Math.min(ai.pos.x, c.max.x)), nz = Math.max(c.min.z, Math.min(ai.pos.z, c.max.z));
       const dx = ai.pos.x - nx, dz = ai.pos.z - nz, d = Math.hypot(dx, dz);
+      if (d >= AI.radius + 0.08) continue;   // (a few cm out still counts as touching it)
+      if (d < 1e-4) {   // inside it: out the nearest side
+        const cx = (c.min.x + c.max.x) / 2, cz = (c.min.z + c.max.z) / 2;
+        const ox = (c.max.x - c.min.x) / 2 - Math.abs(ai.pos.x - cx), oz = (c.max.z - c.min.z) / 2 - Math.abs(ai.pos.z - cz);
+        if (ox < oz) { const sx = Math.sign(ai.pos.x - cx) || 1; ai.pos.x += sx * (ox + AI.radius); _wn.x += sx; }
+        else { const sz = Math.sign(ai.pos.z - cz) || 1; ai.pos.z += sz * (oz + AI.radius); _wn.z += sz; }
+        continue;
+      }
+      _wn.x += dx / d; _wn.z += dz / d;
       if (d >= AI.radius) continue;
-      if (d < 1e-4) { ai.pos.x += AI.radius; continue; }
       ai.pos.x += (dx / d) * (AI.radius - d);
       ai.pos.z += (dz / d) * (AI.radius - d);
+    }
+    if (_wn.lengthSq() > 1e-6) {
+      _wn.normalize();
+      ai.wallN.copy(_wn); ai.wallT = 0.4;
+      // its speed into the wall goes (it used to keep pushing into it)
+      const vin = ai.vel.x * _wn.x + ai.vel.z * _wn.z;
+      if (vin < 0) { ai.vel.x -= vin * _wn.x; ai.vel.z -= vin * _wn.z; }
     }
     // the safe zone: pushed back out of it
     { const S = map.safe, ex = ai.pos.x - S.x, ez = ai.pos.z - S.z, d = Math.hypot(ex, ez), R = S.r + AI.radius;
@@ -974,7 +1041,7 @@ export async function createBaboonGame(G) {
       if (ai.state === 'idle') {
         aiMove(_v2.set(0, 0, 0), 0, dt);
         ai.breathT -= dt;
-        if (ai.breathT <= 0) { ai.breathT = 3; sound('breath', ai.m.eyeWorld(_v), 1.6, 0.8); }
+        if (ai.breathT <= 0) { ai.breathT = 3; aiVoice('breath', 1.6, 0.8); }
         if (ai.t > 3 + Math.random()) { ai.state = 'walk'; ai.t = 0; aiPick(); }
       } else {
         aiMove(_v2.subVectors(ai.to, ai.pos), AI.walkSpeed, dt);
@@ -984,10 +1051,12 @@ export async function createBaboonGame(G) {
       else if (sensed && ai.alert >= SENSE.look) {   // something there: it stops, turns and growls, then comes to look
         ai.state = 'look'; ai.t = 0; ai.arrived = false;
         ai.heard.copy(ai.sees ? ai.seen : ai.heard);
-        sound('roar', ai.m.eyeWorld(_v), 1.1, 0.6, 3);
+        aiVoice('roar', 1.1, 0.6, 3);
       }
     } else if (ai.state === 'look') {
       if (ai.sees) ai.heard.copy(ai.seen);
+      ai.breathT -= dt;
+      if (ai.breathT <= 0) { ai.breathT = 2.6 - 1.2 * ai.alert; aiVoice('breath', 1.4, 0.75); }
       if (ai.t < 0.7) { aiMove(_v2.set(0, 0, 0), 0, dt); aiTurn(ai.heard.x, ai.heard.z, dt); }
       else if (!ai.arrived) {
         aiMove(_v2.subVectors(ai.heard, ai.pos), AI.walkSpeed * 1.15, dt);
@@ -1001,15 +1070,17 @@ export async function createBaboonGame(G) {
       if (inSafe || myDead) aiGiveUp();
       else if (ai.t >= AI.roarTime) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; ai.roarT = 6; ai.seen.copy(_me); }
     } else if (ai.state === 'search') {   // lost you: to where it last saw you, then a look round
+      ai.breathT -= dt;
+      if (ai.breathT <= 0) { ai.breathT = 2.2; aiVoice('breath', 1.5, 0.7); }
       if (!ai.arrived) {
         aiMove(_v2.subVectors(ai.seen, ai.pos), AI.searchSpeed, dt);
         if (Math.hypot(ai.seen.x - ai.pos.x, ai.seen.z - ai.pos.z) < 1.2 || ai.t > 8) { ai.arrived = true; ai.t = 0; }
       } else aiMove(_v2.set(0, 0, 0), 0, dt);
       if (inSafe) aiGiveUp();
-      else if (ai.alert >= 1 && sensed) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; sound('spot', ai.m.eyeWorld(_v), 1.3, 1, 4); ai.roarT = 7; }
+      else if (ai.alert >= 1 && sensed) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; aiVoice('spot', 1.3, 1, 4); ai.roarT = 7; }
       else if (ai.arrived && ai.t > 3) { ai.state = 'walk'; ai.t = 0; ai.alert = Math.min(ai.alert, 0.3); aiPick(); }
     } else if (ai.state === 'run') {
-      if (ai.roarT <= 0) { ai.roarT = 7; sound('roar', ai.m.eyeWorld(_v), 1.5, 1, 4); }
+      if (ai.roarT <= 0) { ai.roarT = 7; aiVoice('roar', 1.5, 1, 4); }
       if (sensed) { ai.lostT = 0; ai.seen.copy(_me); } else ai.lostT += dt;
       // where it's going: at you while it can tell where you are, else where it last saw you
       const tx = ai.lostT < 0.4 ? _me.x : ai.seen.x, tz = ai.lostT < 0.4 ? _me.z : ai.seen.z;
@@ -1035,7 +1106,7 @@ export async function createBaboonGame(G) {
       if (myDead) { ai.state = 'walk'; ai.t = 0; aiPick(); }
       else if (inSafe) aiGiveUp();
       else if (ai.lostT > SENSE.lose) { ai.state = 'search'; ai.t = 0; ai.arrived = false; }
-      else if (dist < AI.reach && dy > -0.8 && dy < 1.9) { ai.state = 'attack'; ai.attack = { side: Math.random() < 0.5 ? 'L' : 'R', t: 0 }; sound('roar', ai.m.eyeWorld(_v), 1.8, 1.2, 4); }
+      else if (dist < AI.reach && dy > -0.8 && dy < 1.9) { ai.state = 'attack'; ai.attack = { side: Math.random() < 0.5 ? 'L' : 'R', t: 0 }; aiVoice('roar', 1.8, 1.2, 4); }
     } else if (ai.state === 'attack') {
       aiMove(_v2.set(dx, 0, dz), 1.2, dt);
       const k0 = ai.attack.t;
@@ -1050,7 +1121,7 @@ export async function createBaboonGame(G) {
     } else if (ai.state === 'feast') {
       aiMove(_v2.set(0, 0, 0), 0, dt);
       ai.breathT -= dt;
-      if (ai.breathT <= 0) { ai.breathT = 2; sound('breath', ai.m.eyeWorld(_v), 2, 0.7); }
+      if (ai.breathT <= 0) { ai.breathT = 2; aiVoice('breath', 2, 0.7); }
       if (ai.t > 5) { ai.state = 'walk'; ai.t = 0; ai.alert = 0; aiPick(); }
     }
     poseAI(dt);
@@ -1086,7 +1157,7 @@ export async function createBaboonGame(G) {
     ai.state = 'jump';
     ai.yaw = Math.atan2(to.x - ai.pos.x, to.z - ai.pos.z);
     ai.vel.set(0, 0, 0);
-    sound('roar', ai.m.eyeWorld(_v), 1.6, 1.15, 4);
+    aiVoice('roar', 1.6, 1.15, 4);
     return true;
   }
   function stepJump(dt) {
@@ -1094,7 +1165,7 @@ export async function createBaboonGame(G) {
     J.first = false;
     if (J.phase === 'pre') {   // crouching, gathering itself
       J.pt += dt;
-      if (J.pt >= JUMP_PRE) { J.phase = 'air'; J.pt = 0; sound('grunt', ai.m.eyeWorld(_v), 1, 0.8, 3); }
+      if (J.pt >= JUMP_PRE) { J.phase = 'air'; J.pt = 0; aiVoice('grunt', 1, 0.8, 3); }
     } else if (J.phase === 'air') {
       J.t = Math.min(1, J.t + dt / J.dur);
       const k = J.t, c = 2 * J.top - (J.from.y + J.to.y) / 2;   // a parabola through the top
@@ -1255,7 +1326,7 @@ export async function createBaboonGame(G) {
     mesh.position.copy(p);
     map.group.add(mesh);
     balls.push({ mesh, pos: mesh.position, vel: new THREE.Vector3().copy(v), t: 0, by, id, hit: false });
-    if (by === 'ai') sound('grunt', ai.m.eyeWorld(_v), 1, 0.9 + Math.random() * 0.2, 3);   // (a player Bonegrin's throw is silent: they are throwing it)
+    if (by === 'ai') aiVoice('grunt', 1, 0.9 + Math.random() * 0.2, 3);   // (a player Bonegrin's throw is silent: they are throwing it)
   }
   const _bq = new THREE.Vector3(), _bn = new THREE.Vector3(), _ba = new THREE.Vector3();
   function stepBalls(dt) {
