@@ -6,6 +6,7 @@
 // so every player gets the same map.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const MAP_SIZE = 60;   // m, inside the cliffs
 
@@ -406,22 +407,46 @@ function fitStatueBoxes(geo, x, z, s, yaw, { cell = 0.15, layer = 0.4, fill = 0.
       g.fillStyle = gr; g.fillRect(0, 0, 4, 64);
       const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
     })();
-    const wall = new THREE.Mesh(new THREE.CylinderGeometry(SAFE.r, SAFE.r, 1.2, 64, 1, true), new THREE.MeshBasicMaterial({ map: wallTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(SAFE.r, SAFE.r, 1.2, 64, 1, true), new THREE.MeshBasicMaterial({ map: wallTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));   // (single pass: three.js draws a see-through two-sided material twice and rebuilt its shader key both times, every frame)
     wall.position.set(SAFE.x, 0.6, SAFE.z);
     group.add(wall);
   }
   const inSafe = (x, z, pad = 0) => Math.hypot(x - SAFE.x, z - SAFE.z) < SAFE.r + pad;
 
-  // lights: these join the scene only while you're on this map
+  // lights: not added to the scene. index.html lends this map the lights the other maps use (the lamp and
+  // the lobby's room lights) and sets them like these while you're here, so the number of lights, and so
+  // every shader, stays the same on every map (a new light count rebuilt every shader: a long freeze).
   const lights = [];
   const spawnLamp = new THREE.PointLight(0xffa860, 16, 20, 1.4);
   spawnLamp.position.set(0, 3.0, 19.2);
   const denLamp = new THREE.PointLight(0xff2a10, 11, 15, 1.4);
   denLamp.position.set(DEN.x, 3.0, DEN.z);
-  const moon = new THREE.DirectionalLight(0x8a9acc, 1.4);   // enough moonlight to see the shapes round you (Shady: add light so you can see)
+  // moonlight: a point light high up with no falloff lights like a directional one (and needs no light type of its own)
+  const moon = new THREE.PointLight(0x8a9acc, 1.4, 0, 0);   // enough moonlight to see the shapes round you (Shady: add light so you can see)
   moon.position.set(-20, 30, 10);
   lights.push(spawnLamp, denLamp, moon);
-  for (const l of lights) group.add(l);
+
+  // Frame rate (Shady, Dec 13): the map was ~570 separate meshes (boxes, trunks, twigs, bones, stains), one
+  // draw call each, per eye. The ones that never move are merged into one mesh per material here.
+  {
+    const mats = new Set(Object.values(MAT)), byMat = new Map();
+    for (const o of group.children.slice()) {
+      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !mats.has(o.material)) continue;
+      o.updateMatrix();
+      const g = o.geometry.clone();
+      g.applyMatrix4(o.matrix);
+      if (!byMat.has(o.material)) byMat.set(o.material, []);
+      byMat.get(o.material).push(g);
+      group.remove(o);
+    }
+    for (const [mat, geos] of byMat) {
+      const merged = new THREE.Mesh(mergeGeometries(geos), mat);
+      merged.name = 'BaboonMap_static';
+      merged.renderOrder = mat === MAT.blood ? 1 : 0;
+      group.add(merged);
+      for (const g of geos) g.dispose();
+    }
+  }
 
   // the floor (and tops of things) under a point
   function groundAt(x, z, yTop = 100) {

@@ -1256,7 +1256,7 @@ const M = {
     g.addColorStop(0, 'rgba(60,3,7,0.95)'); g.addColorStop(0.55, 'rgba(70,4,8,0.85)'); g.addColorStop(1, 'rgba(70,4,8,0)');
     c.fillStyle = g; c.fillRect(0, 0, n, n);
     for (let i = 0; i < 40; i++) { c.fillStyle = 'rgba(40,0,4,0.5)'; c.beginPath(); c.arc(rnd(20, n - 20), rnd(20, n - 20), rnd(2, 7), 0, Math.PI * 2); c.fill(); }
-  }), transparent: true, depthWrite: false, roughness: 0.3, side: DS }),
+  }), transparent: true, depthWrite: false, roughness: 0.3, side: DS, forceSinglePass: true }),   // (see-through + two-sided: one pass, or its shader key is rebuilt twice a draw)
   tissue: new THREE.MeshStandardMaterial({ color: 0xe8d6b0, roughness: 0.4, side: DS }),          // pale fibrous strands
   // strands pulled out of a tear (addStrand): creamy nerves, dark wet vessels, glossy white tendons, the cord
   nerve: new THREE.MeshStandardMaterial({ color: 0xe4d2a0, roughness: 0.34, emissive: 0x140c02, side: DS }),
@@ -4638,22 +4638,115 @@ function posePlayerArm(S, sh, el, wr, hinge, h, k = 1) {
 
 // ---------- Mirror next to spawn, so you can see your ape ----------
 // (the lobby's dye station has one too: makeMirror is in G)
+// Frame rate (Shady, Dec 13: drops from 90 to 25-30 fps). A mirror draws the whole scene again for each
+// eye. It used to be three.js's Reflector, which draws from inside the main pass, and that cost far more
+// than the extra pictures: three.js keys each lit material's shader on the lights of the pass it is in, and
+// a pass inside a pass has lights of its own, so every lit material looked its shader up again (twice) for
+// every mirror picture: some 50 lookups per eye per mirror, a big CPU cost on the Quest. Drawing into a
+// plain texture (linear) after the screen (sRGB) did the same once more.
+// Now (renderMirrors, just before the frame is drawn):
+//  - each mirror draws its picture for each eye before the main pass, as a pass of its own (the same
+//    lights, so the same shaders), into its own texture per eye; the main pass only picks the eye's texture;
+//  - the textures take sRGB like the headset's framebuffer (isXRRenderTarget + sRGB), so the same shaders
+//    again; the mirror's shader turns the picture back to linear before tinting it;
+//  - only mirrors within MIRROR_RANGE, in front of you and in view are drawn; one further off keeps its
+//    last picture, which stays put on the glass (its projection is the camera it was drawn with).
+// (No MSAA in the mirror: an sRGB texture can't resolve a multisampled one in WebGL. A bigger one keeps it sharp.)
+const MIRROR_RANGE = 7;   // m
+const MIRROR_RES = 640;   // texture width (px)
+const MIRROR_SHADER = { ...Reflector.ReflectorShader, fragmentShader: Reflector.ReflectorShader.fragmentShader
+  .replace('vec4 base = texture2DProj( tDiffuse, vUv );', 'vec4 base = sRGBTransferEOTF( texture2DProj( tDiffuse, vUv ) );') };
+const mirrors = [];
 function makeMirror(parent, pos, yaw, w = 1.4, h = 2.2) {
-  const m = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 512, textureHeight: Math.round(512 * h / w), color: 0xb8c0c8 });
-  m.position.copy(pos);
-  m.rotation.y = yaw;
-  m.camera.layers.enable(HEAD_LAYER);
-  parent.add(m);
-  // In VR your own head is drawn only in the mirror: the head layer already keeps it out of your eyes,
-  // and the head is also switched off for the main view and back on just for the mirror's render.
-  const before = m.onBeforeRender;
-  m.onBeforeRender = function (...args) {
-    const was = apeHead.visible;
-    apeHead.visible = true;
-    before.apply(this, args);
-    apeHead.visible = was;
+  const mat = new THREE.ShaderMaterial({ name: 'Mirror', uniforms: THREE.UniformsUtils.clone(MIRROR_SHADER.uniforms),
+    vertexShader: MIRROR_SHADER.vertexShader, fragmentShader: MIRROR_SHADER.fragmentShader });
+  mat.uniforms.color.value = new THREE.Color(0xb8c0c8);
+  mat.uniforms.textureMatrix.value = new THREE.Matrix4();
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  mesh.position.copy(pos);
+  mesh.rotation.y = yaw;
+  parent.add(mesh);
+  const views = [0, 1].map(() => {
+    const rt = new THREE.WebGLRenderTarget(MIRROR_RES, Math.round(MIRROR_RES * h / w), { type: THREE.UnsignedByteType });
+    rt.texture.colorSpace = THREE.SRGBColorSpace;
+    rt.isXRRenderTarget = true;   // (three.js then draws into it as into the headset's framebuffer: sRGB)
+    return { rt, texMat: new THREE.Matrix4(), done: false };
+  });
+  const cam = new THREE.PerspectiveCamera();
+  cam.layers.enable(HEAD_LAYER);   // your own head shows in the mirror
+  const m = { mesh, views, cam, radius: Math.hypot(w, h) / 2 };
+  // the main pass: the texture (and its projection) of the eye being drawn
+  mesh.onBeforeRender = (r, sc, c) => {
+    const v = views[mirrorEye(c)];
+    mat.uniforms.tDiffuse.value = v.rt.texture;
+    mat.uniforms.textureMatrix.value.copy(v.texMat);
+    mat.uniformsNeedUpdate = true;
   };
-  return m;
+  mirrors.push(m);
+  return mesh;
+}
+const _mirrorEyes = [];
+function mirrorEye(c) { return _mirrorEyes[1] === c ? 1 : 0; }
+const _mp = new THREE.Vector3(), _mn = new THREE.Vector3(), _mc = new THREE.Vector3(), _mv = new THREE.Vector3(), _mt = new THREE.Vector3();
+const _mRot = new THREE.Matrix4(), _mLook = new THREE.Vector3(), _mPlane = new THREE.Plane(), _mClip = new THREE.Vector4(), _mq = new THREE.Vector4();
+const _mFrustum = new THREE.Frustum(), _mPV = new THREE.Matrix4(), _mSphere = new THREE.Sphere();
+const inShownTree = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+// the mirror's picture for one eye (the reflected camera and oblique near plane of three.js's Reflector)
+function drawMirrorView(m, eye, v) {
+  const { mesh, cam } = m;
+  _mp.setFromMatrixPosition(mesh.matrixWorld);
+  _mc.setFromMatrixPosition(eye.matrixWorld);
+  _mRot.extractRotation(mesh.matrixWorld);
+  _mn.set(0, 0, 1).applyMatrix4(_mRot);
+  _mv.subVectors(_mp, _mc);
+  if (_mv.dot(_mn) > 0) return;   // behind the mirror
+  if (v.done && _mv.length() > MIRROR_RANGE + m.radius) return;   // (far off: it keeps the last picture, fixed on its glass)
+  _mPV.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse);
+  _mFrustum.setFromProjectionMatrix(_mPV);
+  if (!_mFrustum.intersectsSphere(_mSphere.set(_mp, m.radius))) return;
+  _mv.reflect(_mn).negate().add(_mp);
+  _mLook.set(0, 0, -1).applyMatrix4(_mRot.extractRotation(eye.matrixWorld)).add(_mc);
+  _mt.subVectors(_mp, _mLook).reflect(_mn).negate().add(_mp);
+  cam.position.copy(_mv);
+  cam.up.set(0, 1, 0).applyMatrix4(_mRot).reflect(_mn);   // (_mRot: the eye's turn now, as in Reflector)
+  cam.lookAt(_mt);
+  cam.far = eye.far;
+  cam.updateMatrixWorld();
+  cam.projectionMatrix.copy(eye.projectionMatrix);
+  v.texMat.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse).multiply(mesh.matrixWorld);
+  _mPlane.setFromNormalAndCoplanarPoint(_mn, _mp).applyMatrix4(cam.matrixWorldInverse);
+  _mClip.set(_mPlane.normal.x, _mPlane.normal.y, _mPlane.normal.z, _mPlane.constant);
+  const e = cam.projectionMatrix.elements;
+  _mq.set((Math.sign(_mClip.x) + e[8]) / e[0], (Math.sign(_mClip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
+  _mClip.multiplyScalar(2 / _mClip.dot(_mq));
+  e[2] = _mClip.x; e[6] = _mClip.y; e[10] = _mClip.z + 1; e[14] = _mClip.w;
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  renderer.setRenderTarget(v.rt);
+  renderer.state.buffers.depth.setMask(true);
+  if (renderer.autoClear === false) renderer.clear();
+  renderer.render(scene, cam);
+  v.done = true;
+}
+function renderMirrors() {
+  _mirrorEyes.length = 0;
+  if (renderer.xr.isPresenting) { renderer.xr.updateCamera(camera); _mirrorEyes.push(...renderer.xr.getCamera().cameras); }
+  else { camera.updateMatrixWorld(); _mirrorEyes.push(camera); }
+  const shown = mirrors.filter((m) => inShownTree(m.mesh));
+  if (!shown.length) return;
+  scene.updateMatrixWorld();
+  const prevRT = renderer.getRenderTarget(), xrOn = renderer.xr.enabled, headWas = apeHead.visible;
+  renderer.xr.enabled = false;   // (render with the mirror's camera, not the headset's)
+  scene.matrixWorldAutoUpdate = false;   // (done once above)
+  apeHead.visible = true;
+  for (const m of shown) {
+    m.mesh.visible = false;
+    for (let i = 0; i < _mirrorEyes.length; i++) drawMirrorView(m, _mirrorEyes[i], m.views[i]);
+    m.mesh.visible = true;
+  }
+  apeHead.visible = headWas;
+  scene.matrixWorldAutoUpdate = true;
+  renderer.xr.enabled = xrOn;
+  renderer.setRenderTarget(prevRT);
 }
 makeMirror(world, new THREE.Vector3(SPAWN.x + 2.2, 1.15, SPAWN.z), -Math.PI / 2);   // faces -x, toward spawn
 addBox(SPAWN.x + 2.28, 1.15, SPAWN.z, 0.12, 2.4, 1.6, matMetal);   // frame (and a wall to push off)
@@ -4817,6 +4910,27 @@ function stepVoice(dt) {
 }
 
 // ---------- Settings: volume + brightness (kept between visits) ----------
+// One set of point lights for every map (frame rate, Shady Dec 13): the lamp and the lobby's 3 room lights.
+// The Bonegrin map borrows them (its spawn lamp, den lamp and moon) instead of adding lights of its own:
+// three.js builds every shader for a light count, so a map with other lights rebuilt them all (a freeze of
+// seconds on the Quest), and each light left in the scene, even switched off, costs every pixel.
+const POOL_HOME = new Map();
+function applyMapLights() {
+  const pool = [lamp, ...(lobby?.lights ?? [])];
+  for (const l of pool) {
+    if (!POOL_HOME.has(l)) POOL_HOME.set(l, { pos: l.position.clone(), color: l.color.getHex(), distance: l.distance, decay: l.decay });
+    const h = POOL_HOME.get(l);
+    if (l !== lamp) l.position.copy(h.pos);   // (the lamp's spot comes from the map's env above)
+    l.color.setHex(h.color); l.distance = h.distance; l.decay = h.decay;
+  }
+  if (currentMap !== 'baboon' || !baboonGame) return;
+  baboonGame.map.lights.forEach((src, i) => {
+    const l = pool[i];
+    if (!l) return;
+    l.position.copy(src.position); l.color.copy(src.color);
+    l.distance = src.distance; l.decay = src.decay; l.intensity = src.intensity;
+  });
+}
 function applySettings() {
   settings.volume = Math.round(Math.min(1, Math.max(0, settings.volume)) * 10) / 10;
   settings.brightness = Math.round(Math.min(2, Math.max(0.2, settings.brightness)) * 10) / 10;
@@ -4828,6 +4942,7 @@ function applySettings() {
   lamp.intensity = envNow.lamp * settings.brightness;
   lamp.position.copy(envNow.lampPos ?? LAMP_POS);
   lobby?.setActive(currentMap === 'lobby', settings.brightness);
+  applyMapLights();
   try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ }
   applyGore();
   const box = document.getElementById('goreLow');
@@ -5214,7 +5329,7 @@ function loadBaboon() {
     const m = game.map;
     makeMapButton(m.group, m.button, Math.atan2(m.spawn.x - m.button.x, m.spawn.z - m.button.z), 'LOBBY', 'BACK TO THE LIGHT', 0xd8a040, () => setMap('lobby'), game.map.colliders);
     baboonGame = game;
-    return game;
+    return prewarmShaders(m.group).then(() => game);   // its shaders built before you arrive
   });
   return baboonLoading;
 }
@@ -5285,6 +5400,22 @@ G.lobby = lobby;
 }
 
 window.addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') setFlashlight(!flashlight.on); });
+
+// ---------- Shaders built at load, not on the first tear (frame rate, Shady Dec 13) ----------
+// Each new material look costs a shader build the first time it is drawn: a freeze of a tenth of a second or
+// more on the Quest. The gore (flesh, organs, cut faces, strands, bone, blood) first shows on your first tear,
+// and the other maps' materials when you go there, so they are all built now, in the background
+// (compileAsync), with the lights of the scene (the light count is the same on every map).
+const PREWARM_GEO = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+function prewarmShaders(root, extra = []) {
+  if (!root) { root = new THREE.Group(); for (const m of extra) if (m?.isMaterial) root.add(new THREE.Mesh(PREWARM_GEO, m)); }
+  return renderer.compileAsync(root, camera, scene).catch((e) => console.warn('shader prewarm', e));   // (hidden objects too)
+}
+{
+  const gore = new Set([...Object.values(M), ...GIB_MATS, ...Object.values(ORGAN_MATS), ...Object.values(ORGAN_CUT), BRAIN_CEREBELLUM, BRAIN_CEREBELLUM_CUT, dropMat, STUB_MAT]);
+  for (const p of APE_KIT?.pieces ?? []) for (const o of p.organs ?? []) gore.add(o.mat);
+  prewarmShaders(null, [...gore]).then(() => prewarmShaders(world)).then(() => prewarmShaders(lobby.group));
+}
 
 // ---------- Loop ----------
 const clock = new THREE.Clock();
@@ -5361,6 +5492,7 @@ renderer.setAnimationLoop(() => {
   NET.step?.(dt);
   if (currentMap === 'baboon') baboonGame?.afterNet(dt);   // held apes sit in the baboon's hand
   for (const b of bodies) if (b.rag) applyStretch(b);
+  renderMirrors();
   renderer.render(scene, camera);
 });
 

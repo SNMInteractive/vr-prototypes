@@ -23,7 +23,7 @@ export const BONES = ['chest', 'belly', 'upperarm_L', 'forearm_L', 'hand_L', 'up
 
 // a flashlight beam: a long faint cone from the hand (the light itself comes from a small pool of spot lights)
 const BEAM_GEO = new THREE.ConeGeometry(0.9, 7, 18, 1, true).translate(0, -3.5, 0).rotateX(Math.PI / 2);   // apex at 0, opening along -z (the way the light points)
-const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff0d0, transparent: true, opacity: 0.05, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff0d0, transparent: true, opacity: 0.05, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true });   // (see-through and two-sided: one pass, see map.js)
 const FLASH_LIGHTS = 2;
 const _q4 = new Float32Array(4);
 const newState = () => ({ hp: new THREE.Vector3(), hq: new THREE.Quaternion(), k: null, km: 0, c: null, j: 0, w: null, wq: null, f: 0, fd: null });
@@ -313,7 +313,7 @@ export function createRemoteApes(G) {
       if (!p.ape) return;
       showApe(p);
       for (const m of [p.ape.bodyMat, p.ape.bodyIn, p.ape.handMat]) {   // this ape's own coat: see-through for a ghost
-        m.transparent = p.look.ghost; m.opacity = p.look.ghost ? 0.28 : 1; m.depthWrite = !p.look.ghost; m.needsUpdate = true;
+        m.transparent = p.look.ghost; m.opacity = p.look.ghost ? 0.28 : 1; m.depthWrite = !p.look.ghost; m.forceSinglePass = true; m.needsUpdate = true;
       }
       p.tag.visible = !p.look.hidden;
     };
