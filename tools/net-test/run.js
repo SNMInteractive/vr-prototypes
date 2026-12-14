@@ -185,6 +185,36 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   ok(jA === jB, 'B has the same tears as A');
   console.log('  parts of dummy 1:', JSON.parse(jA).filter((x) => x[0] === 1).map((x) => x[1]).join(' | '));
 
+  // A throws dummy 1's torn-off arm shoulder bone first into dummy 3's chest: the bone goes in (a wound on
+  // both screens) and the arm stays stuck in the chest, on B's screen too
+  const wounds = (p) => p.evaluate(() => window.__proto.bodies.find((x) => x.ape?.id === 3).pieces.reduce((n, q) => n + q.wounds.length, 0));
+  const sw0 = await wounds(B);
+  const thrown = await A.evaluate(() => {
+    const P = window.__proto, V = P.G.camera.position.constructor, Q = P.G.camera.quaternion.constructor, dt = 1 / 72;
+    const W = P.bodies.find((x) => x.ape?.id === 1 && x.pieces.some((q) => q.blades));
+    const T = P.bodies.find((x) => x.ape?.id === 3);
+    if (!W || !T) return { W: !!W, T: !!T };
+    const p = W.pieces.find((q) => q.blades), bl = p.blades[0];
+    const tip = () => bl.tip.clone().applyMatrix4(p.node.matrixWorld), axis = () => bl.dir.clone().transformDirection(p.node.matrixWorld);
+    const chest = T.pieces.find((q) => q.name === 'torso_L').node.getWorldPosition(new V()).lerp(T.pieces.find((q) => q.name === 'torso_R').node.getWorldPosition(new V()), 0.5);
+    chest.y += 0.05;
+    const t0 = tip(), want = chest.clone().sub(t0).setY(0).normalize();
+    const R = new Q().setFromUnitVectors(axis(), want), move = chest.clone().addScaledVector(want, -0.35).sub(t0);
+    for (const L of W.rag.links) { L.x.sub(t0).applyQuaternion(R).add(t0).add(move); L.q.premultiply(R); L.v.copy(want).multiplyScalar(4); L.w.set(0, 0, 0); }
+    W.pinned = false; W.sleeping = false; bl.prevOk = false;
+    for (let i = 0; i < 40 && !W.lodge; i++) { P.stepRagdoll(W, dt); P.stepStabs(dt); }
+    return { lodged: W.lodge?.tp.name, in: P.bodies.find((x) => x.pieces?.includes(W.lodge?.tp))?.ape.id, tip: tip().toArray() };
+  });
+  console.log('  A threw the arm:', thrown);
+  await sleep(1500);
+  await B.waitForFunction(() => window.__proto.bodies.some((x) => x.ape?.id === 1 && x.lodge), null, { timeout: 5000 }).catch(() => {});
+  const stuck = await B.evaluate(() => { const W = window.__proto.bodies.find((x) => x.ape?.id === 1 && x.lodge); return W ? { tp: W.lodge.tp.name, held: !!W.netHeld, p: W.obj.position.toArray() } : null; });
+  const stuckA = await A.evaluate(() => window.__proto.bodies.find((x) => x.ape?.id === 1 && x.lodge)?.obj.position.toArray());
+  const sw1 = await wounds(B);
+  console.log('  B sees', stuck, 'wounds on dummy 3', sw0, '->', sw1);
+  ok(thrown.in === 3 && /^torso/.test(thrown.lodged ?? ''), 'a torn-off arm thrown bone first sticks in a dummy');
+  ok(sw1 === sw0 + 1 && stuck?.tp === thrown.lodged && !stuck.held && stuckA && Math.hypot(...stuckA.map((v, i) => v - stuck.p[i])) < 0.02, 'B sees the stab wound and the arm stuck in the same place');
+
   // A carries a dummy by its chest: fake a held hand, lift it, then let go asleep. The dummy is a ragdoll,
   // so its arms and head swing below the hand while A carries it.
   // each link's position, and where it sits from the body's chest link

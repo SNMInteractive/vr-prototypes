@@ -26,6 +26,7 @@
   <b>The lobby</b> is where you start: the computer on the left wall joins a room by code, the board above it lists every ape in this lobby, and at the dye station on the right you dip a hand in a paint bucket to change your coat (everyone sees it; it is kept for next time), with a mirror to see it. The hall north has a side hall to the <b>mode room</b> (push a button: PLAYGROUND or BONEGRIN) and ends at the <b>cosmetics store</b>: Shady's top hat and blue glasses turn on their stands; poke the big button in front of one (or click it) to put it on, poke again to take it off. Free for now; the mirror between the stands shows you wearing it, and everyone sees it. Climb the log stairs in the back corner to the ledge. Shady's boombox by the back wall plays his music: poke (or click) its buttons to pause, play on, or skip to the next song; everyone in the room hears the same, and it gets quieter as you walk away. Each map has a gold LOBBY button to come back. <code>?map=playground</code> or <code>?map=baboon</code> start on those maps.<br>
   Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is 6.5 m/s². The movement settings are fixed (gravity 6.5, jump 1.10, top speed 10, air damping 0.15, wall slip 0.25); the wrist panel shows them.<br>
   Grip: grab an ape dummy. Grab two parts of it with both grips and pull your hands apart: the joint between them tears. Grab a hand and the body and the hand comes off; the head comes off at the neck, arms at the shoulder or elbow; both halves of the body split it down the middle. The skin stretches before it tears. Parts and chunks can be thrown. What you hold stays on top of the floor (you can't push it in); push it into a wall or a box and let go and it pops back out.<br>
+  <b>Stab:</b> a torn-off part keeps a sharp broken bone sticking out of its cut. Hold the part and thrust the bone point first into a dummy (or throw it in): it goes in and sticks. Pull straight back to get it out, yank it sideways to tear it out, or let go and it stays stuck in the body. A torn hand or arm you stab comes along on the bone.<br>
   Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
   Watch on the back of your right wrist: poke - / + with your left index finger (keep the left trigger released) for volume, brightness and height (lower it if your hands can't reach the floor).<br>
   Look in the mirror next to spawn to see yourself: the same ape as the dummies, with your head, arms, hands and fingers following you.<br>
@@ -2979,6 +2980,19 @@ function ragPush(L, r, p, sign) {   // apply position-level impulse p at offset 
 }
 // Close the gap d = pB - pA between a point on A (offset rA) and one on B (offset rB): A moves along +d,
 // B along -d. A may be null (the world, or a hand). Returns the Lagrange multiplier.
+// One body pulled toward a point in the world (d = its point minus the target), the move's multiplier
+// capped at lamMax (a force limit: lamMax = F h^2), so a heavy body can hold out against the pull.
+function ragPull(L, r, d, compliance, h, lamMax) {
+  const c = d.length();
+  if (c < 1e-9) return 0;
+  _rd.copy(d).divideScalar(c);
+  const w = ragW(L, r, _rd), den = w + compliance / (h * h);
+  if (den < 1e-12) return 0;
+  const lam = Math.min(c / den, lamMax);
+  _rp.copy(_rd).multiplyScalar(lam);
+  ragPush(L, r, _rp, -1);
+  return lam;
+}
 function ragPositional(A, rA, B, rB, d, compliance, h) {
   const c = d.length();
   if (c < 1e-9) return 0;
@@ -3191,13 +3205,18 @@ function ragHold(b, h) {
 
 function stepRagdoll(b, dt) {
   if (b.pinned) return;
-  const R = b.rag, held = b.primary ? b.heldLink : null;
-  if (b.sleeping && !held) return;
+  const R = b.rag;
+  // a part stuck on a bone in another body (stepStabs: let go while it was in) rides along with that body
+  const lodge = !b.primary && b.lodge ? R.linkByPiece.get(b.lodge.p) : null;
+  if (b.lodge && !b.primary && !lodge) b.lodge = null;
+  const held = b.primary ? b.heldLink : lodge;
+  if (b.sleeping && !held && !b.stabPins) return;
   for (const L of R.links) L.kin = L === held;
   if (held) {
-    _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
+    if (lodge) _m.multiplyMatrices(b.lodge.tp.node.matrixWorld, b.lodge.rel);
+    else _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
     _m.decompose(_kx, _kq, _rs);
-    holdAboveGround(held.samples, _kx, _kq);
+    if (!lodge) holdAboveGround(held.samples, _kx, _kq);
     _kx0.copy(held.x); _kq0.copy(held.q);
   }
   const sec = b.secondary, soft = sec && sec.ragLink && sec.ragLink !== held && R.links.includes(sec.ragLink) ? sec : null;
@@ -3217,6 +3236,13 @@ function stepRagdoll(b, dt) {
       _ra.copy(soft.ragPt).applyQuaternion(L.q);
       _rs.copy(L.x).add(_ra).sub(soft.pos);
       ragPositional(null, null, L, _ra, _rs, 1 / RAG.holdK, h);
+    }
+    if (b.stabPins) for (const pin of b.stabPins) {   // a bone stuck in this body pulls its hole along, up to pin.fmax newtons
+      const L = pin.L;
+      if (L.kin) continue;
+      _ra.copy(pin.r).applyQuaternion(L.q);
+      _rs.copy(L.x).add(_ra).sub(pin.at);
+      ragPull(L, _ra, _rs, 1 / RAG.holdK, h, pin.fmax * h * h);
     }
     for (const C of R.cols) {   // arms against torso and head
       const T = C.T, L = C.L;
@@ -3286,6 +3312,18 @@ function stepRagdoll(b, dt) {
         if (w > 1e-12) { _rp.copy(_rd).multiplyScalar(dv / w); L.v.addScaledVector(_rp, L.invM); _rn.crossVectors(_ra, _rp); L.w.add(ragInvI(L, _rn, _ri)); }
       }
     }
+    if (b.stabPins) for (const pin of b.stabPins) {   // damp the stuck bone's pull (like the second hand's spring)
+      const L = pin.L;
+      if (L.kin) continue;
+      _ra.copy(pin.r).applyQuaternion(L.q);
+      _rs.crossVectors(L.w, _ra).add(L.v).sub(pin.vel).multiplyScalar(-(1 - Math.exp(-RAG.holdDamp * h)));
+      const dv = Math.min(_rs.length(), pin.fmax * h * L.invM);
+      if (dv > 1e-6) {
+        _rs.setLength(dv);
+        const w = ragW(L, _ra, _rd.copy(_rs).divideScalar(dv));
+        if (w > 1e-12) { _rp.copy(_rd).multiplyScalar(dv / w); L.v.addScaledVector(_rp, L.invM); _rn.crossVectors(_ra, _rp); L.w.add(ragInvI(L, _rn, _ri)); }
+      }
+    }
     const ld = 1 - RAG.linDamp * h, ad = 1 - RAG.angDamp * h;
     for (const L of R.links) if (!L.kin) { L.v.multiplyScalar(ld); L.w.multiplyScalar(ad); }
   }
@@ -3294,7 +3332,7 @@ function stepRagdoll(b, dt) {
     playSound('splat', _cp, Math.min(1, -impact / 4), 0.8);
   }
   // fall asleep once everything has been lying still for a moment
-  const calm = !held && touched && R.links.every((L) => L.v.lengthSq() < 0.004 && L.w.lengthSq() < 0.03);
+  const calm = !held && !b.stabPins && touched && R.links.every((L) => L.v.lengthSq() < 0.004 && L.w.lengthSq() < 0.03);
   R.still = calm ? R.still + dt : 0;
   if (R.still > 0.5) { for (const L of R.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); } b.sleeping = true; }
   ragToNodes(b);
@@ -3588,7 +3626,7 @@ function stepHandBlood(dt) {
 const STUB_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.42, side: DS });
 const _stubC = new THREE.Color(), _stubBlood = new THREE.Color(0x5a080c), _stubBone = new THREE.Color(0xeee2c8);
 function boneStub([x, y, rx, ry], long) {
-  const len = long ? rnd(0.03, 0.055) : rnd(0.008, 0.016);
+  const len = long ? rnd(0.05, 0.075) : rnd(0.008, 0.016);   // the long one is a blade: its tip 7-10 cm out (stepStabs)
   const geo = new THREE.CylinderGeometry(0.78, 0.86, 1, 10, 4, true);
   geo.translate(0, 0.5, 0);
   const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
@@ -3609,6 +3647,7 @@ function boneStub([x, y, rx, ry], long) {
   const m = new THREE.Mesh(geo, STUB_MAT);
   m.scale.set(rx, ry, len);
   m.position.set(x, y, -0.006);
+  m.userData.noStab = true;   // (a stab ray goes through bones, see stabRay)
   return m;
 }
 
@@ -3640,7 +3679,10 @@ function trimPastCut(p, cap) {
 // Open a torn joint on both of its parts: show the cut faces, organs (middle cut), stain, start bleeding.
 function openJoint(j) {
   const capName = j.kind === 'mid' ? 'mid' : j.kind;
-  j.splinter = Math.random() < 0.6;   // the torn-off part gets the long splinter (else the stump does)
+  // the torn-off part always gets the long splinter, a blade to stab with (Shady, Dec 13: "make it so the
+  // bone connected to a body part after ripping off can be used to stab someone"); the stump a short one.
+  // (Always the same side, so every player sees the same weapon.)
+  j.splinter = true;
   for (const p of [j.a, j.b]) {
     cutSeam(p, j.kind);
     for (const cap of p.kit.caps.filter((c) => c.joint === capName)) {
@@ -3661,7 +3703,15 @@ function openJoint(j) {
       const artery = bn ? cap.origin.clone().addScaledVector(cap.u, bn[0] + Math.cos(ang) * bn[2] * 1.6).addScaledVector(cap.v, bn[1] + Math.sin(ang) * bn[3] * 1.6).sub(p.kit.center) : pts[0].clone();
       p.wounds.push({ piece: p, pts, artery, n: cap.n.clone(), big: j.kind === 'mid' });
       // broken bone ends: a long splinter out of one side, a short jagged stump on the other
-      if (j.kind !== 'mid') for (const b_ of cap.bones ?? []) g.add(goreDetail(boneStub(b_, p === j.b ? j.splinter : !j.splinter)));
+      if (j.kind !== 'mid') for (const b_ of cap.bones ?? []) {
+        const long = p === j.b ? j.splinter : !j.splinter, stub = boneStub(b_, long);
+        g.add(goreDetail(stub));
+        if (long) {   // a blade: its base and tip in the part's frame, pointing out of the cut
+          const at = (z) => cap.origin.clone().sub(p.kit.center).addScaledVector(cap.u, b_[0]).addScaledVector(cap.v, b_[1]).addScaledVector(cap.n, z);
+          const len = stub.scale.z * 1.35 - 0.006;
+          (p.blades ??= []).push({ base: at(0), tip: at(len), dir: cap.n.clone(), len, prev: new THREE.Vector3(), prevOk: false });
+        }
+      }
     }
     if (j.kind === 'mid' && !p.organsShown) {
       p.organsShown = true;
@@ -3811,12 +3861,244 @@ function nearestPiece(b, pos, exclude = null) {
   return [best, bestD];
 }
 
+// ---------- Stabbing with a broken bone ----------
+// Shady (Dec 13): "make it so the bone connected to a body part after ripping off can be used to stab
+// someone". A torn-off part has a long splintered bone sticking out of its cut (openJoint: p.blades). Thrust
+// it point first into an ape body (or throw it in) and it goes in: a wound, blood, a wet knock and a buzz.
+// While you hold it, it is stuck: the hole stays on the bone and pulls the body along, up to STAB.fmax (a
+// torn hand or arm comes with it, a whole body mostly won't), sliding along the bone when it lags more than
+// STAB.stick; pull back far enough and it comes out with a spurt, yank it sideways and it tears out. Let
+// go while it is in and the part stays stuck in the body (body.lodge) until someone pulls it out.
+const STAB = {
+  speed: 1.1,    // m/s the tip must move...
+  cone: 0.65,    // ...point first (cos of the angle between its motion and the bone)
+  fmax: 90,      // N: the most a stuck bone pulls the body it is in
+  stick: 0.01,   // m the hole lags on the bone, pulled back, before it slides (friction: up to RAG.holdK * stick N)
+  tear: 0.05,    // m sideways from the bone and it tears out
+  cool: 0.25,    // s before that part can stab again
+};
+const stabs = [];   // bones stuck in a body while a hand here holds them
+stabs.time = 0;     // s, counted by stepStabs (cooldowns)
+const stabRaycaster = new THREE.Raycaster();
+const _stabT = new THREE.Vector3(), _stabA = new THREE.Vector3(), _stabH = new THREE.Vector3(), _stabN = new THREE.Vector3(),
+  _stabD = new THREE.Vector3(), _stabP = new THREE.Vector3(), _stabQ = new THREE.Quaternion(), _stabM = new THREE.Matrix4(), _stabS = new THREE.Vector3();
+const bodyOfPiece = (p) => bodies.find((b) => b.pieces?.includes(p));
+function bladeWorld(p, bl, tip, axis) {
+  tip.copy(bl.tip).applyMatrix4(p.node.matrixWorld);
+  axis.copy(bl.dir).transformDirection(p.node.matrixWorld);
+}
+// The first surface of another ape body the tip crossed going from a to b (entering it, not leaving).
+function stabRay(W, a, b) {
+  _stabD.subVectors(b, a);
+  const len = _stabD.length();
+  if (len < 1e-4) return null;
+  stabRaycaster.set(a, _stabD.divideScalar(len));
+  stabRaycaster.near = 0;
+  stabRaycaster.far = len + 0.004;
+  let best = null;
+  for (const T of bodies) {
+    if (T === W || !T.pieces || T.netHeld || T.obj.position.distanceToSquared(b) > 2.5) continue;
+    for (const tp of T.pieces) {
+      _stabP.copy(b);
+      tp.node.worldToLocal(_stabP);
+      if (tp.kit.box.distanceToPoint(_stabP) > 0.02) continue;   // the tip has to be at least near the part
+      for (const h of stabRaycaster.intersectObject(tp.node, true)) {
+        if (h.object.userData.noStab || !h.face) continue;
+        _stabN.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+        if (_stabN.dot(stabRaycaster.ray.direction) >= 0) continue;   // a back face: leaving, or the inside
+        if (!best || h.distance < best.d) best = { d: h.distance, T, tp, point: h.point.clone(), n: _stabN.clone() };
+        break;
+      }
+    }
+  }
+  return best;
+}
+// a hole: blood soaked round a small ragged wound in the skin, and it bleeds (stepBleeding)
+function stabWound(T, tp, hole, n, big = false) {
+  const g = addWound(tp.node, hole, n, big ? 0.016 : 0.011, 0.12);
+  g.traverse((o) => { o.userData.noStab = true; });
+  goreDetail(g);
+  tp.wounds.push({ piece: tp, pts: [hole.clone()], artery: hole.clone(), n: n.clone(), spurt: 0.3 });
+  T.wounds = T.pieces.flatMap((q) => q.wounds);
+  T.bleed = Math.max(T.bleed, BLEED_TIME * 0.6);
+  T.phase ??= Math.random() * 6;
+}
+const mm = (v) => [Math.round(v.x * 1000), Math.round(v.y * 1000), Math.round(v.z * 1000)];
+// the bone goes in: the hole, blood, the sound (also from another player's stab: netStab)
+function stabFx(T, tp, hole, n, strength) {
+  stabWound(T, tp, hole, n);
+  tp.node.localToWorld(_stabH.copy(hole));
+  _stabN.copy(n).transformDirection(tp.node.matrixWorld);
+  emitBlood(_stabH, _stabN, Math.round(10 + 10 * strength), 1 + 1.2 * strength, 0.45);
+  playSound('stab', _stabH, 0.6 + 0.5 * strength, 0.9 + Math.random() * 0.2);
+}
+function unstabFx(tp, hole, n, torn) {   // it comes out: a spurt from the hole
+  tp.node.localToWorld(_stabH.copy(hole));
+  _stabN.copy(n).transformDirection(tp.node.matrixWorld);
+  emitBlood(_stabH, _stabN, torn ? 26 : 16, torn ? 2.4 : 1.8, torn ? 0.6 : 0.35);
+  playSound('squish', _stabH, torn ? 0.9 : 0.7, torn ? 0.7 : 0.85);
+}
+function startStab(W, p, bl, hit, speed, axis) {
+  const { T, tp } = hit;
+  const strength = Math.min(1, (speed - STAB.speed) / 3);
+  const hole = tp.node.worldToLocal(hit.point.clone());
+  const n = hit.n.clone().applyQuaternion(tp.node.getWorldQuaternion(_stabQ).invert());
+  stabFx(T, tp, hole, n, strength);
+  NET.onStab?.({ k: 's', d: T.ape.id, p: tp.name, h: mm(hole), n: mm(n), v: Math.round(strength * 100) });
+  // a dummy still standing on its spot stays standing (the bone just goes in); a loose body gets shoved a little
+  const L = T.pinned ? null : T.rag.linkByPiece.get(tp);
+  if (L) {
+    T.sleeping = false;
+    L.v.addScaledVector(axis, Math.min(1.2, 0.25 * speed) * Math.min(1, 4 * W.rag.root.mass / L.mass));
+  }
+  const h = W.primary;
+  if (h) pulse(h, 0.9, 70);
+  bladeWorld(p, bl, _stabT, _stabA);
+  const S = { W, p, bl, T, tp, hole, n, s: Math.max(0, _stabA.dot(_stabD.subVectors(_stabT, hit.point))), pin: null, lastPin: null };
+  if (h) stabs.push(S);
+  else { S.thrown = speed; lodgeStab(S); }   // thrown in: it stays in
+}
+// let go (or thrown in): the part rides in the body, its bone's link fixed to the part it is stuck in
+function lodgeStab(S) {
+  const { W, p, tp } = S, L = W.rag.linkByPiece.get(p);
+  if (!L) return;
+  bladeWorld(p, S.bl, _stabT, _stabA);
+  const depth = _stabA.dot(_stabD.subVectors(_stabT, tp.node.localToWorld(_stabH.copy(S.hole))));
+  let push = 0;
+  if (depth > S.bl.len + 0.01) push = S.bl.len + 0.01 - depth;   // in deeper than the bone: back it out to its base
+  else if (S.thrown) push = Math.max(0, S.bl.len * Math.min(1, 0.3 + S.thrown / 5) - depth);   // thrown: the harder, the deeper
+  if (push) {
+    for (const K of W.rag.links) K.x.addScaledVector(_stabA, push);
+    ragToNodes(W);
+  }
+  const rel = _stabM.copy(tp.node.matrixWorld).invert().multiply(new THREE.Matrix4().compose(L.x, L.q, _stabS.set(1, 1, 1)));
+  W.lodge = { p, bi: p.blades.indexOf(S.bl), tp, rel: rel.clone(), hole: S.hole.clone(), n: S.n.clone() };
+  W.pinned = false;
+  W.sleeping = false;
+  for (const K of W.rag.links) { K.v.set(0, 0, 0); K.w.set(0, 0, 0); }
+  NET.disownBody?.(W);
+  NET.onStab?.({ k: 'l', d: W.ape.id, p: p.name, bi: W.lodge.bi, td: S.T.ape.id, tp: tp.name, rel: rel.elements.map((v) => Math.round(v * 1e5) / 1e5), h: mm(S.hole), n: mm(S.n) });
+}
+function endStab(i, how) {
+  const S = stabs[i];
+  stabs.splice(i, 1);
+  stabs.ended = how;   // how the last one ended (for tests)
+  if (how === 'out' || how === 'torn') {
+    unstabFx(S.tp, S.hole, S.n, how === 'torn');
+    NET.onStab?.({ k: 'o', d: S.T.ape.id, p: S.tp.name, h: mm(S.hole), n: mm(S.n), t: how === 'torn' ? 1 : 0 });
+    if (S.W.primary) pulse(S.W.primary, how === 'torn' ? 0.7 : 0.45, 40);
+    S.W.stabCool = stabs.time + STAB.cool;
+  }
+}
+function stepStabs(dt) {
+  if (dt <= 0) return;
+  stabs.time += dt;
+  for (const b of bodies) b.stabPins = null;
+  // a stuck part a hand here grabbed: holding it again, the bone is still in
+  for (const W of bodies) {
+    if (!W.lodge) continue;
+    const T = bodyOfPiece(W.lodge.tp), bl = W.lodge.p.blades?.[W.lodge.bi];
+    if (!T || !bl || W.netHeld || !W.pieces.includes(W.lodge.p)) { W.lodge = null; W.sleeping = false; continue; }   // its body is gone: it drops
+    if (!W.primary) continue;
+    const { p, tp, hole, n } = W.lodge;
+    W.lodge = null;
+    bladeWorld(p, bl, _stabT, _stabA);
+    stabs.push({ W, p, bl, T, tp, hole, n, s: Math.max(0, _stabA.dot(_stabD.subVectors(_stabT, tp.node.localToWorld(_stabH.copy(hole))))), pin: null, lastPin: null });
+  }
+  // bones stuck in while a hand holds them
+  for (let i = stabs.length - 1; i >= 0; i--) {
+    const S = stabs[i], W = bodyOfPiece(S.p), T = bodyOfPiece(S.tp);
+    if (!W || !T || W === T || W.netHeld || T.netHeld || !T.rag) { stabs.splice(i, 1); continue; }
+    S.W = W; S.T = T;
+    if (!W.primary) { stabs.splice(i, 1); lodgeStab(S); continue; }
+    bladeWorld(S.p, S.bl, _stabT, _stabA);
+    S.tp.node.localToWorld(_stabH.copy(S.hole));
+    _stabD.subVectors(_stabT, _stabH);
+    const depth = _stabA.dot(_stabD);                        // how far the tip is past the hole
+    const side = _stabD.addScaledVector(_stabA, -depth).length();   // how far the hole is off the bone
+    if (depth < -0.003) { endStab(i, 'out'); continue; }
+    if (side > STAB.tear) { endStab(i, 'torn'); continue; }
+    // pushed in, the bone slides in freely up to its base (deeper, the part pushes the body); pulled back, the
+    // hole sticks where it is on the bone and drags the body along, sliding once it lags more than STAB.stick
+    const was = S.s;
+    S.s = Math.min(S.bl.len + 0.01, Math.max(0, depth, Math.min(S.s, depth + STAB.stick)));
+    S.pin ??= { L: null, r: new THREE.Vector3(), at: new THREE.Vector3(), vel: new THREE.Vector3(), fmax: STAB.fmax };
+    if (Math.abs(S.s - was) > 0.004 && W.primary && stabs.time - (S.buzzT ?? -1) > 0.06) { S.buzzT = stabs.time; pulse(W.primary, 0.2, 15); }
+    if (Math.random() < dt * 3) emitBlood(_stabH, _stabN.set(0, -1, 0), 1, 0.15, 0.1);   // drips off the bone
+    _stabP.copy(_stabT).addScaledVector(_stabA, -S.s);   // where the hole should be: on the bone, S.s back from its tip
+    if (S.lastPin) S.pin.vel.subVectors(_stabP, S.lastPin).divideScalar(dt); else S.pin.vel.set(0, 0, 0);
+    S.lastPin = (S.lastPin ?? new THREE.Vector3()).copy(_stabP);
+    if (T.pinned) continue;   // a standing dummy doesn't move: the bone stays in until it comes out or tears out
+    const L = T.rag.linkByPiece.get(S.tp), pc = L?.parts.find((q) => q.piece === S.tp);
+    if (!L || !pc) { stabs.splice(i, 1); continue; }
+    S.pin.L = L;
+    S.pin.r.copy(S.hole).add(pc.off);
+    S.pin.at.copy(_stabP);
+    (T.stabPins ??= []).push(S.pin);
+    T.sleeping = false;
+    NET.ownBody?.(T);   // you move it: the others follow your updates
+  }
+  // new stabs: a bone moving fast, point first, into a body
+  for (const W of bodies) {
+    if (!W.pieces || !W.rag) continue;
+    const free = !W.primary && !W.netHeld && !W.pinned && !W.sleeping && !W.lodge;
+    const can = (W.primary || free) && !stabs.some((S) => S.W === W) && !W.lodge && stabs.time >= (W.stabCool ?? 0);
+    for (const p of W.pieces) {
+      if (!p.blades) continue;
+      for (const bl of p.blades) {
+        bladeWorld(p, bl, _stabT, _stabA);
+        if (can && bl.prevOk) {
+          _stabD.subVectors(_stabT, bl.prev);
+          const speed = _stabD.length() / dt;
+          if (speed > STAB.speed && speed < 25 && _stabD.dot(_stabA) > STAB.cone * _stabD.length()) {
+            const hit = stabRay(W, _stabP.copy(bl.prev).addScaledVector(_stabA, -0.01), _stabT);
+            if (hit) { startStab(W, p, bl, hit, speed, _stabA.clone()); bladeWorld(p, bl, _stabT, _stabA); }
+          }
+        }
+        bl.prev.copy(_stabT);
+        bl.prevOk = true;
+      }
+    }
+  }
+}
+// another player's stab: 's' in, 'o' out, 'l' a part left stuck in a body (net/net.js passes the message)
+function netStab(d, from) {
+  const find = (id, part) => bodies.find((b) => b.ape?.id === id && b.pieces?.some((q) => q.name === part));
+  const V3 = (a) => new THREE.Vector3(a[0] / 1000, a[1] / 1000, a[2] / 1000);
+  if (d.k === 's' || d.k === 'o') {
+    const T = find(d.d, d.p), tp = T?.pieces.find((q) => q.name === d.p);
+    if (!tp) return;
+    const hole = V3(d.h), n = V3(d.n).normalize();
+    if (d.k === 's') stabFx(T, tp, hole, n, (d.v ?? 50) / 100);
+    else unstabFx(tp, hole, n, !!d.t);
+  } else if (d.k === 'l') {
+    const W = find(d.d, d.p), p = W?.pieces.find((q) => q.name === d.p), T = find(d.td, d.tp), tp = T?.pieces.find((q) => q.name === d.tp);
+    if (!p || !tp || !W.rag || !p.blades?.[d.bi]) return;
+    W.netHeld = false; W.netSnaps = null; W.pinned = false; W.sleeping = false;
+    W.lodge = { p, bi: d.bi, tp, rel: new THREE.Matrix4().fromArray(d.rel), hole: V3(d.h), n: V3(d.n).normalize(), from, t: (d.t ?? 0) / 1000 };
+  }
+}
+
+// stuck parts after the bodies they are stuck in (a hand stuck in an arm stuck in a body: the arm first)
+function stepLodged(list, dt) {
+  const done = new Set();
+  const go = (b) => {
+    if (done.has(b)) return;
+    done.add(b);
+    const T = b.lodge && bodyOfPiece(b.lodge.tp);
+    if (T && list.includes(T)) go(T);
+    if (bodies.includes(b)) stepBody(b, dt);
+  };
+  list.forEach(go);
+}
+
 function disposeApe(b) {
   b.obj.traverse((o) => { if (o.isMesh && !o.geometry.userData.shared) o.geometry.dispose(); if (o.isSkinnedMesh) o.skeleton.dispose(); });
 }
 
 // every body, gib, strand, blood drop and stain gone (resetDummies, and changing maps)
 function clearBodies() {
+  stabs.length = 0;
   for (const b of bodies.slice()) { if (b.pieces) disposeApe(b); removeBody(b); }
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
@@ -3827,6 +4109,7 @@ function clearBodies() {
 }
 function resetDummies() {
   if (currentMap !== 'playground') return;   // no dummies on the baboon map
+  stabs.length = 0;
   for (const b of bodies.slice()) { if (b.pieces) disposeApe(b); removeBody(b); }
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
@@ -3860,7 +4143,7 @@ renderer.domElement.addEventListener('click', (e) => {
   const pB = pA.kind === 'torso' ? pick(`torso_${other}`) : (pick(`torso_${side}`) ?? pick(`torso_${other}`) ?? b.pieces.find((p) => p !== pA));
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -4719,6 +5002,11 @@ function buildSounds() {
     for (const [t0, a] of creak) { const u = t - t0; if (u >= 0 && u < 0.03) v += a * (Math.sin(TAU * 430 * u) * 0.7 + Math.sin(TAU * 960 * u) * 0.35) * Math.exp(-u * 160); }
     return { v: (v * 0.55 + Math.sin(sndGlide(t, 75, 98, T)) * 0.22) * Math.sin(Math.PI * t / T) };
   });
+  // a bone stabbing in: a short knock, a wet squelch and a little crunch (tones and pops only)
+  const stabPops = sndPops(10, 0.06, 1.3, 800, 2400, 400, 800, 0.35, 21);
+  SOUNDS.stab = makeBuffer(0.3, (t) => ({ v: Math.sin(TAU * (110 * t - 120 * t * t)) * Math.exp(-t * 28) * 0.8
+    + Math.sin(sndGlide(t, 600, 180, 0.09)) * Math.exp(-t * 22) * 0.45 * (0.6 + 0.4 * Math.sin(TAU * 40 * t))
+    + stabPops(t) }));
   // watch button click
   SOUNDS.click = makeBuffer(0.04, (t) => ({ v: Math.sin(t * 2 * Math.PI * 2200) * Math.exp(-t * 120) * 0.5 }));
 }
@@ -5209,7 +5497,7 @@ const G = {
   toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
-  addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
+  netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
   makeMirror, makeMapButton, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
@@ -5359,7 +5647,10 @@ renderer.setAnimationLoop(() => {
     if (currentMap === 'lobby') updateApe(_apePos.set(lobby.spawn.x, settings.height, lobby.spawn.z), _apeQuat.identity(), dt);
     else updateApe(_apePos.set(SPAWN.x, settings.height, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2), dt);
   }
-  for (const b of bodies.slice()) stepBody(b, dt);
+  // a part stuck in another body (stepStabs: lodge) moves after everything else has, so it doesn't lag
+  const lodged = [];
+  for (const b of bodies.slice()) { if (b.lodge && !b.primary) lodged.push(b); else stepBody(b, dt); }
+  stepStabs(dt);
   for (const b of bodies) stepBleeding(b, dt);
   stepStrands(dt);
   stepHandBlood(dt);
@@ -5371,6 +5662,7 @@ renderer.setAnimationLoop(() => {
   if (currentMap === 'baboon') baboonGame?.step(dt);
   NET.step?.(dt);
   if (currentMap === 'baboon') baboonGame?.afterNet(dt);   // held apes sit in the baboon's hand
+  stepLodged(lodged, dt);
   for (const b of bodies) if (b.rag) applyStretch(b);
   renderer.render(scene, camera);
 });

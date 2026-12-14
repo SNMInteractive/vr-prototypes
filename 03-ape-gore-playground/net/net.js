@@ -24,7 +24,7 @@ const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20 };
 const PUBLIC_ROOMS = 20;                                    // public rooms 1..20: the next one when one is full
-const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7, HANDBLOOD: 8 };
+const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7, HANDBLOOD: 8, STAB: 9 };
 const BODY_TIMEOUT = 2;      // s without updates before a body another player moved falls back to local physics
 const THROW_FOLLOW = 10;     // s a released body keeps being sent while it flies (until it lands and sleeps)
 
@@ -223,6 +223,11 @@ export async function startNet(G) {
   const linksOf = (e) => decode7(e, 10);
   const ragPose = (b) => (b.rag ? encode7(G.ragNetPose(b)) : []);
   NET.onRip = (d, a, b) => { ripLog.push([d, a, b]); send(EV.RIP, [d, a, b]); };
+  // a bone stabbed in or pulled out, or a part left stuck in a body (index.html stepStabs / netStab)
+  NET.onStab = (msg) => send(EV.STAB, { ...msg, t: clock() });
+  // a body you move without holding it (a body your stuck bone drags): your updates move it for everyone
+  NET.ownBody = (b) => { if (b.ape && !b.netHeld) owned.set(b, now); };
+  NET.disownBody = (b) => owned.delete(b);   // a part left stuck in a body: everyone keeps it there themselves
   // the maps and the baboon game
   net.max = MAX_PLAYERS[net.map] ?? 8;
   NET.setMap = (m) => {
@@ -285,6 +290,8 @@ export async function startNet(G) {
       NET.onGame?.(data, from);
     } else if (code === EV.HANDBLOOD) {
       remotes.handBlood(from, data);
+    } else if (code === EV.STAB) {
+      G.netStab?.(data, from);
     }
   }
   // another player holds or threw this body: follow their updates (the game skips its physics meanwhile).
@@ -294,6 +301,10 @@ export async function startNet(G) {
     const [d, part] = e;
     const b = findBody(d, part);
     if (!b || heldHere(b)) return;
+    if (b.lodge) {   // stuck in a body: an update from before it was left there doesn't pull it out
+      if (b.lodge.from === from && t <= b.lodge.t) return;
+      b.lodge = null;
+    }
     owned.delete(b);
     if (!b.netHeld || b.netOwner !== from) b.netSnaps = [];
     b.pinned = false;
