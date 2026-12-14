@@ -24,7 +24,7 @@
 <div id="info">
   <b>Ape gore playground</b><br>
   <b>The lobby</b> is where you start: the computer on the left wall joins a room by code, the board above it lists every ape in this lobby, and at the dye station on the right you dip a hand in a paint bucket to change your coat (everyone sees it; it is kept for next time), with a mirror to see it. The hall north has a side hall to the <b>mode room</b> (push a button: PLAYGROUND or BONEGRIN) and ends at the <b>cosmetics store</b>: Shady's top hat and blue glasses turn on their stands; poke the big button in front of one (or click it) to put it on, poke again to take it off. Free for now; the mirror between the stands shows you wearing it, and everyone sees it. Climb the log stairs in the back corner to the ledge. Shady's boombox by the back wall plays his music: poke (or click) its buttons to pause, play on, or skip to the next song; everyone in the room hears the same, and it gets quieter as you walk away. Each map has a gold LOBBY button to come back. <code>?map=playground</code> or <code>?map=baboon</code> start on those maps.<br>
-  Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is 6.5 m/s². The movement settings are fixed (gravity 6.5, jump 1.10, top speed 10, air damping 0.15, wall slip 0.25); the wrist panel shows them.<br>
+  Press <b>Enter VR</b> on the headset. You are a legless ape: push off the floor and walls with your hands. Gravity is 6.5 m/s². The movement settings are fixed (gravity 6.5, jump 1.10, top speed 10, air damping 0.15, wall slip 0.25).<br>
   Grip: grab an ape dummy. Grab two parts of it with both grips and pull your hands apart: the joint between them tears. Grab a hand and the body and the hand comes off; the head comes off at the neck, arms at the shoulder or elbow; both halves of the body split it down the middle. The skin stretches before it tears. Parts and chunks can be thrown. What you hold stays on top of the floor (you can't push it in); push it into a wall or a box and let go and it pops back out.<br>
   <b>Stab:</b> a torn-off part keeps a sharp broken bone sticking out of its cut. Hold the part and thrust the bone point first into a dummy (or throw it in): it goes in and sticks. Pull straight back to get it out, yank it sideways to tear it out, or let go and it stays stuck in the body. A torn hand or arm you stab comes along on the bone.<br>
   Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
@@ -113,6 +113,26 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation(1);
+// Frame rate (Shady, Dec 14): three.js re-sends a skinned mesh's bones (a texture upload) on every
+// render call, and a frame has several (each mirror picture, then the eyes). Each dummy part is a skinned
+// mesh of its own (60 in the playground), so that was ~180 uploads a frame. Now a skeleton is worked out
+// once per frame (SKIN_TICK, counted in the loop), and its texture is only sent when a bone has moved.
+let SKIN_TICK = 0;
+{
+  const off = new THREE.Matrix4(), id = new THREE.Matrix4();
+  THREE.Skeleton.prototype.update = function () {
+    if (this._tick === SKIN_TICK) return;
+    this._tick = SKIN_TICK;
+    const { bones, boneInverses, boneMatrices: out } = this;
+    let moved = false;
+    for (let i = 0; i < bones.length; i++) {
+      off.multiplyMatrices(bones[i] ? bones[i].matrixWorld : id, boneInverses[i]);
+      const e = off.elements, o = i * 16;
+      for (let k = 0; k < 16; k++) { const v = Math.fround(e[k]); if (out[o + k] !== v) { out[o + k] = v; moved = true; } }
+    }
+    if (moved && this.boneTexture !== null) this.boneTexture.needsUpdate = true;
+  };
+}
 document.body.appendChild(renderer.domElement);
 // Reflections for the shiny materials (the wet gore, the baboon's skin): a small dim night room with a
 // moon and a warm lamp, prefiltered once. It gives glossy things highlights to catch without lighting the
@@ -781,6 +801,23 @@ function handWorld(hand, out) {
 const HAND_PT_R = { palm: 0.026, knuckle: 0.016, tip: 0.012 };   // m, the hand's thickness round each point
 const handPts = { L: [], R: [] };   // { p (grip-local), r }
 const _ko = new THREE.Vector3(), _koQ = new THREE.Quaternion(), _kp = new THREE.Vector3(), _kt = new THREE.Vector3(), _kpush = new THREE.Vector3(), _gInv = new THREE.Matrix4(), _gM = new THREE.Matrix4(), _kOne = new THREE.Vector3(1, 1, 1);
+// The tip of the index finger you see (Shady's model: past the last joint by about that segment's length,
+// as sampleHandPoints takes it), or the procedural hand's tip. Pokes (room-code keys, mode picker) use it:
+// the hidden procedural finger is shorter, so a poke used to need the visible finger pushed deep into a key.
+const _itA = new THREE.Vector3(), _itB = new THREE.Vector3();
+function indexTip(h, out) {
+  const S = h.handedness === 'left' ? 'L' : h.handedness === 'right' ? 'R' : null;
+  const side = PLAYER_APE && !playerForm && S && h.source ? PLAYER_APE.sides[S] : null;
+  const f = side?.fingers?.index;
+  if (f?.length >= 3) {
+    f[2].bone.getWorldPosition(_itA); f[1].bone.getWorldPosition(_itB);
+    return out.subVectors(_itA, _itB).multiplyScalar(0.85).add(_itA);
+  }
+  const t = h.apeHand?.index?.tip;
+  if (!t) return null;
+  t.updateWorldMatrix(true, false);
+  return t.getWorldPosition(out);
+}
 function sampleHandPoints() {   // after the ape is posed: where the hand's parts are, relative to the grip
   if (!PLAYER_APE || playerForm) return;
   for (const h of hands) {
@@ -5563,7 +5600,7 @@ function stepModePickers(dt) {
       pk.deck.worldToLocal(_pkp.copy(h.pos));
       let hit = null;
       // the palm (grip) or the index fingertip down on a tile or GO, from a little above it to into the deck
-      for (const q of [_pkp, h.apeHand?.index?.tip ? pk.deck.worldToLocal(h.apeHand.index.tip.getWorldPosition(_pkt)) : null]) {
+      for (const q of [_pkp, indexTip(h, _pkt) ? pk.deck.worldToLocal(_pkt) : null]) {
         if (!q || hit || q.y < -0.06 || q.y > 0.13) continue;
         for (const t of pk.tiles) if (Math.abs(q.x - t.mesh.position.x) < 0.17 && Math.abs(q.z - t.mesh.position.z) < 0.17) hit = t;
         if (Math.hypot(q.x - pk.go.x, q.z - pk.go.z) < 0.15) hit = pk.go;
@@ -5654,7 +5691,7 @@ const G = {
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
-  makeMirror, makeMapButton, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
+  prewarm: (o) => prewarmShaders(o), makeMirror, makeMapButton, indexTip, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } }, COSMETICS, dressApe,
@@ -5726,6 +5763,10 @@ function applyMap(name, game) {
   hemi.color.setHex(envNow.hemiColors[0]); hemi.groundColor.setHex(envNow.hemiColors[1]);
   applySettings();
   NET.map = name;
+  // Shady (Dec 14): "every time you go into the gore map the dummies reset". Coming in, you start with fresh
+  // dummies, and once you're in the room you reset them for everyone there too (net.js onJoined), instead
+  // of taking the room's torn ones. (Joining another room by code on the same map still takes its state.)
+  NET.freshOnJoin = name === 'playground';
   NET.setMap?.(name);   // the online rooms of that map
   teleport(spawnPoint, spawnYaw);
 }
@@ -5793,13 +5834,15 @@ renderer.setAnimationLoop(() => {
     const right = hands.find((h) => h.handedness === 'right');
     if (right && !watchAttached) { right.grip.add(watch); watchAttached = true; }
     watch.visible = wrists && !LOST_ARMS.R;
-    hud.visible = wrists && !LOST_ARMS.L;
+    // Shady (Dec 14): "remove so you can edit gravity and speed settings, the menu on your left hand". The
+    // values are fixed (TUNING_LOCKED), so the left-wrist settings panel is gone altogether.
+    hud.visible = !TUNING_LOCKED && wrists && !LOST_ARMS.L;
     if (LOST_ARMS.R && flashlight.on) setFlashlight(false);   // no right hand, no flashlight
     if (right && watch.visible && !LOST_ARMS.L) stepWatch(dt, right);
     watchTimer += dt;
     if (wrists && (watchDirty || watchTimer > 5)) { watchTimer = 0; drawWatch(); }
     hudTimer += dt;
-    if (wrists && (hudTimer > 0.25 || hudDirty)) { hudTimer = 0; drawHud(fps, lastSpeed); }
+    if (!TUNING_LOCKED && wrists && (hudTimer > 0.25 || hudDirty)) { hudTimer = 0; drawHud(fps, lastSpeed); }
   } else {
     // desktop preview: slow orbit so you can see the test room
     const t = clock.elapsedTime * 0.15;
@@ -5836,6 +5879,7 @@ renderer.setAnimationLoop(() => {
   if (currentMap === 'baboon') baboonGame?.afterNet(dt);   // held apes sit in the baboon's hand
   stepLodged(lodged, dt);
   for (const b of bodies) if (b.rag) applyStretch(b);
+  SKIN_TICK++;   // (bones are posed for this frame now)
   renderMirrors();
   renderer.render(scene, camera);
 });

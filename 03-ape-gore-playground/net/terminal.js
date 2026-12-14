@@ -19,7 +19,7 @@ const keyRect = (k) => {   // pad-local, centre origin, +y up (row 0 at the top)
   const x0 = -PAD_W / 2 + MARGIN + k.c * (KEY_W + GAP), y1 = PAD_H / 2 - MARGIN - k.r * (KEY_H + GAP);
   return { x0, x1: x0 + k.w * KEY_W + (k.w - 1) * GAP, y0: y1 - KEY_H, y1 };
 };
-const PRESS_Z = 0.012, RELEASE_Z = 0.03;          // m, fingertip height above the keys that presses / lets go
+const PRESS_Z = 0.018, RELEASE_Z = 0.035;         // m, fingertip point (~1.2 cm inside the skin) above the keys that presses / lets go
 
 function canvasTex(w, h) {
   const c = document.createElement('canvas');
@@ -171,9 +171,10 @@ export function createTerminal(G, net, actions, at = {}) {
     face.updateMatrixWorld();
     for (const h of G.hands) {
       let hit = null;
-      if (h.source && h.pointing && h.apeHand?.index?.tip) {
-        h.apeHand.index.tip.updateWorldMatrix(true, false);
-        h.apeHand.index.tip.getWorldPosition(_tip);
+      // the tip of the finger you see (G.indexTip; Shady, Dec 14: "you have to put your finger deep in for it
+      // to click, make it click at the touch of the tip"): a key goes down as the finger's skin reaches it
+      const got = h.source && h.pointing && (G.indexTip ? G.indexTip(h, _tip) : h.apeHand?.index?.tip?.getWorldPosition(_tip));
+      if (got) {
         face.worldToLocal(_loc.copy(_tip));
         const prev = touching.get(h);
         const limit = prev ? RELEASE_Z : PRESS_Z;

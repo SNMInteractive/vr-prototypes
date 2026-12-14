@@ -328,12 +328,15 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   });
   fs.writeFileSync(path.join(OUT, 'terminal.png'), Buffer.from(shot2.split(',')[1], 'base64'));
 
-  // late joiner C: same tears, same coats, sees A's dropped part where it lies
+  // late joiner C comes onto the gore map: the dummies reset, for everyone in the room (Shady, Dec 14), with the
+  // same coats (the late-joiner catch-up is still used when joining by code on the same map: room 42 below)
   const C = await openClient(browser, 'C');
   await sleep(800);
-  ok(await jointState(C) === jA, 'late joiner C caught up on the tears');
-  const cpos = await C.evaluate(() => window.__proto.bodies.find((x) => x.ape?.id === 2).obj.position.toArray().map((v) => +v.toFixed(3)));
-  ok(Math.abs(cpos[1] - 0.3) < 0.01 && Math.abs(cpos[0] - 0.5) < 0.01, 'C sees the dropped part where it lies');
+  const seeds = await Promise.all([A, B, C].map((p) => p.evaluate(() => window.__net.G.NET.lookSeed)));
+  const js = await Promise.all([A, B, C].map(jointState));
+  console.log('  after C came', seeds, js);
+  const whole = (j) => { const a = JSON.parse(j); return a.length > 0 && new Set(a.map((e) => e[0])).size === a.length; };   // one body per dummy: none torn
+  ok(seeds[0] === seeds[2] && seeds[1] === seeds[2] && js[0] === js[2] && js[1] === js[2] && whole(js[2]) && js[2] !== jA, 'C coming onto the gore map reset the dummies for everyone, same coats');
   ok(await C.evaluate(() => window.__net.net.players) === 3, 'three apes in the room');
 
   // voice: B and C open a (fake) mic, A got one too; A called both on join

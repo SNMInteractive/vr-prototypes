@@ -238,18 +238,36 @@ export function buildLobby(G) {
   const flameGeo = new THREE.ConeGeometry(0.07, 0.24, 6).translate(0, 0.12, 0), innerGeo = new THREE.ConeGeometry(0.04, 0.15, 6).translate(0, 0.075, 0);
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xff7a1c, toneMapped: false }), innerMat = new THREE.MeshBasicMaterial({ color: 0xffe080, toneMapped: false });
   const glowTex = canvas(64, 64, (x) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,170,70,0.9)'); g.addColorStop(1, 'rgba(255,120,30,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); });
-  const glowMat = new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  // the glows: quads that face the camera (as sprites do), one per torch, all in one draw (stepFlames)
+  const glowMat = new THREE.ShaderMaterial({
+    uniforms: { map: { value: glowTex }, ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog) },
+    vertexShader: `#include <common>
+      #include <fog_pars_vertex>
+      attribute vec3 gPos; attribute vec2 gSize; varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 mvPosition = viewMatrix * modelMatrix * vec4(gPos, 1.0);
+        mvPosition.xy += position.xy * gSize;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv;
+      #include <common>
+      #include <fog_pars_fragment>
+      void main() {
+        gl_FragColor = texture2D(map, vUv);
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+    blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: true,
+  });
   function torch(x, y, z, ry) {   // on a wall; ry: the way it sticks out (FACE.*)
     const o = new THREE.Object3D(); o.position.set(x, y, z); o.rotation.y = ry; o.updateMatrix();
     const at = (lx, ly, lz) => new THREE.Vector3(lx, ly, lz).applyMatrix4(o.matrix);
     let p = at(0, 0, 0.06); box(p.x, p.y, p.z, 0.08, 0.16, 0.12, MAT.iron, false);
     p = at(0, 0.12, 0.16); put(new THREE.CylinderGeometry(0.035, 0.025, 0.42, 6), MAT.woodDark, p.x, p.y, p.z, ry, 0.35);
     p = at(0, 0.33, 0.24); put(new THREE.CylinderGeometry(0.06, 0.045, 0.08, 6), MAT.iron, p.x, p.y, p.z);
-    const f = new THREE.Group(); f.position.copy(at(0, 0.36, 0.24));
-    f.add(new THREE.Mesh(flameGeo, flameMat), new THREE.Mesh(innerGeo, innerMat));
-    const glow = new THREE.Sprite(glowMat); glow.scale.setScalar(0.7); glow.position.y = 0.12; f.add(glow);
-    group.add(f);
-    flames.push({ f, glow, ph: R() * 10 });
+    flames.push({ p: at(0, 0.36, 0.24), ph: R() * 10 });   // (drawn all together: buildFlames)
   }
   for (const z of [-4, 2.5]) torch(LOBBY.x0 + 0.02, 2.3, z, FACE.east);
   for (const z of [-6, 4]) torch(LOBBY.x1 - 0.02, 2.3, z, FACE.west);
@@ -536,10 +554,34 @@ export function buildLobby(G) {
   const candleFlames = [];
   for (const [x, y, z] of LAMPS) {
     for (let i = 0; i < 6; i++) {
-      const a = i / 6 * Math.PI * 2, f = new THREE.Mesh(innerGeo, innerMat);
-      f.position.set(x + Math.cos(a) * 0.36, y - 0.57, z + Math.sin(a) * 0.36);
-      group.add(f); candleFlames.push(f);
+      const a = i / 6 * Math.PI * 2;
+      candleFlames.push(new THREE.Vector3(x + Math.cos(a) * 0.36, y - 0.57, z + Math.sin(a) * 0.36));
     }
+  }
+  // Frame rate (Shady, Dec 14): the torch flames, their glows and the candle flames were 93 meshes, a draw
+  // call each, per eye. Now 3: the outer flames, the inner flames + candle flames (instanced), and the glows
+  // (one mesh of camera-facing quads, like the sprites they were).
+  const nT = flames.length, nC = candleFlames.length;
+  const outerI = new THREE.InstancedMesh(flameGeo, flameMat, nT), innerI = new THREE.InstancedMesh(innerGeo, innerMat, nT + nC);
+  for (const m of [outerI, innerI]) { m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); group.add(m); }
+  const glowGeo = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1));
+  glowGeo.instanceCount = nT;
+  const gPos = new THREE.InstancedBufferAttribute(new Float32Array(nT * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const gSize = new THREE.InstancedBufferAttribute(new Float32Array(nT * 2), 2).setUsage(THREE.DynamicDrawUsage);
+  glowGeo.setAttribute('gPos', gPos); glowGeo.setAttribute('gSize', gSize);
+  const glows = new THREE.Mesh(glowGeo, glowMat);
+  glows.frustumCulled = false;
+  group.add(glows);
+  const _fm = new THREE.Matrix4(), _fs = new THREE.Vector3(), _fq = new THREE.Quaternion();
+  function stepFlames() {
+    flames.forEach((fl, i) => {
+      const k = 0.85 + Math.sin(t * 13 + fl.ph) * 0.08 + Math.sin(t * 29 + fl.ph * 3) * 0.06, sy = k * 1.1, g = 0.6 + k * 0.15;
+      _fm.compose(fl.p, _fq, _fs.set(1, sy, 1));
+      outerI.setMatrixAt(i, _fm); innerI.setMatrixAt(i, _fm);
+      gPos.setXYZ(i, fl.p.x, fl.p.y + 0.12 * sy, fl.p.z); gSize.setXY(i, g, g * sy);
+    });
+    candleFlames.forEach((p, i) => { _fm.compose(p, _fq, _fs.set(1, 0.9 + Math.sin(t * 17 + p.x * 5 + p.z * 3) * 0.12, 1)); innerI.setMatrixAt(nT + i, _fm); });
+    outerI.instanceMatrix.needsUpdate = innerI.instanceMatrix.needsUpdate = gPos.needsUpdate = gSize.needsUpdate = true;
   }
 
   // ---- merge the static pieces ----
@@ -567,6 +609,7 @@ export function buildLobby(G) {
   // ---- each frame: flames, the dye buckets, the board ----
   const _h = new THREE.Vector3(), _b = new THREE.Vector3();
   let t = 0, boardT = 0, lampBase = 0;
+  stepFlames();   // (the flames in place before the first frame)
   function dip(bk, hand) {
     if (bk.cool > 0) return;
     bk.cool = 0.6;
@@ -580,13 +623,7 @@ export function buildLobby(G) {
   }
   function step(dt) {
     t += dt;
-    for (const fl of flames) {
-      const k = 0.85 + Math.sin(t * 13 + fl.ph) * 0.08 + Math.sin(t * 29 + fl.ph * 3) * 0.06;
-      fl.f.scale.set(1, k * 1.1, 1);
-      fl.glow.material.opacity = 1;
-      fl.glow.scale.setScalar(0.6 + k * 0.15);
-    }
-    for (const f of candleFlames) f.scale.y = 0.9 + Math.sin(t * 17 + f.position.x * 5 + f.position.z * 3) * 0.12;
+    stepFlames();
     if (G.lamp) {   // the lobby lamp flickers a touch with its candles
       lampBase = lampBase || G.lamp.intensity;
       G.lamp.intensity = lampBase * (0.96 + Math.sin(t * 11) * 0.02 + Math.sin(t * 23.7) * 0.02);
