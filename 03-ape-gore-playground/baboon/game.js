@@ -52,18 +52,47 @@ export async function createBaboonGame(G) {
   // and whoosh had filtered noise in them (a hiss, like wind); they are tones now. Only the steps and the
   // bonk keep a few ms of noise for their attack (a knock, not a hiss).
   const ctx = G.listener.context;
-  const buf = (sec, fn) => {
+  const buf = (sec, fn, peak = 0) => {   // peak: scaled to this loudest sample (0: as made)
     const b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * sec), ctx.sampleRate), d = b.getChannelData(0);
-    let lp = 0, lp2 = 0;
-    for (let i = 0; i < d.length; i++) { const t = i / ctx.sampleRate, n = Math.random() * 2 - 1; lp += (n - lp) * 0.05; lp2 += (n - lp2) * 0.3; d[i] = fn(t, n, lp, lp2); }
+    let lp = 0, lp2 = 0, m = 0;
+    for (let i = 0; i < d.length; i++) { const t = i / ctx.sampleRate, n = Math.random() * 2 - 1; lp += (n - lp) * 0.05; lp2 += (n - lp2) * 0.3; d[i] = fn(t, n, lp, lp2); m = Math.max(m, Math.abs(d[i])); }
+    if (peak && m > 0) for (let i = 0; i < d.length; i++) d[i] *= peak / m;
     return b;
   };
   const TAU = 2 * Math.PI;
+  function footfall(seed, o) {
+    let r = seed * 9301 + 49297;
+    const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+    const pitch = 0.93 + rnd() * 0.14, wetAt = 0.05 + rnd() * 0.04, scuff = rnd() * 0.5;
+    const grains = [];   // the grit: tiny ticks in the first ~0.12 s, thinning out
+    for (let i = 0; i < 26; i++) { const g = rnd() ** 1.8 * 0.12; grains.push([g, (0.3 + rnd() * 0.7) * Math.exp(-g * 18), 700 + rnd() * 1600]); }
+    let slapLp = 0, slapLp2 = 0;
+    return buf(o.len, (t, n) => {
+      const atk = Math.min(1, t * 400);
+      // the body of the step: a low thump dropping in pitch, with a little of its octave for weight
+      const fb = o.body * pitch, ph = TAU * (fb * t - fb * 0.35 * t * t);
+      let v = atk * Math.exp(-t * (o.light ? 22 : 13)) * (Math.sin(ph) + 0.28 * Math.sin(2 * ph)) * 0.85;
+      // the slap of the sole: low-passed noise, 2 filters deep (a dull "pat", not a hiss), gone in ~60 ms
+      slapLp += (n - slapLp) * 0.09; slapLp2 += (slapLp - slapLp2) * 0.09;
+      v += slapLp2 * 5.5 * o.slap * atk * Math.exp(-t * (o.light ? 55 : 42));
+      // dirt and grit: short ringing ticks
+      for (const [g0, a, f] of grains) { const u = t - g0; if (u > 0 && u < 0.012) v += o.grit * 0.09 * a * Math.sin(TAU * f * u) * Math.exp(-u * 500); }
+      // a scuff on some takes: the foot sliding a little as the weight comes on
+      if (scuff > 0.3) { const u = t - 0.03; if (u > 0 && u < 0.08) v += slapLp * 0.6 * Math.sin(Math.PI * u / 0.08) * (scuff - 0.3); }
+      // the wet squelch of the mud: a quick falling "plop"
+      const w = t - wetAt;
+      if (w > 0) v += o.wet * 0.3 * Math.sin(TAU * (190 * w - 600 * w * w)) * Math.min(1, w * 300) * Math.exp(-w * 38);
+      return v;
+    }, 0.8);
+  }
   const SND = {
-    // a heavy step: a soft low boom that drops in pitch (no crunch or ring: Shady found the old one metallic and loud)
-    stomp: buf(0.5, (t, n, lp) => Math.sin(2 * Math.PI * (55 - 25 * t) * t) * Math.exp(-t * 9) * 0.8 + lp * 1.5 * Math.exp(-t * 22)),
-    // a hand landing on the ground: a short dull thud
-    thud: buf(0.3, (t, n, lp) => Math.sin(2 * Math.PI * (72 - 30 * t) * t) * Math.exp(-t * 17) * 0.7 + lp * 1.2 * Math.exp(-t * 24)),
+    // A heavy foot coming down on mud (Shady, Dec 14: "make a better sound for the footstep"; before that the
+    // old boom was "metallic and loud"): a weighty body thump, the soft slap of the sole, a little crunch of
+    // dirt and grit under it and a short wet squelch as it settles. Four takes, picked at random, so a walk
+    // doesn't repeat one sample. No hiss: the noise is low-passed and gone within a fifth of a second.
+    stomp: [1, 2, 3, 4].map((k) => footfall(k, { body: 46 + k * 3, len: 0.55, slap: 1, grit: 0.9, wet: 0.5 })),
+    // a hand (knuckles) landing: lighter and shorter, more slap than body
+    thud: [1, 2, 3].map((k) => footfall(10 + k, { body: 70 + k * 4, len: 0.32, slap: 1.1, grit: 0.5, wet: 0.3, light: true })),
     // a growl you hear in its throat (Shady: the roar was a loud, windy sound that scared him; it was mostly
     // noise): tones only, roughened by a fast flutter instead of breath
     roar: buf(2.2, (t) => { const env = Math.min(1, t * 4) * Math.exp(-Math.max(0, t - 0.6) * 2.2);
@@ -128,7 +157,8 @@ export async function createBaboonGame(G) {
     a.setRefDistance(ref);
     a.position.copy(pos);
     a.updateMatrixWorld();
-    a.setBuffer(SND[name]);
+    const b = SND[name];
+    a.setBuffer(Array.isArray(b) ? b[(Math.random() * b.length) | 0] : b);   // (steps come in several takes)
     a.setPlaybackRate(rate * (0.9 + Math.random() * 0.2));
     a.setVolume(vol);
     a.play();
@@ -301,6 +331,7 @@ export async function createBaboonGame(G) {
   let active = false, iAmBaboon = false, myDead = false, deadT = 0, killN = 0, boardT = 0, syncT = 0;
   const roster = () => G.NET.roster?.() ?? null;
   // the scanner on the table at the spawn (scanner.js): it finds the computer Bonegrin alone, the player Bonegrin in a round
+  G.scannerPose = () => (active ? scanner.poseCode() : 0);   // net.js sends it with your pose: the others see it in your hand
   const scanner = createScanner({
     G, map, sound, say: (...a) => say(...a),
     canUse: () => active && !iAmBaboon && !myDead,
@@ -362,6 +393,8 @@ export async function createBaboonGame(G) {
       if (changed) onPhase(changed && was === d.ph ? 'x' : was);
       if (game.dead.has(myNr()) && !myDead && game.ph === 'round') die(null);
       boardT = 0;
+    } else if (d.k === 'scd' || d.k === 'scg' || d.k === 'scs') {
+      scanner.onMessage(d, from);   // other apes' scanners: dropped, picked up, scanning
     } else if (d.k === 'bonk') {
       applyBonk(d);
     } else if (d.k === 'ball') {
@@ -1498,11 +1531,12 @@ export async function createBaboonGame(G) {
     if (!active) return;
     carryMe(dt);
     placeHeld(dt);
+    scanner.afterNet(dt);   // other apes' scanners in their hands as they are this frame
   }
   return {
     map, enter, leave, step, afterNet, onMessage, onGrab, onRelease, scanner, handGrip: scanner.handGrip, torchHand: scanner.torchHand,
     canRip: () => !active || (iAmBaboon && game.ph === 'round'),
     get game() { return game; }, get iAmBaboon() { return iAmBaboon; }, get ai() { return ai; }, get dead() { return myDead; },
-    debug: { becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, onRelease, stepPull, holds, lost, stumps, balls, myBall, launchBall, holder, startJump, aiThrow, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
+    debug: { SND, becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, onRelease, stepPull, holds, lost, stumps, balls, myBall, launchBall, holder, startJump, aiThrow, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
   };
 }

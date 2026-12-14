@@ -4,8 +4,11 @@
 // over the ground, and then Bonegrin shows through the walls as a red glow with a beam of light over it for
 // a few seconds, while the scanner's screen points at it and says how far it is.
 // Three scans a match (a round with players; alone: each life). With none left, the trigger only gets a
-// quiet "wrong" buzz. Let go of grip and it drops (you can pick it up again); it goes back on the table when
-// a new match starts. Everyone has a scanner of their own (it isn't sent over the network); Bonegrin has none.
+// quiet "wrong" buzz. Let go of grip and it drops (you can pick it up again; left lying 20 s it's gone).
+// The table always has one for anybody (Shady, Dec 14: "so many players could pick it up, it respawns"): take
+// it and another appears in the dock; you can only have one, though. Other players see the scanner in your
+// hand (net.js sends sc with your pose: which hand, and its tilt), where you drop it and when you scan
+// (game messages scd / scg / scs). Bonegrin has none.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -74,59 +77,80 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
     group.add(dock);
   }
 
-  // ---------- the prop: its origin is the middle of the fist ----------
-  const prop = new THREE.Group();
-  prop.name = 'BonegrinScanner';
-  const holder = new THREE.Group();    // the model, scaled, with GRIP_AT at the prop's origin
-  holder.scale.setScalar(S);
-  holder.position.copy(GRIP_AT).multiplyScalar(-S);
-  prop.add(holder);
-  // the screen: a canvas laid over the model's panel (its own picture said "Scan 98%")
-  const scr = document.createElement('canvas'); scr.width = 256; scr.height = 176;
-  const scrTex = new THREE.CanvasTexture(scr); scrTex.colorSpace = THREE.SRGBColorSpace;
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.w, SCREEN.h), new THREE.MeshBasicMaterial({ map: scrTex, toneMapped: false, fog: false }));
-  screen.position.set(SCREEN.x, SCREEN.y, SCREEN.z);
-  screen.rotation.y = Math.PI;   // faces -z, at you
-  holder.add(screen);
-  // the lens lights up while it scans
-  const lensGlow = new THREE.Mesh(new THREE.CircleGeometry(0.36, 20), new THREE.MeshBasicMaterial({ color: 0x7cf0ff, transparent: true, opacity: 0, toneMapped: false, fog: false, depthWrite: false }));
-  lensGlow.position.set(0.805, -0.03, 1.81);
-  holder.add(lensGlow);
-  // until the model is in: a simple box and grip (so it works even if the file fails)
-  const stand = new THREE.Group();
-  {
-    const mat = new THREE.MeshLambertMaterial({ color: 0x4a1aa0 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.8, 3.1), mat); body.position.set(0.8, 0, 0);
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.7, 0.65), new THREE.MeshLambertMaterial({ color: 0x2a2a2a })); handle.position.set(0.8, -0.95, -0.92);
-    stand.add(body, handle);
-    holder.add(stand);
-  }
-  new GLTFLoader().loadAsync('assets/scanner.glb').then((gltf) => {
+  // ---------- the props: origin = the middle of the fist ----------
+  // yours (with the live screen), the one in the table's dock, other players' (a plain lit screen)
+  const loaded = new GLTFLoader().loadAsync('assets/scanner.glb').then((gltf) => {
     const m = gltf.scene;
     m.traverse((o) => { if (o.isMesh) { o.material.side = THREE.FrontSide; if (G.envMap && o.material.isMeshStandardMaterial) { o.material.envMap = G.envMap; o.material.envMapIntensity = 0.6; } } });
-    stand.removeFromParent();
-    holder.add(m);
-  }).catch((e) => console.warn('scanner model not loaded, the simple one stays', e));
+    return m;
+  }).catch((e) => { console.warn('scanner model not loaded, the simple one stays', e); return null; });
+  const plainScr = document.createElement('canvas'); plainScr.width = 256; plainScr.height = 176;
+  const plainTex = new THREE.CanvasTexture(plainScr); plainTex.colorSpace = THREE.SRGBColorSpace;
+  {
+    const x = plainScr.getContext('2d');
+    x.fillStyle = '#04151a'; x.fillRect(0, 0, 256, 176);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillStyle = '#7cf0ff'; x.font = 'bold 30px monospace'; x.fillText('SCANNER', 128, 66);
+    x.fillStyle = '#d8c8b0'; x.font = 'bold 15px monospace'; x.fillText('BONEGRIN TRACKER', 128, 104);
+  }
+  const lensMat = () => new THREE.MeshBasicMaterial({ color: 0x7cf0ff, transparent: true, opacity: 0, toneMapped: false, fog: false, depthWrite: false });
+  const standMats = [new THREE.MeshLambertMaterial({ color: 0x4a1aa0 }), new THREE.MeshLambertMaterial({ color: 0x2a2a2a })];
+  function makeProp(tex, name) {
+    const prop = new THREE.Group();
+    prop.name = name;
+    const holder = new THREE.Group();    // the model, scaled, with GRIP_AT at the prop's origin
+    holder.scale.setScalar(S);
+    holder.position.copy(GRIP_AT).multiplyScalar(-S);
+    prop.add(holder);
+    // the screen: a canvas laid over the model's panel (its own picture said "Scan 98%")
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.w, SCREEN.h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false }));
+    screen.position.set(SCREEN.x, SCREEN.y, SCREEN.z);
+    screen.rotation.y = Math.PI;   // faces -z, at the holder
+    holder.add(screen);
+    // the lens lights up while it scans
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.36, 20), lensMat());
+    lens.position.set(0.805, -0.03, 1.81);
+    holder.add(lens);
+    // until the model is in: a simple box and grip (so it works even if the file fails)
+    const stand = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.8, 3.1), standMats[0]); body.position.set(0.8, 0, 0);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.7, 0.65), standMats[1]); handle.position.set(0.8, -0.95, -0.92);
+    stand.add(body, handle);
+    holder.add(stand);
+    loaded.then((m) => { if (!m) return; stand.removeFromParent(); holder.add(m.clone()); });
+    prop.userData = { holder, lens };
+    return prop;
+  }
+  const scr = document.createElement('canvas'); scr.width = 256; scr.height = 176;
+  const scrTex = new THREE.CanvasTexture(scr); scrTex.colorSpace = THREE.SRGBColorSpace;
+  const prop = makeProp(scrTex, 'BonegrinScanner');   // yours
+  const { holder, lens: lensGlow } = prop.userData;
+  const dockProp = makeProp(plainTex, 'DockScanner');   // the table's: always one for whoever comes
+  group.add(dockProp);
+  dockProp.quaternion.setFromAxisAngle(_v.set(0, 1, 0), DOCK_YAW);
+  dockProp.position.set(DOCK.x, TABLE.top + 0.006 + (1.81 + GRIP_AT.y) * S, DOCK.z);   // the handle's foot on the slot's floor
 
   // ---------- state ----------
-  const st = { charges: SCANS, hand: null, phase: 'idle', t: 0, falling: false, vel: new THREE.Vector3(), trig: new Map(), msg: null, msgT: 0, drawT: 0, target: null };
+  // owned: you have a scanner (in your hand or lying where you dropped it); lyingT: how long it's lain there
+  const st = { charges: SCANS, hand: null, owned: false, lyingT: 0, phase: 'idle', t: 0, falling: false, vel: new THREE.Vector3(), trig: new Map(), msg: null, msgT: 0, drawT: 0, target: null, respawnT: 0, refuseT: 0 };
+  const LIE_TIME = 20, RESPAWN_TIME = 1.5;
 
+  // yours is gone (back to nobody): a new match, you died, it lay too long, it fell off the map
   function putOnTable() {
     if (st.hand) letGo(st.hand, true);
-    group.add(prop);
-    prop.quaternion.setFromAxisAngle(_v.set(0, 1, 0), DOCK_YAW);
-    prop.position.set(DOCK.x, TABLE.top + 0.006 + (1.81 + GRIP_AT.y) * S, DOCK.z);   // the handle's foot on the slot's floor
-    prop.updateMatrixWorld(true);
+    if (st.owned && !st.hand) G.NET?.sendGame?.({ k: 'scg' });
+    prop.removeFromParent();
+    st.owned = false;
     st.falling = false;
   }
   // lying on its side at p (its middle), the barrel pointing along yaw
-  function restPose(p, yaw) {
-    prop.quaternion.setFromAxisAngle(_r.set(0, 1, 0), yaw).multiply(_q.setFromAxisAngle(_r.set(0, 0, 1), Math.PI / 2));
-    const off = _r.copy(CENTER).sub(GRIP_AT).multiplyScalar(S).applyQuaternion(prop.quaternion);
-    prop.position.copy(p).sub(off);
-    prop.updateMatrixWorld(true);
+  function restPose(p, yaw, obj = prop) {
+    obj.quaternion.setFromAxisAngle(_r.set(0, 1, 0), yaw).multiply(_q.setFromAxisAngle(_r.set(0, 0, 1), Math.PI / 2));
+    const off = _r.copy(CENTER).sub(GRIP_AT).multiplyScalar(S).applyQuaternion(obj.quaternion);
+    obj.position.copy(p).sub(off);
+    obj.updateMatrixWorld(true);
   }
-  const centerWorld = (out) => out.copy(CENTER).sub(GRIP_AT).multiplyScalar(S).applyQuaternion(prop.getWorldQuaternion(_q2)).add(prop.getWorldPosition(_v2));
+  const centerWorld = (out, obj = prop) => out.copy(CENTER).sub(GRIP_AT).multiplyScalar(S).applyQuaternion(obj.getWorldQuaternion(_q2)).add(obj.getWorldPosition(_v2));
 
   // the model's axes in the fist (WebXR grip space: -Z up the handle past the thumb, +Y back along the
   // forearm, fingers forward -Y): handle (model -y) down the fist (+Z), barrel (model +z) forward (-Y),
@@ -143,14 +167,30 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
       const a = Math.atan2(-_v.z, -_v.y);          // from -Y toward -Z
       if (Number.isFinite(a) && Math.hypot(_v.y, _v.z) > 0.5) tilt = THREE.MathUtils.clamp(a, 0.15, 0.75);
     }
+    st.tilt = tilt;
     prop.quaternion.setFromAxisAngle(_v.set(1, 0, 0), tilt).multiply(BASE);
     prop.position.set(0, 0, 0);
   }
 
   function grab(h) {
-    if (st.hand || !canUse()) return false;
-    if (prop.parent !== group) return false;
-    if (centerWorld(_v).distanceTo(h.pos) > REACH * (G.playerForm?.scale ?? 1)) return false;
+    if (st.hand === h || !canUse()) return false;
+    const reach = REACH * (G.playerForm?.scale ?? 1);
+    if (st.owned) {   // yours, lying where you dropped it: pick it up again
+      if (!st.hand && prop.parent === group && centerWorld(_v).distanceTo(h.pos) < reach) { G.NET?.sendGame?.({ k: 'scg' }); return take(h); }
+      if (dockProp.visible && centerWorld(_v, dockProp).distanceTo(h.pos) < reach) {   // one each
+        if (st.refuseT <= 0) { st.refuseT = 1.2; sound('nope', h.pos, 0.22, 1, 0.8); G.pulse(h, 0.2, 50); say?.('YOU HAVE A SCANNER', 'ONE EACH', 1.6, '#ffb040'); }
+        return true;   // (handled: the hand doesn't grab anything else there)
+      }
+      return false;
+    }
+    if (!dockProp.visible || centerWorld(_v, dockProp).distanceTo(h.pos) > reach) return false;
+    dockProp.visible = false;   // a new one comes up in the dock in a moment
+    st.respawnT = RESPAWN_TIME;
+    st.owned = true;
+    return take(h);
+  }
+  function take(h) {
+    st.lyingT = 0;
     st.hand = h;
     st.falling = false;
     h.grip.add(prop);
@@ -173,6 +213,7 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
     st.vel.copy(h.vel ?? _v2.set(0, 0, 0)).multiplyScalar(0.9);
     if (st.vel.length() > 8) st.vel.setLength(8);
     st.falling = true;
+    st.lyingT = 0;
     st.hand = null;
     if (!quiet && G.flashlight.on && G.flashlight.hand !== (G.hands.find((x) => x.handedness === 'right') ?? G.hands[1])) G.setFlashlight(true, true);   // the torch back in your right hand
     return true;
@@ -185,11 +226,13 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
     centerWorld(_v);
     const g = map.groundAt(_v.x, _v.z, _v.y + 0.25);
     if (_v.y - SIDE * S <= g && st.vel.y <= 0) {
-      if (g < -1) { putOnTable(); return; }   // off the map: back on the table
+      if (g < -1) { putOnTable(); return; }   // off the map: gone (the table has one)
       _v2.set(0, 0, 1).applyQuaternion(prop.quaternion);
       restPose(_v.set(_v.x, g + SIDE * S + 0.002, _v.z), Math.atan2(_v2.x, _v2.z));
       st.falling = false;
       sound('thunk', _v, 0.35, 1, 1.2);
+      prop.getWorldPosition(_v2);
+      G.NET?.sendGame?.({ k: 'scd', p: [_v2.x, _v2.y, _v2.z].map(r3), q: [prop.quaternion.x, prop.quaternion.y, prop.quaternion.z, prop.quaternion.w].map(r3) });
     }
     if (prop.position.y < -5) putOnTable();
   }
@@ -204,6 +247,7 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
     st.t = 0;
     hideReveal();
     sound('scan', h.pos, 0.3, 1, 0.7);
+    G.NET?.sendGame?.({ k: 'scs' });   // the others see your lens light up and hear it, faintly
     G.pulse(h, 0.2, 80);
     startPulse(h.pos);
   }
@@ -341,12 +385,70 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
       }
     }
     if (st.falling) stepFall(dt);
+    else if (st.owned && !st.hand && (st.lyingT += dt) > LIE_TIME) putOnTable();   // left lying: gone
+    if (st.refuseT > 0) st.refuseT -= dt;
+    if (st.respawnT > 0) {   // the dock's new scanner rises into the slot
+      st.respawnT -= dt;
+      if (st.respawnT <= 0) { dockProp.visible = true; dockPop = 0; sound('blip', dockProp.position, 0.2, 1.3, 0.8); }
+    }
+    if (dockPop < 1) { dockPop = Math.min(1, dockPop + dt * 4); dockProp.scale.setScalar(0.3 + 0.7 * (1 - (1 - dockPop) ** 3)); }
     if (st.phase !== 'idle' || ring.visible || lensGlow.material.opacity > 0) stepScan(dt, st.hand);
     if (st.msgT > 0) { st.msgT -= dt; if (st.msgT <= 0) { st.msg = null; draw(); } }
     st.drawT -= dt;
     if ((st.phase === 'scan' || st.phase === 'reveal') && st.drawT <= 0) { st.drawT = 0.08; draw(); }
   }
   // a new match (or a new life alone): back on the table, all three scans (refill false: keeps the count)
+  // ---------- other players' scanners ----------
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const remote = new Map();   // nr -> { held, lying, lyingT, glow }
+  const _rx = new THREE.Quaternion();
+  const remoteOf = (nr) => { let r = remote.get(nr); if (!r) remote.set(nr, (r = { held: null, lying: null, lyingT: 0, glow: 0 })); return r; };
+  function dropRemote(r, which) { if (r[which]) { r[which].removeFromParent(); r[which] = null; } }
+  function stepRemotes(dt) {
+    const roster = G.NET?.roster?.();
+    const here = new Set(roster?.players ?? []);
+    for (const [nr, r] of remote) if (!here.has(nr)) { dropRemote(r, 'held'); dropRemote(r, 'lying'); remote.delete(nr); }
+    if (!roster) return;
+    for (const nr of roster.players) {
+      if (nr === roster.me) continue;
+      const p = G.NET.remote?.(nr);
+      const sc = p && p.group.visible && p.hands && p.handQ ? (p.sc | 0) : 0;
+      if (!sc && !remote.has(nr)) continue;
+      const r = remoteOf(nr);
+      if (sc) {   // in their fist, as they hold it: their grip pose, then the same tilt and turn as yours
+        const S = sc >= 2000 ? 'R' : 'L', tilt = (sc % 1000) / 100;
+        if (!r.held) { r.held = makeProp(plainTex, 'RemoteScanner'); group.add(r.held); }
+        r.held.visible = true;
+        r.held.position.copy(p.hands[S]).add(p.group.position);
+        r.held.quaternion.copy(p.handQ[S]).multiply(_rx.setFromAxisAngle(_r.set(1, 0, 0), tilt)).multiply(BASE);
+        dropRemote(r, 'lying');   // (picked up again)
+      } else if (r.held) r.held.visible = false;
+      if (r.lying && (r.lyingT += dt) > LIE_TIME + 3) dropRemote(r, 'lying');
+      if (r.glow > 0) {
+        r.glow -= dt;
+        const l = r.held?.userData.lens;
+        if (l) l.material.opacity = r.glow > 0 ? 0.55 + 0.4 * Math.sin(r.glow * 22) : 0;
+      }
+    }
+  }
+  function onMessage(d, from) {
+    if (from === undefined) return;
+    const r = remoteOf(from);
+    if (d.k === 'scd' && Array.isArray(d.p) && Array.isArray(d.q)) {   // they dropped theirs: it lies there
+      if (!r.lying) { r.lying = makeProp(plainTex, 'DroppedScanner'); group.add(r.lying); }
+      r.lying.position.fromArray(d.p);
+      r.lying.quaternion.fromArray(d.q).normalize();
+      r.lyingT = 0;
+    } else if (d.k === 'scg') dropRemote(r, 'lying');
+    else if (d.k === 'scs') {   // they scan: their lens lights up, and you hear it faintly if you're close
+      r.glow = SCAN_TIME;
+      if (r.held?.visible) sound('scan', r.held.position, 0.15, 1, 0.5);
+    }
+  }
+  // what net.js sends with your pose: 0, or 1000 (left) / 2000 (right) + the tilt in hundredths
+  const poseCode = () => (st.hand ? (st.hand.handedness === 'left' ? 1000 : 2000) + Math.round((st.tilt ?? DEFAULT_TILT) * 100) : 0);
+
+  let dockPop = 1;
   function reset(refill = true) {
     hideReveal();
     st.phase = 'idle';
@@ -355,6 +457,8 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
     if (refill) st.charges = SCANS;
     st.msg = null; st.msgT = 0;
     putOnTable();
+    dockProp.visible = true; st.respawnT = 0;
+    for (const r of remote.values()) dropRemote(r, 'lying');   // everyone's go back at a new match
     draw();
   }
   // fingers round the handle, the index finger resting on the trigger (the trigger pulls it in more)
@@ -364,7 +468,6 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
     const right = G.hands.find((x) => x.handedness === 'right') ?? G.hands[1];
     return st.hand === right ? G.hands.find((x) => x !== right) : null;
   };
-  putOnTable();
   draw();
-  return { target, grab, release, step, reset, handGrip, torchHand: otherHandForTorch, prop, table: TABLE, get state() { return st; }, pull, get held() { return st.hand; } };
+  return { target, grab, release, step, afterNet: stepRemotes, reset, onMessage, poseCode, dockProp, get remote() { return remote; }, handGrip, torchHand: otherHandForTorch, prop, table: TABLE, get state() { return st; }, pull, get held() { return st.hand; } };
 }
