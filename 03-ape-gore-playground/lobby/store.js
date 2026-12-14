@@ -146,11 +146,24 @@ export function buildStore(G, ctx) {
   makeCoin(0.14).then((c) => {
     if (!c) return;
     c.position.set(coinStand.x, 1.01, coinStand.z); group.add(c); bigCoin = c;
-    for (const [dx, dz, n] of coinSpots) for (let k = 0; k < n; k++) {   // stacks on the counter, a bit untidy
-      const s = c.clone(); s.scale.setScalar(0.045); s.rotation.set(-Math.PI / 2, 0, k * 1.3);
-      s.position.set(ROOM.x0 + 0.42 + dx + Math.sin(k * 2.1) * 0.003, 0.67 + 0.0045 + k * 0.0088, tz + 0.95 + dz + Math.cos(k * 1.7) * 0.003);
-      group.add(s);
+    // stacks on the counter, a bit untidy. Frame rate (Shady, Dec 14): 20 coins of 3 meshes each were 60
+    // draw calls per eye; now each of the coin's meshes is one instanced mesh for all of them (3 calls).
+    const stack = new THREE.Object3D(), mats = [];
+    for (const [dx, dz, n] of coinSpots) for (let k = 0; k < n; k++) {
+      stack.scale.setScalar(0.045); stack.rotation.set(-Math.PI / 2, 0, k * 1.3);
+      stack.position.set(ROOM.x0 + 0.42 + dx + Math.sin(k * 2.1) * 0.003, 0.67 + 0.0045 + k * 0.0088, tz + 0.95 + dz + Math.cos(k * 1.7) * 0.003);
+      stack.updateMatrix(); mats.push(stack.matrix.clone());
     }
+    c.updateMatrixWorld(true);
+    const toCoin = c.matrixWorld.clone().invert();
+    c.traverse((m) => {
+      if (!m.isMesh) return;
+      const rel = toCoin.clone().multiply(m.matrixWorld), inst = new THREE.InstancedMesh(m.geometry, m.material.clone(), mats.length);   // (own material: one shared with the big coin, a plain mesh, would switch shaders on every draw)
+      mats.forEach((M, i) => inst.setMatrixAt(i, M.clone().multiply(rel)));
+      inst.computeBoundingSphere();
+      group.add(inst);
+      G.prewarm?.(inst);   // (its instanced shader built now, not when you first look at it)
+    });
   });
   for (const zz of [ROOM.z0 + 1.6, ROOM.z1 - 0.9]) { torch(ROOM.x0 + 0.02, 2.4, zz, FACE.east); torch(ROOM.x1 - 0.02, 2.4, zz, FACE.west); }
   plant(ROOM.x0 + 0.55, ROOM.z0 + 0.55, 1.1, 31); plant(ROOM.x1 - 0.55, ROOM.z0 + 0.55, 1.1, 37);
