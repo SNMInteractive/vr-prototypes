@@ -59,6 +59,7 @@ def rot_frame(x, y, z):
 HEAD_SCALE = 1.17   # the whole head (cartoon proportions: a big head on a small body)
 HAND_SCALE = 1.12   # hands, about the wrist
 EYE_R = 0.041 * HEAD_SCALE
+WRIST_TAPER = None  # (y at the palm, radius, y up the arm, radius) in hand units: Shady's player model's slim tapered wrist
 WRIST_R = 0.044     # the game places the watch on it
 
 class Ape:
@@ -172,7 +173,11 @@ class Ape:
         # palm: a soft flat block; wrist: a furry ruff the forearm runs into
         self.add(f'palm{s}', 'skin', lambda p: sd_ellipsoid(local(p), np.array([s * 0.032, 0.034, 0.0]), np.array([0.026, 0.056, 0.046])) * k, 0.03)
         # (only a little fuller than the forearm end, which moves with the hand, so the two read as one arm)
-        self.add(f'wrist{s}', 'fur', lambda p, a=G((s * 0.03, 0.07, 0)), b=origin + R @ np.array([s * 0.028, 0.135, 0]): sd_round_cone(p, a, b, WRIST_R, WRIST_R - 0.002), 0.03)
+        if WRIST_TAPER:   # a slim wrist: a cone from the hand, narrow at the palm, widening up into the forearm
+            ya, ra, yb, rb = WRIST_TAPER
+            self.add(f'wrist{s}', 'fur', lambda p, a=G((s * 0.03, ya, 0)), b=G((s * 0.028, yb, 0)): sd_round_cone(p, a, b, ra * k, rb * k), 0.03)
+        else:
+            self.add(f'wrist{s}', 'fur', lambda p, a=G((s * 0.03, 0.07, 0)), b=origin + R @ np.array([s * 0.028, 0.135, 0]): sd_round_cone(p, a, b, WRIST_R, WRIST_R - 0.002), 0.03)
         # fur over the back of the hand, stopping short of the knuckles in a rounded edge
         self.fur_regions.append(lambda p: sd_ellipsoid(local(p), np.array([s * 0.075, 0.07, 0.0]), np.array([0.05, 0.085, 0.068])) * k)
         curl = 0.0 if open_hand else 1.0
