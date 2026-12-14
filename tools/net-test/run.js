@@ -370,7 +370,7 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   const live = [...rooms].filter(([, r]) => r.members.size).map(([n, r]) => `${n}:${r.members.size}`).join(' ');
   console.log('  rooms', live);
   ok(rooms.get('baboon-code-42')?.members.size === 2 && rooms.get('baboon-public-1')?.members.size === 1 && !rooms.get('ape-code-42')?.members.size, 'baboon map rooms: A and B keep code 42, C alone in a public one');
-  const gs = (p) => p.evaluate(() => { const g = window.__proto.baboon; return { ph: g.game.ph, pick: g.game.pick, order: g.game.order, dead: [...g.game.dead], me: window.__net.net.myNr, baboon: g.iAmBaboon, iDied: g.dead, rip: window.__proto.HOOKS.canRip(), map: window.__proto.currentMap }; });
+  const gs = (p) => p.evaluate(() => { const g = window.__proto.baboon; return { ph: g.game.ph, pick: g.game.pick, order: g.game.order, dead: [...g.game.dead], me: window.__net.net.myNr, baboon: g.iAmBaboon, iDied: g.dead, deaths: g.deaths, rip: window.__proto.HOOKS.canRip(), map: window.__proto.currentMap }; });
   ok((await gs(C)).ph === 'solo' && await C.evaluate(() => window.__proto.baboon.ai.m.root.visible), 'C alone: the computer baboon hunts');
   // the master starts the wait once it sees both apes in the room; on a busy machine that can take a few seconds
   await A.waitForFunction(() => ['wait', 'spin'].includes(window.__proto.baboon.game.ph), null, { timeout: 12000 }).catch(() => {});
@@ -453,15 +453,50 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   console.log('  arm pull', { gotHand, baboon: hb3, runner: hr3, arms: [await arms(bab), await arms(run)], runnerDied: (await gs(run)).iDied });
   ok(gotHand && hr3.lost.L && hb3.lostSeen.L && !(await gs(run)).iDied && hr3.parts?.R === 'head', 'pulling the hand off tears the arm off: the runner lives without its left arm, still held');
   ok(await arms(bab) >= 1 && await arms(run) >= 1, 'both see the torn-off arm');
-  // a hand on the body as well and pull: the head comes off, the runner is dead
+  // the bite: Bonegrin's mouth on the runner's head while it holds a grip. (Its desktop camera orbits, so
+  // the test puts its eyes where the mouth lands on the head: MOUTH in baboon/game.js, headset frame.)
+  const MOUTH = [0, -0.18, -0.08];
+  const eyesAtHead = (back = 0) => bab.evaluate(([nr, M, back]) => {
+    const P = window.__proto, p = window.__net.remotes.players.get(nr), cam = P.G.camera, V = cam.position.constructor;
+    const at = p.head.getWorldPosition(new V()).sub(new V(...M));
+    if (back) at.add(at.clone().sub(P.hands[0].pos).normalize().multiplyScalar(back));   // away from the left hand
+    window.__eyes = at;
+    cam.getWorldPosition = (v) => v.copy(window.__eyes);
+    cam.getWorldQuaternion = (q) => q.set(0, 0, 0, 1);
+  }, [gr.me, MOUTH, back]);
+  const grip = (on) => bab.evaluate((on) => { window.__proto.hands[1].squeeze = on; }, on);
+  await bab.evaluate(() => window.__proto.release(window.__proto.hands[1]));   // (the right hand had the head)
+  await sleep(500);
+  await eyesAtHead();
+  await grip(true);
+  await sleep(600);
+  const hb4 = await holdState(bab, gr.me), hr4 = await holdState(run, gr.me);
+  console.log('  bite', { baboon: hb4, runner: hr4 });
+  ok(hb4.parts?.M === 'head' && hr4.parts?.M === 'head' && hr4.carried, 'Bonegrin bites the runner\'s head while holding a grip: it hangs from its mouth');
+  await grip(false);
+  await sleep(600);
+  const hr5 = await holdState(run, gr.me);
+  ok(!hr5.parts && !hr5.carried && !(await gs(run)).iDied, 'every grip let go: the jaws open and the runner drops, alive');
+  // a hand on the body, the mouth on the head, pull the head back: the head comes off, the runner is dead
+  const deaths0 = (await gs(run)).deaths;
   const gotBody = await grabPart(gr.me, 'L', 'body');
-  await sleep(400);
-  await pullApart();
-  await sleep(700);
+  await sleep(500);
+  await eyesAtHead();
+  await grip(true);
+  await sleep(500);
+  const bit = (await holdState(bab, gr.me)).parts;
+  await eyesAtHead(0.45);
+  await sleep(800);
   const kb = await gs(bab), kr = await gs(run);
   const corpses = (p) => p.evaluate(() => window.__proto.bodies.filter((b) => b.ape?.id >= 100000).length);
-  console.log('  after the pull', { gotBody, deadOnBaboon: kb.dead, deadOnRunner: kr.dead, runnerDied: kr.iDied, corpses: [await corpses(bab), await corpses(run)], held: await bab.evaluate(() => window.__proto.hands.map((h) => !!h.held)) });
-  ok(gotBody && kb.dead.includes(gr.me) && kr.dead.includes(gr.me) && kr.iDied, 'two hands and a pull tear the head off: both agree the runner is dead');
+  const inMouth = await bab.evaluate(() => { const m = window.__proto.baboon.debug.mouthHead; return { head: !!m && m.b.pieces.some((q) => /head/.test(q.name)), body: window.__proto.hands[0].held?.pieces.some((q) => /torso/.test(q.name)) }; });
+  console.log('  after the bite pull', { gotBody, bit, deadOnBaboon: kb.dead, deadOnRunner: kr.dead, runnerDeaths: [deaths0, kr.deaths], inMouth, corpses: [await corpses(bab), await corpses(run)] });
+  ok(gotBody && bit?.L === 'body' && bit?.M === 'head' && kb.dead.includes(gr.me) && kr.dead.includes(gr.me) && kr.deaths === deaths0 + 1 && inMouth.head && inMouth.body,
+    'a hand on the body and the mouth on the head, pull the head back: the head comes off in Bonegrin\'s mouth, the body stays in its hand, both agree the runner is dead');
+  await grip(false);
+  await sleep(300);
+  ok(await bab.evaluate(() => !window.__proto.baboon.debug.mouthHead), 'every grip let go: Bonegrin spits the head out');
+  await bab.evaluate(() => { const c = window.__proto.G.camera; delete c.getWorldPosition; delete c.getWorldQuaternion; });
   ok(await corpses(bab) >= 2 && await corpses(run) >= 2, 'both see the torn body');
   await A.waitForFunction(() => window.__proto.baboon.game.ph === 'end', null, { timeout: 8000 }).catch(() => {});
   await sleep(400);

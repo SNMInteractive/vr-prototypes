@@ -33,7 +33,7 @@
   You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). Y: reset dummies.<br>
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
   <b>Online:</b> you join the public room on your own, and other players' apes show up with their heads, hands, fingers and talking mouths; you hear them from their ape (voice needs the mic you allow when entering VR). Tears, carried and thrown parts and Y resets are shared. The computer in the lobby (and left of spawn in the playground) joins a room by code: poke the digits with a straight index finger, then JOIN (PUB: back to the public room, MIC: mute). Same code = same room, on every map (the lobby, the playground and Bonegrin's map each have their own rooms). <code>?offline=1</code> plays alone, <code>?region=us</code> picks another Photon region (everyone has to use the same one).<br>
-  <b>Bonegrin's map:</b> the red BONEGRIN button in the mode room takes you to a dark map (its LOBBY button brings you back). A: flashlight (F on desktop). The green ring at spawn is a safe zone Bonegrin can't enter. Alone, Bonegrin hunts you: it has to see you (in front of it, nothing in the way) or hear you (close by, or running near it), then it comes to look, rears up with a hoot and charges. It leaps onto roofs and throws a baseball that knocks you down. On the table by the spawn stands the <b>Bonegrin scanner</b>: grip to pick it up (it sits in your fist like a pistol), pull the trigger to scan: a faint hum, a pulse over the ground, then Bonegrin glows red through the walls under a beam of light for 6 s while the scanner's screen points at it and shows how far. 3 scans a match (alone: each life); with none left it only buzzes. Let go and it drops (left 20 s, it's gone). The table always has one for anybody (a new one rises in the dock), but you can only have one; the other apes see it in your hand. With 2 to 20 players a wheel picks one of you to be Bonegrin: a big, loud monster that runs on its knuckles and leaves blood behind it. Only Bonegrin can rip apes apart: pick one up with one hand, grab with both and pull. Losing an arm leaves you alive; losing your head or body kills you. As Bonegrin, take the baseball from your left wrist with your right hand and throw it with your arm (20 s cooldown); a hit knocks an ape down for half a second. The apes win if anyone is still alive after 3 minutes. The map has its own online rooms; a room code carries over.<br>
+  <b>Bonegrin's map:</b> the red BONEGRIN button in the mode room takes you to a dark map (its LOBBY button brings you back). A: flashlight (F on desktop). The green ring at spawn is a safe zone Bonegrin can't enter. Alone, Bonegrin hunts you: it has to see you (in front of it, nothing in the way) or hear you (close by, or running near it), then it comes to look, rears up with a hoot and charges. It leaps onto roofs and throws a baseball that knocks you down. On the table by the spawn stands the <b>Bonegrin scanner</b>: grip to pick it up (it sits in your fist like a pistol), pull the trigger to scan: a faint hum, a pulse over the ground, then Bonegrin glows red through the walls under a beam of light for 6 s while the scanner's screen points at it and shows how far. 3 scans a match (alone: each life); with none left it only buzzes. Let go and it drops (left 20 s, it's gone). The table always has one for anybody (a new one rises in the dock), but you can only have one; the other apes see it in your hand. With 2 to 20 players a wheel picks one of you to be Bonegrin: a big, loud monster that runs on its knuckles and leaves blood behind it. Only Bonegrin can rip apes apart: pick one up with one hand, grab with both and pull. Losing an arm leaves you alive; losing your head or body kills you. Bonegrin can also bite: put your face on an ape's head while holding a grip and your jaws close on it; hold its body with a hand and pull your head back to bite the head off (let go of the grips to spit it out). As Bonegrin, take the baseball from your left wrist with your right hand and throw it with your arm (20 s cooldown); a hit knocks an ape down for half a second. The apes win if anyone is still alive after 3 minutes. The map has its own online rooms; a room code carries over.<br>
   <b>Cosmetics:</b> get them in the lobby's cosmetics store (north end of the hall). Shortcuts: <a href="?wear=hat,glasses" style="color:#ffa531">hat and glasses</a>, <a href="?wear=hat" style="color:#ffa531">top hat</a>, <a href="?wear=glasses" style="color:#ffa531">blue glasses</a>, <a href="?wear=none" style="color:#ffa531">nothing</a>. Your choice is kept, and other players see it. (The DEV badge is for devs only and isn't in the store.)<br>
   Right thumbstick left/right: snap turn (not while a hand holds a surface).<br>
   <label style="display:block;margin-top:6px"><input type="checkbox" id="goreLow"> Reduced gore (also on the watch, or <code>?gore=low</code>)</label>
@@ -538,9 +538,10 @@ const hands = [0, 1].map((i) => {
     hand.mesh = hand.apeHand.palm;
     grip.add(hand.apeHand.group);
   });
-  ctrl.addEventListener('disconnected', () => { release(hand); hand.source = null; hand.anchor = null; });
-  ctrl.addEventListener('squeezestart', () => grab(hand));
-  ctrl.addEventListener('squeezeend', () => release(hand));
+  ctrl.addEventListener('disconnected', () => { release(hand); hand.source = null; hand.anchor = null; hand.squeeze = false; });
+  // (squeeze: the grip is held now, whatever it grabbed: Bonegrin's bite needs it, baboon/game.js)
+  ctrl.addEventListener('squeezestart', () => { hand.squeeze = true; grab(hand); });
+  ctrl.addEventListener('squeezeend', () => { hand.squeeze = false; release(hand); });
   return hand;
 });
 
@@ -4942,8 +4943,13 @@ function posePlayerArm(S, sh, el, wr, hinge, h, k = 1) {
 //    lights, so the same shaders), into its own texture per eye; the main pass only picks the eye's texture;
 //  - the textures take sRGB like the headset's framebuffer (isXRRenderTarget + sRGB), so the same shaders
 //    again; the mirror's shader turns the picture back to linear before tinting it;
-//  - only mirrors within MIRROR_RANGE, in front of you and in view are drawn; one further off keeps its
-//    last picture, which stays put on the glass (its projection is the camera it was drawn with).
+//  - only mirrors in front of you and in view are drawn (each frame, so the picture is always from where you
+//    are: Shady, Dec 14, sent two of them looking wrong from across the lobby and the store's foyer: they used
+//    to keep a picture from where you last stood within 7 m, and from far off that showed a skewed room);
+//  - the mirror's camera looks through the glass itself (its view is fitted to the glass's corners), so the
+//    whole texture lands on the glass at any distance, and nothing behind the glass gets drawn;
+//  - past MIRROR_RANGE the two eyes share one picture from between them (that far, they would differ by
+//    a fraction of a degree), drawn every other frame, and every 4th frame past 3x MIRROR_RANGE.
 // (No MSAA in the mirror: an sRGB texture can't resolve a multisampled one in WebGL. A bigger one keeps it sharp.)
 const MIRROR_RANGE = 7;   // m
 const MIRROR_RES = 640;   // texture width (px)
@@ -4967,10 +4973,10 @@ function makeMirror(parent, pos, yaw, w = 1.4, h = 2.2) {
   });
   const cam = new THREE.PerspectiveCamera();
   cam.layers.enable(HEAD_LAYER);   // your own head shows in the mirror
-  const m = { mesh, views, cam, radius: Math.hypot(w, h) / 2 };
-  // the main pass: the texture (and its projection) of the eye being drawn
+  const m = { mesh, views, cam, w, h, radius: Math.hypot(w, h) / 2, mono: true, drawnAt: -9, eye: new THREE.Vector3() };
+  // the main pass: the texture (and its projection) of the eye being drawn (one picture for both when far)
   mesh.onBeforeRender = (r, sc, c) => {
-    const v = views[mirrorEye(c)];
+    const v = views[m.mono ? 0 : mirrorEye(c)];
     mat.uniforms.tDiffuse.value = v.rt.texture;
     mat.uniforms.textureMatrix.value.copy(v.texMat);
     mat.uniformsNeedUpdate = true;
@@ -4980,60 +4986,87 @@ function makeMirror(parent, pos, yaw, w = 1.4, h = 2.2) {
 }
 const _mirrorEyes = [];
 function mirrorEye(c) { return _mirrorEyes[1] === c ? 1 : 0; }
-const _mp = new THREE.Vector3(), _mn = new THREE.Vector3(), _mc = new THREE.Vector3(), _mv = new THREE.Vector3(), _mt = new THREE.Vector3();
-const _mRot = new THREE.Matrix4(), _mLook = new THREE.Vector3(), _mPlane = new THREE.Plane(), _mClip = new THREE.Vector4(), _mq = new THREE.Vector4();
+const _mp = new THREE.Vector3(), _mn = new THREE.Vector3(), _mc = new THREE.Vector3(), _mv = new THREE.Vector3(), _mx = new THREE.Vector3(), _my = new THREE.Vector3();
+const _mRot = new THREE.Matrix4(), _mBasis = new THREE.Matrix4(), _mCorner = new THREE.Vector3();
 const _mFrustum = new THREE.Frustum(), _mPV = new THREE.Matrix4(), _mSphere = new THREE.Sphere();
 const inShownTree = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
-// the mirror's picture for one eye (the reflected camera and oblique near plane of three.js's Reflector)
-function drawMirrorView(m, eye, v) {
+// The mirror's picture seen from eye position e (world): drawn from e reflected through the glass, looking
+// at the glass from behind it, with the view fitted to the glass's four corners (an off-centre frustum
+// whose near plane is the glass, so the wall behind the mirror is never drawn). The glass then takes the
+// picture by projecting itself through the same camera (texMat): its corners land on the picture's corners.
+function drawMirrorView(m, e, v) {
   const { mesh, cam } = m;
-  _mp.setFromMatrixPosition(mesh.matrixWorld);
-  _mc.setFromMatrixPosition(eye.matrixWorld);
   _mRot.extractRotation(mesh.matrixWorld);
-  _mn.set(0, 0, 1).applyMatrix4(_mRot);
-  _mv.subVectors(_mp, _mc);
-  if (_mv.dot(_mn) > 0) return;   // behind the mirror
-  if (v.done && _mv.length() > MIRROR_RANGE + m.radius) return;   // (far off: it keeps the last picture, fixed on its glass)
-  _mPV.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse);
-  _mFrustum.setFromProjectionMatrix(_mPV);
-  if (!_mFrustum.intersectsSphere(_mSphere.set(_mp, m.radius))) return;
-  _mv.reflect(_mn).negate().add(_mp);
-  _mLook.set(0, 0, -1).applyMatrix4(_mRot.extractRotation(eye.matrixWorld)).add(_mc);
-  _mt.subVectors(_mp, _mLook).reflect(_mn).negate().add(_mp);
-  cam.position.copy(_mv);
-  cam.up.set(0, 1, 0).applyMatrix4(_mRot).reflect(_mn);   // (_mRot: the eye's turn now, as in Reflector)
-  cam.lookAt(_mt);
-  cam.far = eye.far;
+  _mp.setFromMatrixPosition(mesh.matrixWorld);
+  _mn.set(0, 0, 1).applyMatrix4(_mRot);                 // out of the glass, into the room
+  _mx.set(1, 0, 0).applyMatrix4(_mRot);                 // the glass's right and up
+  _my.set(0, 1, 0).applyMatrix4(_mRot);
+  const d = _mv.subVectors(e, _mp).dot(_mn);            // how far in front of the glass the eye is
+  if (d < 0.01) return false;
+  cam.position.copy(e).addScaledVector(_mn, -2 * d);    // the eye reflected behind the glass
+  // looking along +n (back at the room through the glass), up the glass's up: its right is the glass's left
+  _mBasis.makeBasis(_mc.copy(_mx).negate(), _my, _mv.copy(_mn).negate());
+  cam.quaternion.setFromRotationMatrix(_mBasis);
   cam.updateMatrixWorld();
-  cam.projectionMatrix.copy(eye.projectionMatrix);
-  v.texMat.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse).multiply(mesh.matrixWorld);
-  _mPlane.setFromNormalAndCoplanarPoint(_mn, _mp).applyMatrix4(cam.matrixWorldInverse);
-  _mClip.set(_mPlane.normal.x, _mPlane.normal.y, _mPlane.normal.z, _mPlane.constant);
-  const e = cam.projectionMatrix.elements;
-  _mq.set((Math.sign(_mClip.x) + e[8]) / e[0], (Math.sign(_mClip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
-  _mClip.multiplyScalar(2 / _mClip.dot(_mq));
-  e[2] = _mClip.x; e[6] = _mClip.y; e[10] = _mClip.z + 1; e[14] = _mClip.w;
+  // the glass's corners in the camera's frame (all at depth d): the view's edges on the near plane
+  let l = Infinity, r = -Infinity, b = Infinity, t = -Infinity;
+  const sx = mesh.matrixWorld.getMaxScaleOnAxis();
+  for (const [cx, cy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    _mCorner.copy(_mp).addScaledVector(_mx, cx * m.w / 2 * sx).addScaledVector(_my, cy * m.h / 2 * sx).applyMatrix4(cam.matrixWorldInverse);
+    const k = -1 / _mCorner.z;
+    l = Math.min(l, _mCorner.x * k); r = Math.max(r, _mCorner.x * k); b = Math.min(b, _mCorner.y * k); t = Math.max(t, _mCorner.y * k);
+  }
+  const near = Math.max(d - 0.002, d * 0.5);   // (the glass, give or take 2 mm: its frame sits 2 cm behind it)
+  cam.near = near;
+  cam.far = near + 120;
+  cam.projectionMatrix.makePerspective(l * near, r * near, t * near, b * near, near, cam.far);
   cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  v.texMat.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse).multiply(mesh.matrixWorld);
   renderer.setRenderTarget(v.rt);
   renderer.state.buffers.depth.setMask(true);
   if (renderer.autoClear === false) renderer.clear();
   renderer.render(scene, cam);
   v.done = true;
+  return true;
 }
+const _mEye = [new THREE.Vector3(), new THREE.Vector3()];
+let mirrorFrame = 0;
 function renderMirrors() {
   _mirrorEyes.length = 0;
   if (renderer.xr.isPresenting) { renderer.xr.updateCamera(camera); _mirrorEyes.push(...renderer.xr.getCamera().cameras); }
   else { camera.updateMatrixWorld(); _mirrorEyes.push(camera); }
   const shown = mirrors.filter((m) => inShownTree(m.mesh));
   if (!shown.length) return;
+  mirrorFrame++;
   scene.updateMatrixWorld();
+  const eyes = _mirrorEyes.slice(0, 2);
+  eyes.forEach((c, i) => _mEye[i].setFromMatrixPosition(c.matrixWorld));
+  const mid = _mc.copy(_mEye[0]).lerp(_mEye[eyes.length - 1], 0.5);
+  const todo = [];
+  for (const m of shown) {
+    _mp.setFromMatrixPosition(m.mesh.matrixWorld);
+    _mn.set(0, 0, 1).applyMatrix4(_mRot.extractRotation(m.mesh.matrixWorld));
+    if (_mv.subVectors(mid, _mp).dot(_mn) < 0.01) continue;   // behind it or edge on
+    _mSphere.set(_mp, m.radius);
+    if (!eyes.some((c) => _mFrustum.setFromProjectionMatrix(_mPV.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)).intersectsSphere(_mSphere))) continue;   // out of view
+    const dist = Math.max(0, mid.distanceTo(_mp) - m.radius);
+    const mono = eyes.length < 2 || dist > MIRROR_RANGE;
+    const every = dist > 3 * MIRROR_RANGE ? 4 : dist > MIRROR_RANGE ? 2 : 1;
+    // (a far one drawn from between the eyes a frame or so ago waits its turn; anything else draws now)
+    if (mono && m.mono && m.views[0].done && mirrorFrame - m.drawnAt < every) continue;
+    m.eye.copy(mid);
+    todo.push({ m, mono });
+  }
+  if (!todo.length) return;
   const prevRT = renderer.getRenderTarget(), xrOn = renderer.xr.enabled, headWas = apeHead.visible;
   renderer.xr.enabled = false;   // (render with the mirror's camera, not the headset's)
   scene.matrixWorldAutoUpdate = false;   // (done once above)
   apeHead.visible = true;
-  for (const m of shown) {
+  for (const { m, mono } of todo) {
     m.mesh.visible = false;
-    for (let i = 0; i < _mirrorEyes.length; i++) drawMirrorView(m, _mirrorEyes[i], m.views[i]);
+    if (mono) { if (drawMirrorView(m, m.eye, m.views[0])) m.mono = true; }
+    else if (drawMirrorView(m, _mEye[0], m.views[0]) && drawMirrorView(m, _mEye[1], m.views[1])) m.mono = false;
+    m.drawnAt = mirrorFrame;
     m.mesh.visible = true;
   }
   apeHead.visible = headWas;

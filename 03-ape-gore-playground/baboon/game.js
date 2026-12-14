@@ -115,6 +115,11 @@ export async function createBaboonGame(G) {
         v += env * (Math.sin(ph) + 0.45 * Math.sin(2 * ph) + 0.2 * Math.sin(3 * ph)) * (0.75 + 0.25 * Math.sin(TAU * 19 * t));
       }
       return v * 0.5; }),
+    // its jaws snap shut on a head: two hard knocks of teeth and a low wet thump (tones only)
+    chomp: buf(0.4, (t) => { let v = 0.7 * Math.sin(TAU * (95 - 60 * t) * t) * Math.exp(-t * 14) * Math.min(1, t * 300);
+      for (const [t0, f, a] of [[0, 420, 0.8], [0.075, 360, 0.6]]) { const u = t - t0; if (u > 0) v += a * Math.sin(TAU * (f - 900 * u) * u) * Math.exp(-u * 55) * Math.min(1, u * 2000); }
+      const u = t - 0.11; if (u > 0) v += 0.35 * Math.sin(TAU * (210 - 260 * u) * u) * Math.sin(TAU * 31 * u) * Math.exp(-u * 18);
+      return v * 0.8; }),
     tick: buf(0.05, (t) => Math.sin(2 * Math.PI * 1600 * t) * Math.exp(-t * 90) * 0.6),
     bonk: buf(0.25, (t, n, lp, lp2) => Math.sin(2 * Math.PI * 610 * t) * Math.exp(-t * 28) * 0.8 + Math.sin(2 * Math.PI * 1240 * t) * Math.exp(-t * 45) * 0.3 + lp2 * Math.exp(-t * 60)),
     // an effort grunt as it leaps or throws (instead of a whoosh of air)
@@ -328,6 +333,7 @@ export async function createBaboonGame(G) {
 
   // ---------- game state ----------
   const game = { ph: 'solo', tLeft: 0, order: [], pick: 0, dead: new Set(), win: null, seq: 0, spinT: 0 };
+  let deaths = 0;   // times you got torn apart (tests: the ghost flag clears again 3 s after the round ends)
   let active = false, iAmBaboon = false, myDead = false, deadT = 0, killN = 0, boardT = 0, syncT = 0;
   const roster = () => G.NET.roster?.() ?? null;
   // the scanner on the table at the spawn (scanner.js): it finds the computer Bonegrin alone, the player Bonegrin in a round
@@ -459,6 +465,9 @@ export async function createBaboonGame(G) {
       G.setPlayerLook({ visible: false });
     } else {
       for (const h of G.hands) if (h.holdingApe) onRelease(h);
+      const bit = myBite();
+      if (bit) releaseBite(bit);
+      spitHead();
       if (myMonster) myMonster.root.visible = false;
       G.setPlayerForm(null);
       G.setPlayerLook({ visible: true });
@@ -549,14 +558,24 @@ export async function createBaboonGame(G) {
   // dummies: the part nearest the end of a limb comes off. Head or body: dead. An arm: it comes off and the
   // ape lives on without it (no hand to push or grab with; no arms at all, it can't move).
   // Messages (the baboon's client decides): hold {v, part, hs, by}, drop {v, hs, vel}, limb {v, side, hs, id, x, y, z, yaw}, kill.
-  const TEAR_PULL = 0.25;   // m further apart than when the second hand took hold
+  // The bite (Shady, Dec 14: "the monster can bite a head off by putting his mouth near the head holding grip
+  // and pulling outward", with a clip from another VR game for how it plays, not how it looks): put your
+  // face on an ape's head while you hold a grip and your jaws close on it (hs 'M', the mouth, holds the
+  // head like a third hand: no hand on them, they hang from your mouth). Hold their body (or an arm) with
+  // a hand as well and pull your head back from that hand: the head comes off in your mouth and they are
+  // dead. Let go of every grip and you spit it out (or let go of them).
+  const TEAR_PULL = 0.25;   // m further apart than when the second hand (or the mouth) took hold
+  const MOUTH = new THREE.Vector3(0, -0.18, -0.08);   // the baboon's mouth from its eyes (the headset's frame; measured on the model)
+  const BROW = new THREE.Vector3(0, -0.05, -0.1);     // ...and its face above it: a head anywhere between the two gets bitten
+  const BITE_R = 0.22;      // m from that line to the middle of an ape's head
+  const MOUTH_HOLD = 4;     // s at most a bitten-off head stays in your mouth (while you hold a grip)
   const TEARS = { head: ['head_L', 'torso_L'], L: ['upperarm_L', 'torso_L'], R: ['upperarm_R', 'torso_R'], body: ['torso_L', 'torso_R'] };
   const holds = new Map();   // victim nr -> { by, parts: { L, R } }: what the baboon's left / right hand holds of them
   const lost = new Map();    // nr -> { L, R }: arms torn off (yours are G.LOST_ARMS)
   const stumps = [];         // { nr, S, mesh, t }
   const handSide = (h) => (h.handedness === 'left' ? 'L' : 'R');
   const myHand = (S) => G.hands.find((h) => h.source && handSide(h) === S);
-  const holdSide = (H) => (H.parts.L ? 'L' : H.parts.R ? 'R' : null);
+  const holdSide = (H) => (H.parts.L ? 'L' : H.parts.R ? 'R' : H.parts.M ? 'M' : null);   // (a hand carries them before the mouth does)
   const nextId = () => 100000 + myNr() * 1000 + (killN++ % 1000);
   const r2 = (v) => Math.round(v * 100) / 100;
   // where a part of another ape is, as their client last sent it (before we move their ape into a hand)
@@ -572,8 +591,20 @@ export async function createBaboonGame(G) {
     if (part === 'body') out.y -= 0.35;
     return out;
   }
-  // the baboon's hand: yours, or the one its player sends
+  // the baboon's mouth: from your headset, or from the head its player sends (hq: its turn, if wanted)
+  function mouthOf(by, out, off = MOUTH, hq = _mq2) {
+    if (by === myNr()) { G.camera.getWorldPosition(out); G.camera.getWorldQuaternion(hq); }
+    else {
+      const p = G.NET.remote?.(by);
+      if (!p?.head) return null;
+      p.head.getWorldPosition(out); p.head.getWorldQuaternion(hq);
+    }
+    return out.add(_mo.copy(off).applyQuaternion(hq));
+  }
+  const _mo = new THREE.Vector3(), _mq2 = new THREE.Quaternion();
+  // the baboon's hand (hs 'M': its mouth): yours, or the one its player sends
   function baboonHand(by, hs, out) {
+    if (hs === 'M') return mouthOf(by, out);
     if (by === myNr()) { const h = myHand(hs); return h ? out.copy(h.pos) : null; }
     const p = G.NET.remote?.(by);
     return p?.hands?.[hs] ? out.copy(p.hands[hs]) : null;
@@ -696,12 +727,13 @@ export async function createBaboonGame(G) {
     const H = holds.get(best.nr) ?? { by: myNr(), parts: {} };
     H.by = myNr();
     H.parts[hs] = best.part;
-    H.pull0 = null;
+    H.pull0 = H.mrel0 = null;   // (pulls count from now: both hands, or this hand and the mouth)
     holds.set(best.nr, H);
     G.NET.sendGame?.({ k: 'hold', v: best.nr, part: best.part, hs, by: myNr() });
     G.pulse(h, 0.7, 70);
     G.playSound('squish', h.pos, 0.6);
-    if (!H.parts[hs === 'L' ? 'R' : 'L']) say(`YOU GRABBED ${wheelLabel(best.nr)}`, 'GRAB WITH YOUR OTHER HAND AND PULL', 2.5, '#ff8060');
+    if (H.parts.M && best.part !== 'head') say(`YOU GRABBED ${wheelLabel(best.nr)}`, 'PULL YOUR HEAD BACK', 2.5, '#ff8060');
+    else if (!H.parts[hs === 'L' ? 'R' : 'L']) say(`YOU GRABBED ${wheelLabel(best.nr)}`, 'GRAB WITH YOUR OTHER HAND AND PULL', 2.5, '#ff8060');
     return true;
   }
   // you let go of an ape: it flies off with your hand's swing
@@ -712,7 +744,7 @@ export async function createBaboonGame(G) {
     if (!a) return false;
     h.holdingApe = null;
     const hs = handSide(h), H = holds.get(a.nr);
-    if (H) { delete H.parts[hs]; H.pull0 = null; if (!holdSide(H)) holds.delete(a.nr); }
+    if (H) { delete H.parts[hs]; H.pull0 = H.mrel0 = null; if (!holdSide(H)) holds.delete(a.nr); }
     _v.copy(h.vel ?? _v.set(0, 0, 0)).multiplyScalar(1.1);
     if (_v.length() > 14) _v.setLength(14);
     G.NET.sendGame?.({ k: 'drop', v: a.nr, hs, vel: [r2(_v.x), r2(_v.y), r2(_v.z)] });
@@ -774,13 +806,141 @@ export async function createBaboonGame(G) {
     say(kind === 'head' ? `YOU TORE ${wheelLabel(nr)}'S HEAD OFF` : `YOU TORE ${wheelLabel(nr)} IN HALF`, '', 2.5, '#ff8060');
   }
 
+  // ---------- the bite ----------
+  const gripHeld = () => G.hands.some((h) => h.source && h.squeeze && !G.LOST_ARMS[handSide(h)]);
+  const _mA = new THREE.Vector3(), _mB = new THREE.Vector3(), _mH = new THREE.Vector3(), _mPrev = new THREE.Vector3(), _mVel = new THREE.Vector3();
+  const _seg = new THREE.Line3();
+  let mouthHead = null, mouthPrevOk = false;   // a head you bit off: { b, t }
+  function myBite() { for (const [nr, H] of holds) if (H.by === myNr() && H.parts.M) return nr; return 0; }
+  function stepBite(dt) {
+    mouthOf(myNr(), _mB);
+    if (mouthPrevOk && dt > 0) _mVel.subVectors(_mB, _mPrev).divideScalar(dt); else _mVel.set(0, 0, 0);
+    _mPrev.copy(_mB); mouthPrevOk = true;
+    const grip = gripHeld();
+    stepMouthHead(dt, grip);
+    let nr = myBite();
+    if (nr && (!grip || game.dead.has(nr) || !G.NET.remote?.(nr))) { releaseBite(nr); nr = 0; }
+    if (!nr && grip && !mouthHead && game.ph === 'round') nr = startBite();
+    if (!nr) return;
+    // the mouth on the head and a hand on them: pull your head away from that hand and the head comes off.
+    // How far: the mouth's move from the hand since both had them, along their neck (from the hand to the
+    // mouth) plus any sideways (twisting it off); pushing it back into the body doesn't count.
+    const H = holds.get(nr), hs = H.parts.L && H.parts.L !== 'head' ? 'L' : H.parts.R && H.parts.R !== 'head' ? 'R' : null, h = hs && myHand(hs);
+    if (!h) { H.mrel0 = null; return; }
+    _mA.subVectors(_mB, h.pos);
+    if (!H.mrel0) H.mrel0 = _mA.clone();
+    _mA.sub(H.mrel0);
+    _mH.copy(H.mrel0).normalize();
+    const along = _mA.dot(_mH), pull = Math.max(0, along) + _mA.addScaledVector(_mH, -along).length();
+    if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); for (const o of G.hands) G.pulse(o, 0.15 + 0.5 * k, 20); }
+    if (pull > TEAR_PULL) biteOff(nr, H, h);
+  }
+  // your face on a head (not one held in a hand, not in the safe zone): the jaws close on it
+  function startBite() {
+    const r = roster();
+    if (!r) return 0;
+    mouthOf(myNr(), _mA, BROW);
+    mouthOf(myNr(), _mB);
+    _seg.set(_mA, _mB);
+    let best = 0, bestD = BITE_R;
+    for (const nr of r.players) {
+      if (nr === myNr() || game.dead.has(nr)) continue;
+      const p = G.NET.remote?.(nr);
+      if (!p || !p.group.visible || !partAt(p, 'head', _mH)) continue;
+      _mH.add(p.group.position);
+      if (map.inSafe(_mH.x, _mH.z)) continue;
+      const H = holds.get(nr);
+      if (H && (H.parts.L === 'head' || H.parts.R === 'head')) continue;   // a hand has the head already
+      const d = _seg.closestPointToPoint(_mH, true, _v).distanceTo(_mH);
+      if (d < bestD) { bestD = d; best = nr; }
+    }
+    if (!best) return 0;
+    const H = holds.get(best) ?? { by: myNr(), parts: {} };
+    H.by = myNr();
+    H.parts.M = 'head';
+    H.mrel0 = null;
+    holds.set(best, H);
+    G.NET.sendGame?.({ k: 'hold', v: best, part: 'head', hs: 'M', by: myNr() });
+    for (const h of G.hands) G.pulse(h, 0.8, 90);
+    sound('chomp', _mB, 1.2, 0.95 + Math.random() * 0.1, 3);
+    const inHand = (H.parts.L && H.parts.L !== 'head') || (H.parts.R && H.parts.R !== 'head');
+    say(`YOU BIT ${wheelLabel(best)}'S HEAD`, inHand ? 'PULL YOUR HEAD BACK' : 'GRAB THEM WITH A HAND AND PULL YOUR HEAD BACK', 2.5, '#ff8060');
+    return best;
+  }
+  // every grip let go: the jaws open (they drop with your head's swing, unless a hand still has them)
+  function releaseBite(nr) {
+    const H = holds.get(nr);
+    if (!H?.parts.M) return;
+    delete H.parts.M;
+    H.mrel0 = null;
+    if (!holdSide(H)) holds.delete(nr);
+    _v.copy(_mVel).multiplyScalar(1.1);
+    if (_v.length() > 14) _v.setLength(14);
+    G.NET.sendGame?.({ k: 'drop', v: nr, hs: 'M', vel: [r2(_v.x), r2(_v.y), r2(_v.z)] });
+  }
+  // pulled off: the head is in your mouth, the body stays in the hand that held it, and they are dead
+  function biteOff(nr, H, h) {
+    const p = G.NET.remote?.(nr);
+    if (!p) return;
+    p.head.getWorldPosition(_rh);
+    p.head.getWorldQuaternion(_rq);
+    const yaw = headYaw(_rq), id = nextId();
+    holds.delete(nr);
+    for (const o of G.hands) if (o.holdingApe?.nr === nr) o.holdingApe = null;
+    const { part, pA, partB, pB } = makeCorpse(id, _rh, yaw, coatOf(nr), 'head', nr);
+    if (partB && partB !== part) {   // the hand keeps the body: the part of it nearest the hand
+      const near = partB.pieces.reduce((a, q) => (q.node.getWorldPosition(_v).distanceToSquared(h.pos) < a[1] ? [q, _v.distanceToSquared(h.pos)] : a), [pB, Infinity])[0];
+      h.piece = near; G.attachHand(partB, h);
+    }
+    if (part) { mouthHead = { b: part, piece: pA, t: 0 }; part.pinned = true; }
+    for (const o of G.hands) G.pulse(o, 1, 200);
+    sound('chomp', _mB, 1.6, 0.8, 3);
+    game.dead.add(nr);
+    clearLost(nr);
+    G.NET.sendGame?.({ k: 'kill', v: nr, id, tear: 'head', x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw) });
+    if (isMaster()) broadcast();
+    say(`YOU BIT ${wheelLabel(nr)}'S HEAD OFF`, '', 2.5, '#ff8060');
+  }
+  // the head you bit off sits in your mouth (sent to everyone like a part in your hand) until you let go of
+  // every grip, then drops with your head's swing
+  function stepMouthHead(dt, grip) {
+    const M = mouthHead;
+    if (!M) return;
+    const b = M.b;
+    if (!G.bodies.includes(b)) { mouthHead = null; return; }
+    M.t += dt;
+    if (!grip || M.t > MOUTH_HOLD || !iAmBaboon) { spitHead(); return; }
+    // its middle eases into the mouth (it was where their neck was), turned the way it was
+    M.piece.node.getWorldPosition(_v);
+    _v2.subVectors(_mB, _v).multiplyScalar(Math.min(1, dt * 25));
+    b.obj.position.add(_v2);
+    b.obj.updateMatrixWorld(true);
+    G.ragFromNodes(b);
+    G.NET.ownBody?.(b);
+  }
+  function spitHead() {
+    const M = mouthHead;
+    mouthHead = null;
+    if (!M || !G.bodies.includes(M.b)) return;
+    const b = M.b;
+    G.ragFromNodes(b);
+    for (const L of b.rag.links) { L.v.copy(_mVel).clampLength(0, 8); L.w.set(0, 0, 0); }
+    b.pinned = false;
+    b.sleeping = false;
+    G.NET.ownBody?.(b);   // (everyone sees it fall where it falls here)
+  }
+
   // messages from the baboon's client
   function applyHold(d) {
     const H = holds.get(d.v) ?? { by: d.by, parts: {} };
     H.by = d.by;
     H.parts[d.hs] = d.part;
     holds.set(d.v, H);
-    if (d.v === myNr()) { for (const h of G.hands) G.pulse(h, 0.8, 120); say('BONEGRIN HAS YOU', 'DON\'T LET IT PULL YOU APART', 2.5); }
+    if (d.v === myNr()) {
+      for (const h of G.hands) G.pulse(h, 0.8, 120);
+      if (d.hs === 'M') say('BONEGRIN BIT YOUR HEAD', 'DON\'T LET IT PULL IT OFF', 2.5);
+      else say('BONEGRIN HAS YOU', 'DON\'T LET IT PULL YOU APART', 2.5);
+    }
   }
   function applyDrop(d) {
     const H = holds.get(d.v);
@@ -858,6 +1018,7 @@ export async function createBaboonGame(G) {
   }
   function dropAll() {   // round over, map left: nobody holds anybody
     holds.clear();
+    spitHead();
     for (const h of G.hands) h.holdingApe = null;
     dropMe(null);
     for (const p of shifted) p.group.position.set(0, 0, 0);
@@ -865,6 +1026,7 @@ export async function createBaboonGame(G) {
   }
   function setGhost(on) { G.setPlayerLook({ visible: !iAmBaboon, ghost: on }); }
   function die(by) {
+    deaths++;
     dropMe(null);
     scanner.reset(game.ph !== 'round');   // alone, each life is a match of its own
     clearLost(myNr());
@@ -1515,7 +1677,8 @@ export async function createBaboonGame(G) {
     if (game.ph === 'solo') stepAI(frameDt);
     else aiHide();
     if (game.ph === 'spin') { game.spinT += dt; spinWheel(game.order, game.pick, game.spinT); }
-    if (iAmBaboon && myMonster) { keepOutOfSafe(frameDt); poseMyMonster(frameDt); stepPrints(); stepPull(); }
+    if (iAmBaboon && myMonster) { keepOutOfSafe(frameDt); poseMyMonster(frameDt); stepPrints(); stepPull(); stepBite(frameDt); }
+    else mouthPrevOk = false;
     stepHolder(dt);
     stepBalls(frameDt);
     stepRemotes(frameDt);
@@ -1536,7 +1699,7 @@ export async function createBaboonGame(G) {
   return {
     map, enter, leave, step, afterNet, onMessage, onGrab, onRelease, scanner, handGrip: scanner.handGrip, torchHand: scanner.torchHand,
     canRip: () => !active || (iAmBaboon && game.ph === 'round'),
-    get game() { return game; }, get iAmBaboon() { return iAmBaboon; }, get ai() { return ai; }, get dead() { return myDead; },
-    debug: { SND, becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, onRelease, stepPull, holds, lost, stumps, balls, myBall, launchBall, holder, startJump, aiThrow, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
+    get game() { return game; }, get iAmBaboon() { return iAmBaboon; }, get ai() { return ai; }, get dead() { return myDead; }, get deaths() { return deaths; },
+    debug: { SND, becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, onRelease, stepPull, stepBite, mouthOf, get mouthHead() { return mouthHead; }, holds, lost, stumps, balls, myBall, launchBall, holder, startJump, aiThrow, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
   };
 }
