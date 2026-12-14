@@ -176,8 +176,16 @@ export async function startNet(G) {
     const others = client.myRoomActorsArray().filter((a) => a.actorNr !== net.myNr);
     for (const a of others) remotes.add(a.actorNr);
     net.players = others.length + 1;
+    // just came onto the gore map: fresh dummies for everyone in the room (index.html applyMap sets the flag)
+    if (NET.freshOnJoin && net.map === 'playground') {
+      NET.freshOnJoin = false;
+      if (others.length) {
+        NET.lookSeed = (Math.random() * 1000) | 0;
+        G.resetDummies();
+        NET.onReset(NET.lookSeed);
+      }
     // others are here: take their dummies (who is torn where) from the master client
-    if (others.length) send(EV.STATE_REQ, 1, { targetActors: [client.myRoomMasterActorNr()] });
+    } else if (others.length) send(EV.STATE_REQ, 1, { targetActors: [client.myRoomMasterActorNr()] });
     terminal.dirty();
   }
   client.onActorJoin = (a) => {
