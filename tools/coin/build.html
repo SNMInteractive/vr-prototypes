@@ -1,0 +1,61 @@
+<html><body><script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three'; import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+const src = await new GLTFLoader().loadAsync('coin.glb');
+src.scene.updateMatrixWorld(true);
+let glyph = null;
+src.scene.traverse((o) => { if (o.isMesh && o.material.color.g > 0.9 && o.material.color.r < 0.2) { glyph = o.geometry.clone().applyMatrix4(o.matrixWorld); } });
+// Shady's coin: face looks +z. Normalise the glyph: centre on its box, height 1.0 (coin radius = 1)
+glyph.computeBoundingBox();
+const gb = glyph.boundingBox, gc = gb.getCenter(new THREE.Vector3()), gs = gb.getSize(new THREE.Vector3());
+const S = 1.0 / gs.y;
+glyph.translate(-gc.x, -gc.y, -gb.min.z).scale(S, S, 0.035 / gs.z);   // a 3.5% thick raised glyph
+for (const k of Object.keys(glyph.attributes)) if (!['position','normal'].includes(k)) glyph.deleteAttribute(k);
+glyph.computeVertexNormals();
+const SEG = 72, FIELD = 0.06, RIM = 0.085, EDGE = 0.07;
+// body profile (r, z), lathe around z: recessed field, raised rim with a bevel, flat milled edge
+const prof = [[0, FIELD], [0.74, FIELD], [0.77, FIELD + 0.004], [0.8, RIM], [0.92, RIM], [0.97, EDGE + 0.008], [1.0, EDGE], [1.0, -EDGE], [0.97, -EDGE - 0.008], [0.92, -RIM], [0.8, -RIM], [0.77, -FIELD - 0.004], [0.74, -FIELD], [0, -FIELD]];
+const lathe = (pts) => new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), SEG).rotateX(Math.PI / 2);
+// (lathe turns around y: profile y -> z after the turn; flip sign so +z stays the front)
+let body = new THREE.LatheGeometry(prof.map(([r, z]) => new THREE.Vector2(r, -z)), SEG).rotateX(Math.PI / 2);
+body = body.toNonIndexed(); body.computeVertexNormals();
+// a thin groove ring inside the rim, both faces
+const ringGeo = [];
+for (const s of [1, -1]) { const t = new THREE.TorusGeometry(0.715, 0.012, 6, SEG); t.scale(1, 1, 0.5); t.translate(0, 0, s * FIELD); ringGeo.push(t); }
+// beads on the rim top, both faces
+const beads = [];
+for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2; for (const s of [1, -1]) { const b = new THREE.SphereGeometry(0.022, 6, 4); b.scale(1, 1, 0.6); b.translate(Math.cos(a) * 0.86, Math.sin(a) * 0.86, s * RIM); beads.push(b); } }
+// milled edge: 110 ridges around the side
+const ridges = [];
+for (let i = 0; i < 110; i++) { const a = i / 110 * Math.PI * 2; const r = new THREE.BoxGeometry(0.018, 0.022, EDGE * 1.7); r.rotateZ(a); r.translate(Math.cos(a) * 1.0, Math.sin(a) * 1.0, 0); ridges.push(r); }
+// four little stars between the beads and the glyph (N, S, E, W) on both faces
+const stars = [];
+const starShape = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 + Math.PI / 2, rr = i % 2 ? 0.022 : 0.055; const p = [Math.cos(a) * rr, Math.sin(a) * rr]; i ? starShape.lineTo(...p) : starShape.moveTo(...p); }
+for (const s of [1, -1]) for (const a of [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4]) {
+  const g = new THREE.ExtrudeGeometry(starShape, { depth: 0.015, bevelEnabled: false }); if (s < 0) g.rotateY(Math.PI); g.translate(Math.cos(a) * 0.56, Math.sin(a) * 0.56, s * FIELD); stars.push(g);
+}
+const clean = (g) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (!['position','normal'].includes(k)) g.deleteAttribute(k); return g; };
+const gold = new THREE.MeshStandardMaterial({ name: 'CoinGold', color: 0xf2c24a, metalness: 0.75, roughness: 0.32 });
+const goldDeep = new THREE.MeshStandardMaterial({ name: 'CoinField', color: 0xd29a2a, metalness: 0.7, roughness: 0.45 });
+const green = new THREE.MeshStandardMaterial({ name: 'CoinGlyph', color: 0x2fd14a, metalness: 0.2, roughness: 0.35, emissive: 0x0b3a12 });
+// split the body: field (inside r 0.77) deep gold, the rest bright
+const pos = body.attributes.position, fieldTris = [], restTris = [];
+const tri = (g, i) => { const out = []; for (let k = 0; k < 3; k++) out.push(i * 3 + k); return out; };
+const fieldG = [], restG = [];
+for (let i = 0; i < pos.count; i += 3) {
+  let rmax = 0; for (let k = 0; k < 3; k++) rmax = Math.max(rmax, Math.hypot(pos.getX(i + k), pos.getY(i + k)));
+  (rmax < 0.75 ? fieldG : restG).push(i);
+}
+const pick = (g, list) => { const p = new Float32Array(list.length * 9), n = new Float32Array(list.length * 9); list.forEach((i, j) => { for (let k = 0; k < 9; k++) { p[j * 9 + k] = g.attributes.position.array[i * 3 + k]; n[j * 9 + k] = g.attributes.normal.array[i * 3 + k]; } }); const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.BufferAttribute(p, 3)); o.setAttribute('normal', new THREE.BufferAttribute(n, 3)); return o; };
+const front = glyph.clone().translate(0, 0, FIELD - 0.002), back = glyph.clone().rotateY(Math.PI).translate(0, 0, -FIELD + 0.002);
+const coin = new THREE.Group(); coin.name = 'Coin';
+const add = (name, geos, mat) => { const m = new THREE.Mesh(mergeVertices(mergeGeometries(geos.map(clean)), 1e-5), mat); m.name = name; coin.add(m); return m; };
+add('CoinBody', [pick(body, restG), ...ridges, ...beads], gold);
+add('CoinField', [pick(body, fieldG), ...ringGeo], goldDeep);
+add('CoinGlyph', [front, back, ...stars], green);
+const scene = new THREE.Scene(); scene.add(coin);
+window.coin = coin;
+new GLTFExporter().parse(scene, (buf) => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); window.out = btoa(s); }, (e) => { window.err = String(e); }, { binary: true });
+</script></body></html>

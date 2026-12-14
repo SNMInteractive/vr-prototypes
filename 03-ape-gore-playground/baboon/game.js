@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { loadBaboonKit, createBaboon, BABOON_EYE_HEIGHT } from './monster.js';
 import { buildBaboonMap } from './map.js';
+import { createScanner } from './scanner.js';
 import { COATS } from '../net/remote-apes.js';
 
 const ROUND_TIME = 180, SPIN_TIME = 7, WAIT_TIME = 5, END_TIME = 7;   // s
@@ -91,6 +92,20 @@ export async function createBaboonGame(G) {
     grunt: buf(0.35, (t) => { const u = t / 0.3; if (u > 1) return 0;
       const env = Math.sin(Math.PI * u) ** 1.5, ph = TAU * (110 * t + 60 * t * t - 150 * t * t * t);
       return env * (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.25 * Math.sin(3 * ph)) * (0.8 + 0.2 * Math.sin(TAU * 27 * t)) * 0.6; }),
+    // the scanner (scanner.js), all soft: a faint scan (a quiet hum gliding up under three soft beeps), a
+    // ping when Bonegrin shows, and "chn chn" (two short low buzzes) when the scans are used up
+    scan: buf(1.3, (t) => { const env = Math.min(1, t * 8) * Math.min(1, (1.3 - t) * 5);
+      let v = 0.35 * Math.sin(TAU * (330 * t + 160 * t * t)) * (0.6 + 0.4 * Math.sin(TAU * 9 * t));
+      for (const t0 of [0.05, 0.45, 0.85]) { const u = t - t0; if (u > 0 && u < 0.12) v += 0.5 * Math.sin(TAU * (1250 + 300 * t0) * u) * Math.sin(Math.PI * u / 0.12); }
+      return v * env * 0.6; }),
+    ping: buf(0.6, (t) => (Math.sin(TAU * 1480 * t) * 0.5 + Math.sin(TAU * 740 * t) * 0.35) * Math.exp(-t * 7) * Math.min(1, t * 200) * 0.6),
+    nope: buf(0.42, (t) => { let v = 0;
+      for (const t0 of [0, 0.2]) { const u = t - t0; if (u < 0 || u > 0.13) continue;
+        const ph = TAU * 150 * u, env = Math.min(1, u * 120) * Math.min(1, (0.13 - u) * 60);
+        v += env * (0.55 * Math.sign(Math.sin(ph)) + 0.35 * Math.sin(2 * ph) + 0.2 * Math.sin(3.01 * ph)); }
+      return v * 0.45; }),
+    blip: buf(0.08, (t) => Math.sin(TAU * 980 * t) * Math.exp(-t * 60) * 0.5),
+    thunk: buf(0.2, (t, n, lp) => Math.sin(TAU * (180 - 200 * t) * t) * Math.exp(-t * 30) * 0.7 + lp * 0.8 * Math.exp(-t * 50)),
     // a round starts: a low dissonant hit and a boom, no hiss
     sting: buf(1.6, (t) => 0.75 * ((Math.sin(TAU * 110 * t) + Math.sin(TAU * 116.5 * t) + 0.6 * Math.sin(TAU * 55 * t) + 0.25 * Math.sin(TAU * 233 * t) * Math.exp(-t * 2)) * Math.exp(-t * 1.6) * 0.35
       + Math.sin(TAU * (48 * t - 8 * t * t)) * Math.exp(-t * 6) * 0.6)),
@@ -285,6 +300,12 @@ export async function createBaboonGame(G) {
   const game = { ph: 'solo', tLeft: 0, order: [], pick: 0, dead: new Set(), win: null, seq: 0, spinT: 0 };
   let active = false, iAmBaboon = false, myDead = false, deadT = 0, killN = 0, boardT = 0, syncT = 0;
   const roster = () => G.NET.roster?.() ?? null;
+  // the scanner on the table at the spawn (scanner.js): it finds the computer Bonegrin alone, the player Bonegrin in a round
+  const scanner = createScanner({
+    G, map, sound, say: (...a) => say(...a),
+    canUse: () => active && !iAmBaboon && !myDead,
+    target: () => (game.ph === 'solo' ? (ai.m?.root.visible ? ai.m : null) : game.ph === 'round' ? remoteMonsters.get(game.pick) ?? null : null),
+  });
   const online = () => { const r = roster(); return !!r && r.players.length >= 2; };
   const isMaster = () => { const r = roster(); return !!r && r.master === r.me; };
 
@@ -308,6 +329,7 @@ export async function createBaboonGame(G) {
       G.clearBodies();
       myDead = false;
       setGhost(false);
+      scanner.reset(true);   // a new match: the scanner back on the table with three scans
       if (game.pick === me) {
         becomeBaboon(true);
         G.teleport(map.den, map.denYaw);
@@ -395,6 +417,7 @@ export async function createBaboonGame(G) {
     if (on === iAmBaboon) return;
     iAmBaboon = on;
     if (on) {
+      scanner.reset(false);
       myMonster = myMonster ?? makeMonster();
       myMonster.root.visible = true;
       myMonster.setFirstPerson(true);
@@ -613,6 +636,7 @@ export async function createBaboonGame(G) {
 
   // you are the baboon and you grabbed: is there an ape in your hand? Then you hold it.
   function onGrab(h) {
+    if (active && scanner.grab(h)) return true;
     if (!active || !iAmBaboon || game.ph !== 'round') return false;
     if (takeBall(h)) return true;
     const r = roster();
@@ -648,7 +672,8 @@ export async function createBaboonGame(G) {
     return true;
   }
   // you let go of an ape: it flies off with your hand's swing
-  function onRelease(h) {
+  function onRelease(h, teleporting = false) {
+    if (scanner.held === h) return teleporting || scanner.release(h);   // a teleport doesn't make you drop it
     if (throwBall(h)) return true;
     const a = h.holdingApe;
     if (!a) return false;
@@ -808,6 +833,7 @@ export async function createBaboonGame(G) {
   function setGhost(on) { G.setPlayerLook({ visible: !iAmBaboon, ghost: on }); }
   function die(by) {
     dropMe(null);
+    scanner.reset(game.ph !== 'round');   // alone, each life is a match of its own
     clearLost(myNr());
     myDead = true;
     deadT = 0;
@@ -1422,11 +1448,13 @@ export async function createBaboonGame(G) {
     iAmBaboon = false;
     clearLost();
     aiReset();
+    scanner.reset(true);
     say('BONEGRIN\'S LAIR', 'IT HUNTS IN THE DARK. PRESS A FOR LIGHT', 5);
     drawBoard();
   }
   function leave() {
     becomeBaboon(false);
+    scanner.reset(true);
     dropAll();
     clearLost();
     clearBalls();
@@ -1460,6 +1488,7 @@ export async function createBaboonGame(G) {
     stepRemotes(frameDt);
     stepStumps(frameDt);
     stepDeath(dt);
+    scanner.step(frameDt);
     if (bannerT > 0) { bannerT -= dt; if (bannerT < 1) banner.material.opacity = Math.max(0, bannerT); if (bannerT <= 0) banner.visible = false; }
     boardT -= dt;
     if (boardT <= 0) { boardT = 0.5; drawBoard(); }
@@ -1471,7 +1500,7 @@ export async function createBaboonGame(G) {
     placeHeld(dt);
   }
   return {
-    map, enter, leave, step, afterNet, onMessage, onGrab, onRelease,
+    map, enter, leave, step, afterNet, onMessage, onGrab, onRelease, scanner, handGrip: scanner.handGrip, torchHand: scanner.torchHand,
     canRip: () => !active || (iAmBaboon && game.ph === 'round'),
     get game() { return game; }, get iAmBaboon() { return iAmBaboon; }, get ai() { return ai; }, get dead() { return myDead; },
     debug: { becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, onRelease, stepPull, holds, lost, stumps, balls, myBall, launchBall, holder, startJump, aiThrow, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },

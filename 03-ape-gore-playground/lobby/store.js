@@ -7,6 +7,7 @@
 // The room itself is built with the lobby's helpers (ctx), so it merges into the lobby's meshes.
 import * as THREE from 'three';
 import { loadCosmetics } from '../cosmetics.js';
+import { makeCoin, drawCoinIcon } from '../coin.js';
 
 // what the store sells (ids from cosmetics.js COSMETICS), either side of the mirror; dx: metres from the middle
 const STANDS = [
@@ -90,7 +91,9 @@ export function buildStore(G, ctx) {
     fit(st.label, 64, w - 50); x.fillStyle = st.soon ? '#a8a8a8' : '#ffd77a'; x.fillText(st.label, w / 2, 58);
     if (st.soon) { fit('NEW PIECES ON THE WAY', 34, w - 50); x.fillStyle = '#e8b81c'; x.fillText('NEW PIECES ON THE WAY', w / 2, 140); }
     else {
-      fit('BY SHADY  ·  FREE', 34, w - 50); x.fillStyle = '#bbb'; x.fillText('BY SHADY  ·  FREE', w / 2, 118);
+      fit('BY SHADY  ·    FREE', 34, w - 50); x.fillStyle = '#bbb'; x.fillText('BY SHADY  ·    FREE', w / 2, 118);
+      const fw = x.measureText('BY SHADY  ·    FREE').width, ix = w / 2 + fw / 2 - x.measureText('FREE').width - 22;
+      drawCoinIcon(x, ix, 116, 17);   // the price: a coin, and FREE (no coins to spend yet)
       const msg = on ? 'WEARING · POKE TO TAKE OFF' : 'POKE THE BUTTON TO WEAR';
       fit(msg, 36, w - 50); x.fillStyle = on ? '#7ae07a' : '#f2e2b0'; x.fillText(msg, w / 2, 180);
     }
@@ -133,7 +136,22 @@ export function buildStore(G, ctx) {
     bi++;
   }
   place(sign([{ text: 'HATS · GLASSES · MORE SOON', size: 40 }], 2.4, 0.3), ROOM.x1 - 0.02, 2.25, ROOM.z1 - 2.9, FACE.west);
-  place(sign([{ text: 'TILL', size: 60 }, { text: 'COINS COMING SOON', size: 30, color: '#c8b890' }], 1.2, 0.5), ROOM.x0 + 0.02, 1.55, tz, FACE.east);
+  place(sign([{ text: 'TILL', size: 60 }, { text: 'COINS COMING SOON', size: 30, color: '#c8b890' }], 1.6, 0.5, { draw: (x, w, h) => { drawCoinIcon(x, 80, h / 2 - 18, 34); drawCoinIcon(x, w - 80, h / 2 - 18, 34); } }), ROOM.x0 + 0.02, 1.55, tz, FACE.east);
+  // the coin (Shady's design): a big one turning on a little iron stand by the till, and stacks of small ones
+  const coinStand = { x: ROOM.x0 + 0.4, z: tz - 0.75 };
+  put(new THREE.CylinderGeometry(0.07, 0.09, 0.03, 10), MAT.iron, coinStand.x, 0.685, coinStand.z);
+  put(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 6), MAT.iron, coinStand.x, 0.78, coinStand.z);
+  const coinSpots = [[0, 0, 9], [0.11, 0.07, 6], [-0.05, 0.13, 4], [0.1, -0.1, 1]];
+  let bigCoin = null;
+  makeCoin(0.14).then((c) => {
+    if (!c) return;
+    c.position.set(coinStand.x, 1.01, coinStand.z); group.add(c); bigCoin = c;
+    for (const [dx, dz, n] of coinSpots) for (let k = 0; k < n; k++) {   // stacks on the counter, a bit untidy
+      const s = c.clone(); s.scale.setScalar(0.045); s.rotation.set(-Math.PI / 2, 0, k * 1.3);
+      s.position.set(ROOM.x0 + 0.42 + dx + Math.sin(k * 2.1) * 0.003, 0.67 + 0.0045 + k * 0.0088, tz + 0.95 + dz + Math.cos(k * 1.7) * 0.003);
+      group.add(s);
+    }
+  });
   for (const zz of [ROOM.z0 + 1.6, ROOM.z1 - 0.9]) { torch(ROOM.x0 + 0.02, 2.4, zz, FACE.east); torch(ROOM.x1 - 0.02, 2.4, zz, FACE.west); }
   plant(ROOM.x0 + 0.55, ROOM.z0 + 0.55, 1.1, 31); plant(ROOM.x1 - 0.55, ROOM.z0 + 0.55, 1.1, 37);
   crate(ROOM.x1 - 0.5, ROOM.z1 - 0.65, 0.6);
@@ -148,6 +166,7 @@ export function buildStore(G, ctx) {
   let t = 0, worn = -1;
   function step(dt) {
     t += dt;
+    if (bigCoin) { bigCoin.rotation.y += dt * 1.2; bigCoin.position.y = 1.01 + Math.sin(t * 2) * 0.01; }
     if (worn !== G.myCosmetics) { worn = G.myCosmetics; for (const s of stands) drawCard(s); }   // (changed elsewhere: ?wear=)
     for (const st of stands) {
       st.cool -= dt; st.down = Math.max(0, st.down - dt);

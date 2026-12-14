@@ -375,6 +375,10 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   const seen = await run.evaluate((nr) => { const m = window.__proto.baboon.debug.remoteMonsters.get(nr); const p = window.__net.remotes.players.get(nr); return { monster: !!m && m.root.visible, apeHidden: !p.rig?.visible || !p.group.visible || p.ape?.rig?.visible === false }; }, gb.me);
   console.log('  runner sees the baboon', seen);
   ok(seen.monster, 'the runner sees a baboon where the other player is');
+  // the scanner: the runner's points at the player Bonegrin; Bonegrin's own can't be picked up
+  const scan = await run.evaluate((nr) => { const s = window.__proto.baboon.scanner; return { target: s.target() === window.__proto.baboon.debug.remoteMonsters.get(nr), charges: s.state.charges }; }, gb.me);
+  const babScan = await bab.evaluate(() => { const s = window.__proto.baboon.scanner, h = window.__proto.hands[1], had = h.source; h.source = h.source ?? { handedness: 'right' }; s.prop.getWorldPosition(h.pos); const got = s.grab(h); h.source = had; return got; });
+  ok(scan.target && scan.charges === 3 && !babScan, 'the runner\'s scanner finds the player Bonegrin (3 scans); Bonegrin can\'t take one');
   // the baboon picks the runner up by the head: the runner hangs from its hand (on both screens); let go: dropped
   await bab.evaluate(() => { window.__proto.hands.forEach((h, i) => { h.handedness = i ? 'right' : 'left'; h.source = h.source || { handedness: h.handedness }; }); });
   const grabPart = (nr, side, part) => bab.evaluate(([nr, side, part]) => {

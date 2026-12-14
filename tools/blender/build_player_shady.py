@@ -21,7 +21,7 @@ game rigs it the same way. His model (torso, long arms, big round head, light fa
     distances (blue coat, tan skin), our big amber eyes and our three-spike tuft.
 The head's measurements the game needs (mouth slit height, neck blend, cheek edge) go in the .json.
 """
-import bpy, bmesh, sys, os, json, math, copy
+import bpy, bmesh, sys, os, re, json, math, copy
 import numpy as np
 from mathutils import Vector, Matrix
 from scipy.spatial import cKDTree
@@ -111,17 +111,66 @@ def load_his(pose=None, keep_groups=False):
     # his left is now at -x, as ours (s = -1)
     joints = {s: dict(shoulder=J[f'shoulder_{side}'], elbow=J[f'elbow_{side}'], wrist=J[f'wrist_{side}'])
               for s, side in ((-1, 'L'), (1, 'R'))}
-    if not keep_groups: body.vertex_groups.clear()
     # weld the copies glTF made along his texture seams (each seam is otherwise an open edge)
     bm = bmesh.new(); bm.from_mesh(body.data); n0 = len(bm.verts)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
     bm.to_mesh(body.data); bm.free()
     log('welded', n0, '->', len(body.data.vertices), 'verts')
     smooth_his(body)
+    joints = shape_his(body, joints)
+    if not keep_groups: body.vertex_groups.clear()
     body.name = body.data.name = 'SM_Shady'
     return body, joints
 
-SMOOTH_IT = int(os.environ.get('SMOOTH_IT', 30))   # Taubin passes over his skin (0: his surface as modelled)
+SLIM = float(os.environ.get('SLIM', 0.88))     # torso width/depth and arm thickness (Shady, Dec 13: "a little more skinnier")
+NECK_DROP = float(os.environ.get('NECK_DROP', 0.05))   # the body sits this much lower under the head (Shady: "the chin is touching the chest")
+def vsmooth(t):
+    t = np.clip(t, 0.0, 1.0); return t * t * (3 - 2 * t)
+ARM_GROUP = re.compile(r'^[LR]_(Upperarm|Forearm|Elbow|Hand|Pinky|Ring|Mid|Index|Thumb)')
+def shape_his(ob, joints):
+    """Slimmer and a longer neck, keeping his head as modelled: the torso narrows to SLIM about its middle line
+    (fading out over the neck, so the cut at NECK_Z still meets the head's ring), each arm thins to SLIM about its
+    own bone line and moves in with the shoulder, and everything below the neck drops NECK_DROP (the neck
+    stretches). Arm-ness per vertex comes from his own skin weights. Returns the joints, moved the same way."""
+    me = ob.data
+    P = np.array([v.co[:] for v in me.vertices]); n = len(P)
+    W = {-1: np.zeros(n), 1: np.zeros(n)}
+    names = {g.index: g.name for g in ob.vertex_groups}
+    for v in me.vertices:
+        for g in v.groups:
+            nm = names[g.group]
+            if ARM_GROUP.match(nm): W[-1 if nm[0] == 'L' else 1][v.index] += g.weight   # his left is our -x
+    a_all = np.clip(W[-1] + W[1], 0, 1)
+    x, y, z = P.T
+    core = (np.abs(x) < 0.1) & (z > 0.12) & (z < NECK_Z - 0.06) & (a_all < 0.05)
+    cy = float((y[core].min() + y[core].max()) / 2)
+    def torso(Q):   # narrower about x = 0, y = cy; none over the neck
+        f = 1 - (1 - SLIM) * (1 - vsmooth((Q[..., 2] - (NECK_Z - 0.08)) / 0.06))
+        R = Q.copy(); R[..., 0] = Q[..., 0] * f; R[..., 1] = cy + (Q[..., 1] - cy) * f
+        return R
+    out = torso(P)
+    new_j = {}
+    for s in (-1, 1):
+        J = joints[s]; sh, el, wr = J['shoulder'], J['elbow'], J['wrist']
+        d_sh = torso(sh) - sh
+        pts = [sh, el, wr, wr + 0.6 * (wr - el)]
+        best = np.full(n, np.inf); C = np.zeros_like(P)
+        for A, B in zip(pts[:-1], pts[1:]):
+            AB = B - A; t = np.clip(((P - A) @ AB) / (AB @ AB), 0, 1); Cs = A + t[:, None] * AB
+            d = np.linalg.norm(P - Cs, axis=1); m = d < best; best[m] = d[m]; C[m] = Cs[m]
+        arm = C + (P - C) * SLIM + d_sh
+        a = np.clip(W[s], 0, 1)[:, None]
+        out = out * (1 - a) + arm * a
+        new_j[s] = {k: v + d_sh for k, v in J.items()}
+    drop = NECK_DROP * (1 - vsmooth((out[:, 2] - (NECK_Z - 0.065)) / 0.06))
+    out[:, 2] -= drop
+    for s in (-1, 1):
+        for k in new_j[s]: new_j[s][k] = new_j[s][k] - np.array([0, 0, NECK_DROP])
+    me.vertices.foreach_set('co', out.astype(np.float32).ravel()); me.update()
+    log('shape: slim', SLIM, 'torso middle y', round(cy, 3), 'shoulders in', round(float(abs(torso(joints[1]['shoulder'])[0] - joints[1]['shoulder'][0])) * 100, 1), 'cm, body down', NECK_DROP)
+    return new_j
+
+SMOOTH_IT = int(os.environ.get('SMOOTH_IT', 45))   # Taubin passes over his skin (0: his surface as modelled)
 def smooth_his(ob):
     """Shady (Dec 12): "flatten the surface of our player so there is no bumps": his model's clay lumps are
     smoothed out (Taubin smoothing: a shrink step and an inflate step each pass, so it keeps its size). His
@@ -134,10 +183,11 @@ def smooth_his(ob):
     x, y, z = P.T
     def box(cx, hx, cz, hz, ymin):   # 1 outside, 0 inside a feature, over 2 cm
         d = np.maximum(np.maximum(np.abs(x - cx) - hx, np.abs(z - cz) - hz), ymin - y)
-        return np.clip(d / 0.02, 0, 1)
-    w = np.minimum.reduce([box(0, 0.075, SLIT_Z + 0.002, 0.03, 0.10),     # the smile and lips
-                           box(0, 0.05, 0.645, 0.03, 0.14),               # the nose
-                           box(-0.073, 0.04, 0.703, 0.04, 0.09), box(0.073, 0.04, 0.703, 0.04, 0.09)])   # the eyes
+        return np.clip(d / 0.012, 0, 1)
+    # (tight round each feature since Dec 13, Shady: "smoothen it out": the rest of his face is smoothed too)
+    w = np.minimum.reduce([box(0, 0.068, SLIT_Z + 0.002, 0.016, 0.10),    # the smile and lips
+                           box(0, 0.04, 0.645, 0.022, 0.14),              # the nose
+                           box(-0.073, 0.03, 0.703, 0.03, 0.09), box(0.073, 0.03, 0.703, 0.03, 0.09)])   # the eyes
     w = w * w * (3 - 2 * w)
     deg = np.bincount(E.ravel(), minlength=n).astype(float)
     open_v = np.zeros(n, bool)   # his small holes' rims stay put (so they still close cleanly)
@@ -545,6 +595,12 @@ def fit_hands(his, J, ape, tris=3200):
         h = BP.part(ape, hn, origin - 0.2, origin + 0.2, 0.0022, tris, f'SM_ApePlayer_hand_{side}')
         h.data.transform(T)
         hands[side] = h
+        if HIS:   # his hands are all coat (Shady, Dec 13: "make it the same"): no skin-coloured palms or fingers
+            ca = h.data.color_attributes.get('Col')
+            if ca is not None:
+                c = np.zeros(len(ca.data) * 4, np.float32); ca.data.foreach_get('color', c); c = c.reshape(-1, 4)
+                c[:, 1] = 0.0; c[:, 2] = 0.0
+                ca.data.foreach_set('color', c.ravel())
         # where the hand's fur cuff ends up the arm, and how thick his forearm is there
         hv = np.array([v.co[:] for v in h.data.vertices]); q = hv - H_['wrist']; along = q @ his_d
         cuff = hv[along < 0.01]; rad = np.linalg.norm((cuff - H_['wrist']) - np.outer((cuff - H_['wrist']) @ his_d, his_d), axis=1)
