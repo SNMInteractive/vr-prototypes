@@ -46,7 +46,10 @@ FLOOR_FADE = 0.75            # the floor's back drops this much less than the bo
 NECK_Z = 0.535               # head / body cut, just under his chin
 EYE_R = 0.036                # our eyeballs, at his eyes
 HAND_S = 1.35                # our hands, bigger to suit his thick arms (scaled about the wrist)
-WRIST_CUT = -0.02            # his arm ends 2 cm up from his wrist joint (its thinnest), inside our hand's cuff
+# Shady (Dec 14, "fix the wrists"): no furry cuff ring; the forearm narrows into a slim wrist that widens into the hand
+ape_sdf.WRIST_TAPER = (0.05, 0.024, 0.13, 0.024)   # only a thin neck from the palm, hidden inside the forearm's end
+WRIST_SLIM_R = 0.038         # his forearm narrows to this at its end, just inside the back of our hand
+WRIST_CUT = 0.022            # his arm ends 2.2 cm past his wrist joint, inside the back of our hand
 
 def log(*a): print('[shady]', *a, flush=True)
 
@@ -123,6 +126,7 @@ def load_his(pose=None, keep_groups=False):
     return body, joints
 
 SLIM = float(os.environ.get('SLIM', 0.88))     # torso width/depth and arm thickness (Shady, Dec 13: "a little more skinnier")
+BODY_S = float(os.environ.get('BODY_S', 0.88))   # the torso's size (Shady, Dec 14: "make the size of the model like the size of the model in the picture")
 NECK_DROP = float(os.environ.get('NECK_DROP', 0.05))   # the body sits this much lower under the head (Shady: "the chin is touching the chest")
 def vsmooth(t):
     t = np.clip(t, 0.0, 1.0); return t * t * (3 - 2 * t)
@@ -144,9 +148,11 @@ def shape_his(ob, joints):
     x, y, z = P.T
     core = (np.abs(x) < 0.1) & (z > 0.12) & (z < NECK_Z - 0.06) & (a_all < 0.05)
     cy = float((y[core].min() + y[core].max()) / 2)
-    def torso(Q):   # narrower about x = 0, y = cy; none over the neck
-        f = 1 - (1 - SLIM) * (1 - vsmooth((Q[..., 2] - (NECK_Z - 0.08)) / 0.06))
+    def torso(Q):   # narrower about x = 0, y = cy, and smaller towards the neck; none over the neck
+        u = 1 - vsmooth((Q[..., 2] - (NECK_Z - 0.08)) / 0.06)
+        f = 1 - (1 - SLIM * BODY_S) * u
         R = Q.copy(); R[..., 0] = Q[..., 0] * f; R[..., 1] = cy + (Q[..., 1] - cy) * f
+        R[..., 2] = Q[..., 2] + (NECK_Z - 0.05 - Q[..., 2]) * (1 - BODY_S) * u
         return R
     out = torso(P)
     new_j = {}
@@ -170,7 +176,7 @@ def shape_his(ob, joints):
     log('shape: slim', SLIM, 'torso middle y', round(cy, 3), 'shoulders in', round(float(abs(torso(joints[1]['shoulder'])[0] - joints[1]['shoulder'][0])) * 100, 1), 'cm, body down', NECK_DROP)
     return new_j
 
-SMOOTH_IT = int(os.environ.get('SMOOTH_IT', 45))   # Taubin passes over his skin (0: his surface as modelled)
+SMOOTH_IT = int(os.environ.get('SMOOTH_IT', 70))   # Taubin passes over his skin (0: his surface as modelled)
 def smooth_his(ob):
     """Shady (Dec 12): "flatten the surface of our player so there is no bumps": his model's clay lumps are
     smoothed out (Taubin smoothing: a shrink step and an inflate step each pass, so it keeps its size). His
@@ -609,16 +615,17 @@ def fit_hands(his, J, ape, tris=3200):
         log(side, 'cuff reaches', round(float(along.min()), 3), 'up the arm, radius', round(float(np.percentile(rad, 90)), 3),
             '| his forearm radius at the wrist', round(float(np.percentile(rr[rr < 0.1], 90)), 3))
         # taper his forearm's last 12 cm so its end fits inside the cuff
-        rad_all = np.linalg.norm(q - np.outer(along, his_d), axis=1); near = (along > -0.03) & (along < 0.0)
-        cuff_r = float(np.percentile(rad_all[near], 20)) if near.any() else 0.055
+        rad_all = np.linalg.norm(q - np.outer(along, his_d), axis=1); near = np.abs(along - WRIST_CUT) < 0.006
+        cuff_r = float(np.percentile(rad_all[near], 50)) if near.any() else 0.045
         me = his.data
         Q = np.array([v.co[:] for v in me.vertices]); q = Q - H_['wrist']; a = q @ his_d
         radial = q - np.outer(a, his_d); r = np.linalg.norm(radial, axis=1)
         end = (np.abs(a - WRIST_CUT) < 0.008) & (r < 0.12)
         r_end = float(np.percentile(r[end], 90))
-        want = min(1.0, 0.95 * cuff_r / r_end)
-        t = np.clip((a + 0.12) / (0.12 + WRIST_CUT), 0, 1); t = t * t * (3 - 2 * t)
-        f = np.where((a > -0.12) & (r < 0.15), 1 - t * (1 - want), 1.0)
+        # (the forearm's end sits 1.5 mm proud of the wrist cone, so it reads as the arm narrowing into the hand)
+        want = min(1.0, WRIST_SLIM_R / r_end)
+        t = np.clip((a + 0.16) / (0.16 + WRIST_CUT), 0, 1); t = t * t * (3 - 2 * t)
+        f = np.where((a > -0.16) & (r < 0.15), 1 - t * (1 - want), 1.0)
         Q = H_['wrist'] + np.outer(a, his_d) + radial * f[:, None]
         me.vertices.foreach_set('co', Q.ravel().astype(np.float32)); me.update()
         log(side, 'cuff radius', round(cuff_r, 3), 'his arm end', round(r_end, 3), '-> x', round(want, 2))
@@ -849,8 +856,9 @@ def main():
                                              'x': y(list(arms[s]['grip'][1][:, 0])), 'y': y(list(arms[s]['grip'][1][:, 1])),
                                              'z': y(list(arms[s]['grip'][1][:, 2]))} for s in (-1, 1)},
         'shoulders': {('L' if s < 0 else 'R'): y(list(arms[s]['shoulder'])) for s in (-1, 1)},
-        'watch': {'y': 0.105 * HAND_S, 'surface_x': BP.wrist_surface(ref, names, 1, 0.105) * HAND_S, 'axis_x': 0.029 * HAND_S},
-        'hud': {'y': 0.125 * HAND_S, 'surface_x': BP.wrist_surface(ref, names, -1, 0.125) * HAND_S},
+        # (on his forearm's slim end, which is over our thin wrist: WRIST_SLIM_R about the wrist's line)
+        'watch': {'y': 0.105 * HAND_S, 'surface_x': max(BP.wrist_surface(ref, names, 1, 0.105) * HAND_S, 0.029 * HAND_S + WRIST_SLIM_R + 0.004), 'axis_x': 0.029 * HAND_S},
+        'hud': {'y': 0.125 * HAND_S, 'surface_x': min(BP.wrist_surface(ref, names, -1, 0.125) * HAND_S, -(0.029 * HAND_S + WRIST_SLIM_R + 0.009))},
         # the head, in the head frame (origin between the eyes, y up, z back), for the game's mouth and neck
         'head': {
             'slitY': SLIT_Z - eye_z,
