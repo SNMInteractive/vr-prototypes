@@ -113,6 +113,26 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation(1);
+// Frame rate (Shady, Dec 14): three.js re-sends a skinned mesh's bones (a texture upload) on every
+// render call, and a frame has several (each mirror picture, then the eyes). Each dummy part is a skinned
+// mesh of its own (60 in the playground), so that was ~180 uploads a frame. Now a skeleton is worked out
+// once per frame (SKIN_TICK, counted in the loop), and its texture is only sent when a bone has moved.
+let SKIN_TICK = 0;
+{
+  const off = new THREE.Matrix4(), id = new THREE.Matrix4();
+  THREE.Skeleton.prototype.update = function () {
+    if (this._tick === SKIN_TICK) return;
+    this._tick = SKIN_TICK;
+    const { bones, boneInverses, boneMatrices: out } = this;
+    let moved = false;
+    for (let i = 0; i < bones.length; i++) {
+      off.multiplyMatrices(bones[i] ? bones[i].matrixWorld : id, boneInverses[i]);
+      const e = off.elements, o = i * 16;
+      for (let k = 0; k < 16; k++) { const v = Math.fround(e[k]); if (out[o + k] !== v) { out[o + k] = v; moved = true; } }
+    }
+    if (moved && this.boneTexture !== null) this.boneTexture.needsUpdate = true;
+  };
+}
 document.body.appendChild(renderer.domElement);
 // Reflections for the shiny materials (the wet gore, the baboon's skin): a small dim night room with a
 // moon and a warm lamp, prefiltered once. It gives glossy things highlights to catch without lighting the
@@ -5654,7 +5674,7 @@ const G = {
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
-  makeMirror, makeMapButton, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
+  prewarm: (o) => prewarmShaders(o), makeMirror, makeMapButton, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } }, COSMETICS, dressApe,
@@ -5838,6 +5858,7 @@ renderer.setAnimationLoop(() => {
   if (currentMap === 'baboon') baboonGame?.afterNet(dt);   // held apes sit in the baboon's hand
   stepLodged(lodged, dt);
   for (const b of bodies) if (b.rag) applyStretch(b);
+  SKIN_TICK++;   // (bones are posed for this frame now)
   renderMirrors();
   renderer.render(scene, camera);
 });
