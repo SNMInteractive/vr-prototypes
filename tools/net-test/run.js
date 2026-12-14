@@ -409,6 +409,17 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   const scan = await run.evaluate((nr) => { const s = window.__proto.baboon.scanner; return { target: s.target() === window.__proto.baboon.debug.remoteMonsters.get(nr), charges: s.state.charges }; }, gb.me);
   const babScan = await bab.evaluate(() => { const s = window.__proto.baboon.scanner, h = window.__proto.hands[1], had = h.source; h.source = h.source ?? { handedness: 'right' }; s.prop.getWorldPosition(h.pos); const got = s.grab(h); h.source = had; return got; });
   ok(scan.target && scan.charges === 3 && !babScan, 'the runner\'s scanner finds the player Bonegrin (3 scans); Bonegrin can\'t take one');
+  // the runner takes the table's scanner: a new one comes up in the dock, Bonegrin sees it in the runner's hand,
+  // and where it lies once the runner lets go
+  const scTook = await run.evaluate(() => { const s = window.__proto.baboon.scanner, h = window.__proto.hands[1];
+    h.source = { handedness: 'right', gamepad: { buttons: [{ value: 0 }] } }; h.handedness = 'right';
+    s.dockProp.getWorldPosition(h.pos); h.pos.y += 0.05; return s.grab(h) && !s.dockProp.visible && s.poseCode() > 2000; });
+  const scInHand = await bab.waitForFunction((nr) => { const r = window.__proto.baboon.scanner.remote.get(nr), p = window.__net.remotes.players.get(nr);
+    return r?.held?.visible && p?.hands && r.held.position.distanceTo(p.hands.R) < 0.05; }, gr.me, { timeout: 60000 }).then(() => true, () => false);
+  const scDock = await run.waitForFunction(() => window.__proto.baboon.scanner.dockProp.visible, null, { timeout: 30000 }).then(() => true, () => false);
+  await run.evaluate(() => { window.__proto.hands[1].source = null; });   // (the controller goes: the hand lets go)
+  const scLying = await bab.waitForFunction((nr) => { const r = window.__proto.baboon.scanner.remote.get(nr); return r?.lying && !r.held?.visible; }, gr.me, { timeout: 60000 }).then(() => true, () => false);
+  ok(scTook && scInHand && scDock && scLying, `scanner seen by others: taken ${scTook}, in the runner's hand for Bonegrin ${scInHand}, a new one in the dock ${scDock}, lying where dropped ${scLying}`);
   // the baboon picks the runner up by the head: the runner hangs from its hand (on both screens); let go: dropped
   await bab.evaluate(() => { window.__proto.hands.forEach((h, i) => { h.handedness = i ? 'right' : 'left'; h.source = h.source || { handedness: h.handedness }; }); });
   const grabPart = (nr, side, part) => bab.evaluate(([nr, side, part]) => {
