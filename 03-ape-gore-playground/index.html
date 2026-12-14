@@ -801,6 +801,23 @@ function handWorld(hand, out) {
 const HAND_PT_R = { palm: 0.026, knuckle: 0.016, tip: 0.012 };   // m, the hand's thickness round each point
 const handPts = { L: [], R: [] };   // { p (grip-local), r }
 const _ko = new THREE.Vector3(), _koQ = new THREE.Quaternion(), _kp = new THREE.Vector3(), _kt = new THREE.Vector3(), _kpush = new THREE.Vector3(), _gInv = new THREE.Matrix4(), _gM = new THREE.Matrix4(), _kOne = new THREE.Vector3(1, 1, 1);
+// The tip of the index finger you see (Shady's model: past the last joint by about that segment's length,
+// as sampleHandPoints takes it), or the procedural hand's tip. Pokes (room-code keys, mode picker) use it:
+// the hidden procedural finger is shorter, so a poke used to need the visible finger pushed deep into a key.
+const _itA = new THREE.Vector3(), _itB = new THREE.Vector3();
+function indexTip(h, out) {
+  const S = h.handedness === 'left' ? 'L' : h.handedness === 'right' ? 'R' : null;
+  const side = PLAYER_APE && !playerForm && S && h.source ? PLAYER_APE.sides[S] : null;
+  const f = side?.fingers?.index;
+  if (f?.length >= 3) {
+    f[2].bone.getWorldPosition(_itA); f[1].bone.getWorldPosition(_itB);
+    return out.subVectors(_itA, _itB).multiplyScalar(0.85).add(_itA);
+  }
+  const t = h.apeHand?.index?.tip;
+  if (!t) return null;
+  t.updateWorldMatrix(true, false);
+  return t.getWorldPosition(out);
+}
 function sampleHandPoints() {   // after the ape is posed: where the hand's parts are, relative to the grip
   if (!PLAYER_APE || playerForm) return;
   for (const h of hands) {
@@ -5583,7 +5600,7 @@ function stepModePickers(dt) {
       pk.deck.worldToLocal(_pkp.copy(h.pos));
       let hit = null;
       // the palm (grip) or the index fingertip down on a tile or GO, from a little above it to into the deck
-      for (const q of [_pkp, h.apeHand?.index?.tip ? pk.deck.worldToLocal(h.apeHand.index.tip.getWorldPosition(_pkt)) : null]) {
+      for (const q of [_pkp, indexTip(h, _pkt) ? pk.deck.worldToLocal(_pkt) : null]) {
         if (!q || hit || q.y < -0.06 || q.y > 0.13) continue;
         for (const t of pk.tiles) if (Math.abs(q.x - t.mesh.position.x) < 0.17 && Math.abs(q.z - t.mesh.position.z) < 0.17) hit = t;
         if (Math.hypot(q.x - pk.go.x, q.z - pk.go.z) < 0.15) hit = pk.go;
@@ -5674,7 +5691,7 @@ const G = {
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
-  prewarm: (o) => prewarmShaders(o), makeMirror, makeMapButton, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
+  prewarm: (o) => prewarmShaders(o), makeMirror, makeMapButton, indexTip, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } }, COSMETICS, dressApe,
@@ -5746,6 +5763,10 @@ function applyMap(name, game) {
   hemi.color.setHex(envNow.hemiColors[0]); hemi.groundColor.setHex(envNow.hemiColors[1]);
   applySettings();
   NET.map = name;
+  // Shady (Dec 14): "every time you go into the gore map the dummies reset". Coming in, you start with fresh
+  // dummies, and once you're in the room you reset them for everyone there too (net.js onJoined), instead
+  // of taking the room's torn ones. (Joining another room by code on the same map still takes its state.)
+  NET.freshOnJoin = name === 'playground';
   NET.setMap?.(name);   // the online rooms of that map
   teleport(spawnPoint, spawnYaw);
 }
