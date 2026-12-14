@@ -23,7 +23,12 @@ const UP = V(0, 1, 0);
 const HOME = { L: V(0.19, 0, 0.2), R: V(-0.19, 0, 0.2), l: V(0.09, 0, -0.05), r: V(-0.09, 0, -0.05) };
 // the legs are rigid from the hip: this is the point of each that stands on the ground
 const FOOT = { l: V(0.09, 0.0, -0.03), r: V(-0.09, 0.0, -0.03) };
-const WRIST_UP = 0.085;   // model units: wrist height above a planted hand (the long claws reach down to the ground)
+// Bonegrin's hands are smaller and thinner than the model's (Shady, Dec 14: "make bonegrins hands a bit smaller
+// and thinner so when the player is bone grin you can easily grab a player hands and cut it cuz big hands
+// cause you to rip the whole body"): palm and fingers HAND_LEN as long, HAND_W as wide and thick. The model's
+// hand reached 75 cm from wrist to claw tip, as big as an ape's whole body.
+export const HAND_LEN = 0.6, HAND_W = 0.5;
+const WRIST_UP = 0.085 * HAND_LEN;   // model units: wrist height above a planted hand (the claws reach down to the ground)
 // The chase: a knuckle gallop on a clock (Shady: "make the monster chase animation better"). Each stride
 // the left hand slams down, then the right, the body vaults over them, both feet tap down under it and
 // push, and it flies a moment with its claws reaching for the next landing.
@@ -160,7 +165,18 @@ export function createBaboon(kit, opts = {}) {
     th.addScaledVector(f, -th.dot(f)).normalize();
     const Y = f.clone().negate(), Z = th.clone().negate(), X = new THREE.Vector3().crossVectors(Y, Z);
     A.restFrameQi = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z)).invert();
-    A.palmLen = R(A.mid).p.distanceTo(hp);
+    A.palmLen = R(A.mid).p.distanceTo(hp) * HAND_LEN;
+    // smaller and thinner (HAND_LEN, HAND_W): a stretch along the hand's length and across it, in the hand
+    // bone's own frame (its axes don't line up with the hand), applied after its position and turn every time
+    // three.js rebuilds its matrix. The fingers are its children, so they shrink with it.
+    const d = f.clone().applyQuaternion(R(A.ha).q.clone().invert()).normalize();
+    const k = HAND_LEN - HAND_W, shape = new THREE.Matrix4().set(
+      HAND_W + k * d.x * d.x, k * d.x * d.y, k * d.x * d.z, 0,
+      k * d.y * d.x, HAND_W + k * d.y * d.y, k * d.y * d.z, 0,
+      k * d.z * d.x, k * d.z * d.y, HAND_W + k * d.z * d.z, 0,
+      0, 0, 0, 1);
+    A.ha.updateMatrix = function () { this.matrix.compose(this.position, this.quaternion, this.scale).multiply(shape); this.matrixWorldNeedsUpdate = true; };
+    A.ha.updateMatrix();
     const palmN = s === 'R' ? X.clone().negate() : X.clone();   // the back of a right hand is +X in grip space
     A.fingers = [];
     for (const [fn, [key, angs]] of Object.entries(FINGERS)) for (let i = 1; i <= 3; i++) {

@@ -15,14 +15,25 @@
 // The room's master client keeps the clock and the rules and sends the state to everyone; the baboon's
 // own game decides when its grab catches someone and tells everyone (net/net.js carries the messages).
 import * as THREE from 'three';
-import { loadBaboonKit, createBaboon, BABOON_EYE_HEIGHT } from './monster.js';
+import { loadBaboonKit, createBaboon, BABOON_EYE_HEIGHT, HAND_LEN } from './monster.js';
 import { buildBaboonMap } from './map.js';
 import { createScanner } from './scanner.js';
 import { COATS } from '../net/remote-apes.js';
 
 const ROUND_TIME = 180, SPIN_TIME = 7, WAIT_TIME = 5, END_TIME = 7;   // s
 const BABOON_SCALE_PLAYER = 1.6;   // the baboon player's hands and eyes are this much bigger (long arms, a giant)
-const KILL_REACH = 0.3;            // m from the baboon's hand to a part of an ape
+// What Bonegrin's hand takes hold of: the part of an ape whose surface is nearest its palm, within GRAB.reach.
+// Each part is a ball or a capsule round where its client says it is (m, about the ape's size). Arms win a
+// near tie (GRAB.armWin), so a hand against the belly is still a hand. Shady (Dec 14): "you can easily grab a
+// player hands and cut it cuz big hands cause you to rip the whole body killing the player instanly": the
+// body used to win from 48 cm away (30 cm reach + an 18 cm head start), over a hand 10 cm from the palm.
+const GRAB = {
+  reach: 0.13, armWin: 0.05,
+  head: 0.11,                                   // ball round the head
+  body: { top: 0.17, bottom: 0.64, r: 0.14 },   // capsule below the head
+  hand: 0.07, fore: 0.05, foreLen: 0.24,        // ball round the hand, then the forearm toward the shoulder
+  shoulder: [0.14, -0.22, 0.08],                // a shoulder in the head's frame, turned with its yaw (out to the side, down, back)
+};
 // speeds in m/s: a little slower since Shady's playtest (were chase 4.6, walk 1.5, search 2.4)
 const AI = { chaseSpeed: 4.0, walkSpeed: 1.35, searchSpeed: 2.15, reach: 1.5, hitReach: 2.0, attackTime: 0.65, radius: 0.5, roarTime: 0.9 };
 // The computer Bonegrin's detect zone (Shady: "make him have a detect zone cuz instantly after you go out of
@@ -703,24 +714,7 @@ export async function createBaboonGame(G) {
     if (active && scanner.grab(h)) return true;
     if (!active || !iAmBaboon || game.ph !== 'round') return false;
     if (takeBall(h)) return true;
-    const r = roster();
-    if (!r) return false;
-    let best = null, bestD = KILL_REACH;
-    const _pp = _v2;
-    for (const nr of r.players) {
-      if (nr === myNr() || game.dead.has(nr)) continue;
-      const p = G.NET.remote?.(nr);
-      if (!p || !p.group.visible) continue;
-      if (map.inSafe(p.head.getWorldPosition(_v).x, _v.z)) continue;   // safe in the safe zone
-      const gone = lost.get(nr) || {};
-      for (const [part, dy, bonus] of [['head', 0, 0], ['body', -0.35, 0.18], ['body', -0.6, 0.18], ['L', 0, 0], ['R', 0, 0]]) {
-        if (gone[part] || !partAt(p, part, _pp)) continue;
-        _pp.y += dy + (part === 'body' ? 0.35 : 0);
-        _pp.add(p.group.position);
-        const d = _pp.distanceTo(h.pos) - bonus;
-        if (d < bestD) { bestD = d; best = { nr, part }; }
-      }
-    }
+    const best = pickPart(h.pos);
     if (!best) return false;
     const hs = handSide(h);
     h.holdingApe = best;
@@ -732,9 +726,42 @@ export async function createBaboonGame(G) {
     G.NET.sendGame?.({ k: 'hold', v: best.nr, part: best.part, hs, by: myNr() });
     G.pulse(h, 0.7, 70);
     G.playSound('squish', h.pos, 0.6);
-    if (H.parts.M && best.part !== 'head') say(`YOU GRABBED ${wheelLabel(best.nr)}`, 'PULL YOUR HEAD BACK', 2.5, '#ff8060');
-    else if (!H.parts[hs === 'L' ? 'R' : 'L']) say(`YOU GRABBED ${wheelLabel(best.nr)}`, 'GRAB WITH YOUR OTHER HAND AND PULL', 2.5, '#ff8060');
+    const what = `YOU GRABBED ${wheelLabel(best.nr)}'S ${best.part === 'head' ? 'HEAD' : best.part === 'body' ? 'BODY' : 'ARM'}`;
+    if (H.parts.M && best.part !== 'head') say(what, 'PULL YOUR HEAD BACK', 2.5, '#ff8060');
+    else if (!H.parts[hs === 'L' ? 'R' : 'L']) say(what, best.part === 'L' || best.part === 'R' ? 'HOLD ITS BODY WITH YOUR OTHER HAND AND PULL' : 'GRAB WITH YOUR OTHER HAND AND PULL', 2.5, '#ff8060');
     return true;
+  }
+  // which ape and which part a hand at `at` takes hold of (see GRAB), or null
+  const _gp = new THREE.Vector3(), _ga = new THREE.Vector3(), _gb = new THREE.Vector3(), _gs = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+  function segDist(at, a, b) {   // from a point to the segment a-b
+    _gs.subVectors(b, a);
+    const t = THREE.MathUtils.clamp(_gp.subVectors(at, a).dot(_gs) / Math.max(1e-9, _gs.lengthSq()), 0, 1);
+    return _gp.copy(a).addScaledVector(_gs, t).distanceTo(at);
+  }
+  function pickPart(at) {
+    const r = roster();
+    if (!r) return null;
+    let best = null, bestD = GRAB.reach;
+    for (const nr of r.players) {
+      if (nr === myNr() || game.dead.has(nr)) continue;
+      const p = G.NET.remote?.(nr);
+      if (!p || !p.group.visible) continue;
+      if (map.inSafe(p.head.getWorldPosition(_v).x, _v.z)) continue;   // safe in the safe zone
+      const gone = lost.get(nr) || {}, head = _v.copy(p.head.position).add(p.group.position);
+      const yaw = headYaw(p.head.quaternion) + Math.PI;   // (headYaw is for dummies, which face +z)
+      const tryPart = (part, d) => { if (d < bestD) { bestD = d; best = { nr, part }; } };
+      if (!gone.head) tryPart('head', head.distanceTo(at) - GRAB.head);
+      if (!gone.body) tryPart('body', segDist(at, _ga.copy(head).setY(head.y - GRAB.body.top), _gb.copy(head).setY(head.y - GRAB.body.bottom)) - GRAB.body.r);
+      for (const S of ['L', 'R']) {
+        if (gone[S] || !p.hands?.[S]) continue;
+        const hand = _v2.copy(p.hands[S]).add(p.group.position);
+        const sh = _ga.set(GRAB.shoulder[0] * (S === 'L' ? -1 : 1), GRAB.shoulder[1], GRAB.shoulder[2]).applyAxisAngle(UP, yaw).add(head);
+        sh.sub(hand);
+        const fore = _gb.copy(hand).addScaledVector(sh, Math.min(1, GRAB.foreLen / Math.max(1e-6, sh.length())));
+        tryPart(S, Math.min(hand.distanceTo(at) - GRAB.hand, segDist(at, hand, fore) - GRAB.fore) - GRAB.armWin);
+      }
+    }
+    return best;
   }
   // you let go of an ape: it flies off with your hand's swing
   function onRelease(h, teleporting = false) {
@@ -1449,7 +1476,7 @@ export async function createBaboonGame(G) {
   const myBall = { state: 'ready', t: 0, hand: null, mesh: new THREE.Mesh(ballGeo, ballMat) };
   // the button: on the back of your left wrist (grip space: +y back along the forearm, -x the back of a left hand)
   const holder = new THREE.Group();
-  holder.position.set(-0.055, 0.12, 0.005);
+  holder.position.set(-0.055, 0.12 * HAND_LEN, 0.005);   // (the wrist: half a palm back from the grip)
   const ringCanvas = document.createElement('canvas'); ringCanvas.width = ringCanvas.height = 128;
   const ringTex = new THREE.CanvasTexture(ringCanvas); ringTex.colorSpace = THREE.SRGBColorSpace;
   const ring = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.14), new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false }));
@@ -1700,6 +1727,6 @@ export async function createBaboonGame(G) {
     map, enter, leave, step, afterNet, onMessage, onGrab, onRelease, scanner, handGrip: scanner.handGrip, torchHand: scanner.torchHand,
     canRip: () => !active || (iAmBaboon && game.ph === 'round'),
     get game() { return game; }, get iAmBaboon() { return iAmBaboon; }, get ai() { return ai; }, get dead() { return myDead; }, get deaths() { return deaths; },
-    debug: { SND, becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, onRelease, stepPull, stepBite, mouthOf, get mouthHead() { return mouthHead; }, holds, lost, stumps, balls, myBall, launchBall, holder, startJump, aiThrow, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
+    debug: { SND, becomeBaboon, setPhase, stepAI, aiKill, makeCorpse, onGrab, pickPart, GRAB, onRelease, stepPull, stepBite, mouthOf, get mouthHead() { return mouthHead; }, holds, lost, stumps, balls, myBall, launchBall, holder, startJump, aiThrow, wheel: disc, spinWheel, get monster() { return myMonster; }, remoteMonsters },
   };
 }

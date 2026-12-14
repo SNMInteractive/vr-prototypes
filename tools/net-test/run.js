@@ -444,6 +444,26 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   await sleep(500);
   const hr2 = await holdState(run, gr.me);
   ok(!hr2.parts && !hr2.carried && !(await gs(run)).iDied, 'let go: the runner drops, alive');
+  // small hands (Shady: "easily grab a player hands"): a palm at an ape's hand takes the arm, not the body,
+  // also with the hand resting against its belly (the body used to win from 48 cm away). The runner's
+  // desktop hands float far off, so for the belly case its left hand is put there for a moment.
+  const handPick = await bab.evaluate((nr) => {
+    const P = window.__proto, g = P.baboon.debug, p = window.__net.remotes.players.get(nr), V = p.head.position.constructor;
+    const head = p.head.getWorldPosition(new V()), belly = head.clone().setY(head.y - 0.4), out = {};
+    for (const S of ['L', 'R']) out[S] = g.pickPart(p.hands[S].clone().add(p.group.position))?.part;   // (an arm: its desktop hands can lie on each other)
+    const keep = p.hands.L.clone(), side = new V(1, 0, 0).applyQuaternion(p.head.quaternion).setY(0).normalize();
+    const onBelly = belly.clone().addScaledVector(side, -0.2);   // its left hand 20 cm from the middle of its belly (6 cm off its side)
+    p.hands.L.copy(onBelly).sub(p.group.position);
+    out.onBelly = g.pickPart(onBelly)?.part;
+    out.in5 = g.pickPart(onBelly.clone().addScaledVector(side, 0.05))?.part;   // 5 cm in from it
+    out.out5 = g.pickPart(onBelly.clone().addScaledVector(side, -0.05))?.part;
+    p.hands.L.copy(keep);
+    out.belly = g.pickPart(belly)?.part; out.head = g.pickPart(head)?.part;
+    return out;
+  }, gr.me);
+  console.log('  hand pick', handPick);
+  ok(/^[LR]$/.test(handPick.L) && /^[LR]$/.test(handPick.R) && handPick.onBelly === 'L' && handPick.in5 === 'L' && handPick.out5 === 'L' && handPick.belly === 'body' && handPick.head === 'head',
+    'Bonegrin\'s palm at an ape\'s hand takes the arm, also with the hand resting on its belly; at the belly the body, at the head the head');
   // hold the head and the left hand, pull: the arm comes off, the runner lives without it
   await grabPart(gr.me, 'R', 'head');
   const gotHand = await grabPart(gr.me, 'L', 'L');
@@ -489,10 +509,17 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   await sleep(500);
   const bit = (await holdState(bab, gr.me)).parts;
   await eyesAtHead(0.45);
-  await sleep(800);
+  // what is in the mouth and the hand, looked at as soon as the head comes off (2.5 s later the round is
+  // over and Bonegrin is an ape again, which spits it out; a busy test machine can take that long to answer)
+  const inMouth = await bab.evaluate(async (nr) => {
+    const g = window.__proto.baboon, t0 = performance.now();
+    while (!g.game.dead.has(nr) && performance.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 30));
+    const m = g.debug.mouthHead;
+    return { head: !!m && m.b.pieces.some((q) => /head/.test(q.name)), body: window.__proto.hands[0].held?.pieces.some((q) => /torso/.test(q.name)), mouth: m ? m.b.pieces.map((q) => q.name).join(' ') : null, ph: g.game.ph, after: Math.round(performance.now() - t0) };
+  }, gr.me);
+  for (let i = 0; i < 30 && (await gs(run)).deaths === deaths0; i++) await sleep(100);
   const kb = await gs(bab), kr = await gs(run);
   const corpses = (p) => p.evaluate(() => window.__proto.bodies.filter((b) => b.ape?.id >= 100000).length);
-  const inMouth = await bab.evaluate(() => { const m = window.__proto.baboon.debug.mouthHead; return { head: !!m && m.b.pieces.some((q) => /head/.test(q.name)), body: window.__proto.hands[0].held?.pieces.some((q) => /torso/.test(q.name)) }; });
   console.log('  after the bite pull', { gotBody, bit, deadOnBaboon: kb.dead, deadOnRunner: kr.dead, runnerDeaths: [deaths0, kr.deaths], inMouth, corpses: [await corpses(bab), await corpses(run)] });
   ok(gotBody && bit?.L === 'body' && bit?.M === 'head' && kb.dead.includes(gr.me) && kr.dead.includes(gr.me) && kr.deaths === deaths0 + 1 && inMouth.head && inMouth.body,
     'a hand on the body and the mouth on the head, pull the head back: the head comes off in Bonegrin\'s mouth, the body stays in its hand, both agree the runner is dead');
