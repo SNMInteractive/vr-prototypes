@@ -626,7 +626,7 @@ export function buildLobby(G) {
   }
 
   return {
-    group, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, setTree, buckets, dip, drawBoard, radio, store,
+    group, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, lights: extraLights, setTree, buckets, dip, drawBoard, radio, store,
     terminal: { pos: new THREE.Vector3(LOBBY.x0 + 0.75, 0, -1.0), yaw: Math.PI / 2 },   // its front faces east, into the room
     env: { background: 0x0c0a08, fog: [10, 48], hemi: 1.15, hemiColors: [0xd8c8b0, 0x3a2a1c], lamp: 30, lampPos: new THREE.Vector3(0, LOBBY.h - 0.9, 0) },
     rooms: { LOBBY, HALL, SIDE, MODE, FOYER, STORE },
