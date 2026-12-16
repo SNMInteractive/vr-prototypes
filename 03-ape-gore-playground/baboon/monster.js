@@ -28,6 +28,12 @@ const FOOT = { l: V(0.09, 0.0, -0.03), r: V(-0.09, 0.0, -0.03) };
 // cause you to rip the whole body"): palm and fingers HAND_LEN as long, HAND_W as wide and thick. The model's
 // hand reached 75 cm from wrist to claw tip, as big as an ape's whole body.
 export const HAND_LEN = 0.6, HAND_W = 0.5;
+// The wrists (Shady, Dec 16: "why are bonegrins wrists like very thin like he is suffering from starvation"):
+// the hand shrink above also halved the wrist, whose skin moves with the hand bone, and the model's own arm
+// already pinched in just before the wrist. Now the arm tapers smoothly from WRIST.from (m along the forearm
+// from the wrist joint, game size) to WRIST.to (m into the palm), from the forearm's thickness there to the
+// shrunk palm's: the narrowest it gets on the way is the palm.
+export const WRIST = { from: -0.36, to: 0.3 };
 const WRIST_UP = 0.085 * HAND_LEN;   // model units: wrist height above a planted hand (the claws reach down to the ground)
 // The chase: a knuckle gallop on a clock (Shady: "make the monster chase animation better"). Each stride
 // the left hand slams down, then the right, the body vaults over them, both feet tap down under it and
@@ -88,8 +94,72 @@ export async function loadBaboonKit(url, envMap = null) {
     o.material.metalness = 0.05;
     if (envMap) { o.material.envMap = envMap; o.material.envMapIntensity = 0.75; }
     if (o.material.normalMap) o.material.normalScale.set(1.25, 1.25);
+    if (o.isSkinnedMesh) thickenWrists(o);
   });
   return { scene: gltf.scene };
+}
+
+// Moves the arm skin between WRIST.from and WRIST.to (in the model, once: every Bonegrin shares the geometry)
+// out from the arm's middle line or in toward it. The middle line runs forearm joint -> wrist joint -> middle
+// knuckle. How thick the arm ends up at each point along it is measured first (the hand shrink narrows a point
+// by its weight on the hand and finger bones), then each point is scaled so that thickness follows the taper.
+function thickenWrists(mesh) {
+  const bones = mesh.skeleton.bones, inv = mesh.skeleton.boneInverses;
+  const pos = mesh.geometry.attributes.position, si = mesh.geometry.attributes.skinIndex, sw = mesh.geometry.attributes.skinWeight;
+  const at = (i) => new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(inv[i]).invert());   // a bone's bind position
+  const idx = (n) => bones.findIndex((b) => b.name === n);
+  const ss = (x) => x * x * (3 - 2 * x);
+  const BIN = 0.02;   // m
+  const p = new THREE.Vector3(), d = new THREE.Vector3(), c1 = new THREE.Vector3(), c2 = new THREE.Vector3();
+  const back = mesh.bindMatrix.clone().invert();   // (not bindMatrixInverse: three keeps that one at the mesh's world)
+  for (const s of ['L', 'R']) {
+    const fo = at(idx(`${s}_Forearm`)), ha = at(idx(`${s}_Hand`)), mid = at(idx(`${s}_Mid1`));
+    const hand = new Set(), arm = new Set();
+    bones.forEach((b, i) => {
+      if (!b.name.startsWith(`${s}_`)) return;
+      const n = b.name.slice(2);
+      if (n === 'Hand' || /^(Thumb|Index|Mid|Ring|Pinky)\d$/.test(n)) hand.add(i), arm.add(i);
+      if (/^(Forearm|ForearmTwist0\d|ElbowShareBone)$/.test(n)) arm.add(i);
+    });
+    const a1 = new THREE.Vector3().subVectors(ha, fo), l1 = a1.length(); a1.divideScalar(l1);
+    const a2 = new THREE.Vector3().subVectors(mid, ha), l2 = a2.length(); a2.divideScalar(l2);
+    // each point of the forearm and hand: where along the arm (t, m), its middle-line point, its thickness after the shrink
+    const pts = [];
+    for (let i = 0; i < pos.count; i++) {
+      let w = 0, wa = 0;
+      for (let k = 0; k < 4; k++) { const j = si.getComponent(i, k), x = sw.getComponent(i, k); if (hand.has(j)) w += x; if (arm.has(j)) wa += x; }
+      if (wa < 0.5) continue;
+      p.fromBufferAttribute(pos, i).applyMatrix4(mesh.bindMatrix);
+      const u1 = THREE.MathUtils.clamp(d.subVectors(p, fo).dot(a1), 0, l1), u2 = THREE.MathUtils.clamp(d.subVectors(p, ha).dot(a2), 0, l2);
+      c1.copy(fo).addScaledVector(a1, u1); c2.copy(ha).addScaledVector(a2, u2);
+      const on1 = p.distanceToSquared(c1) < p.distanceToSquared(c2), c = (on1 ? c1 : c2).clone();
+      const t = (on1 ? u1 - l1 : u2) * S;
+      if (t < WRIST.from - 2 * BIN || t > WRIST.to + 2 * BIN) continue;
+      pts.push({ i, t, c, r: p.distanceTo(c) * (1 - w * (1 - HAND_W)) });
+    }
+    // the arm's thickness along it (80th percentile of each bin, then smoothed over 3 bins)
+    const nb = Math.ceil((WRIST.to - WRIST.from) / BIN) + 5, b0 = WRIST.from - 2 * BIN;
+    const bins = Array.from({ length: nb }, () => []);
+    for (const q of pts) bins[THREE.MathUtils.clamp(Math.floor((q.t - b0) / BIN), 0, nb - 1)].push(q.r);
+    const raw = bins.map((r) => (r.length ? r.sort((a, b) => a - b)[Math.floor(r.length * 0.8)] : null));
+    const prof = raw.map((_, k) => { const v = [raw[k - 1], raw[k], raw[k + 1]].filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b) / v.length : null; });
+    const thick = (t) => {   // between bin middles
+      const x = (t - b0) / BIN - 0.5, k = THREE.MathUtils.clamp(Math.floor(x), 0, nb - 2), u = THREE.MathUtils.clamp(x - k, 0, 1);
+      const A = prof[k] ?? prof[k + 1], B = prof[k + 1] ?? prof[k];
+      return A == null ? null : A + (B - A) * u;
+    };
+    const r0 = thick(WRIST.from), r1 = thick(WRIST.to);
+    for (const q of pts) {
+      if (q.t <= WRIST.from || q.t >= WRIST.to) continue;
+      const now = thick(q.t);
+      if (!now || r0 == null || r1 == null) continue;
+      const want = r0 + (r1 - r0) * ss((q.t - WRIST.from) / (WRIST.to - WRIST.from));
+      const f = THREE.MathUtils.clamp(want / now, 0.7, 2.5);
+      p.fromBufferAttribute(pos, q.i).applyMatrix4(mesh.bindMatrix).sub(q.c).multiplyScalar(f).add(q.c).applyMatrix4(back);
+      pos.setXYZ(q.i, p.x, p.y, p.z);
+    }
+  }
+  pos.needsUpdate = true;
 }
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
