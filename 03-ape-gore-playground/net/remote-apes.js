@@ -122,6 +122,7 @@ export function createRemoteApes(G) {
       if (o.isSkinnedMesh) o.frustumCulled = false;
     });
     const headG = p.head;
+    headG.scale.setScalar(G.APE_SCALE ?? 1);   // drawn smaller, like ours (index.html APE_SCALE); their chest bone carries the body's
     const head = root.getObjectByName('SM_ApePlayer_head'), jaw = root.getObjectByName('SM_ApePlayer_jaw'), mouth = root.getObjectByName('SM_ApePlayer_mouth');
     headG.add(head, mouth);
     head.position.sub(eyes);

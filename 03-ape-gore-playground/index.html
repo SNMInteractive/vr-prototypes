@@ -4226,7 +4226,9 @@ const SHOULDERS = [-1, 1].map((x) => new THREE.Vector3(x * 0.19, -0.27, 0.07));
 function fitApeBody() {
   apeTorso.scale.y = settings.height / 0.8;
   // Blender ape: stretch or squash the belly so the hips stay near the floor
-  if (PLAYER_APE) PLAYER_APE.belly.scale.y = THREE.MathUtils.clamp(1 + (settings.height - PLAYER_APE.eyeHeight) / PLAYER_APE.bellyLen, 0.45, 1.6);
+  // (no longer stretched to reach the floor: at the 0.8 m head height it was a third longer, Shady's "abnormal stomach";
+  // it only squashes for a short head height)
+  if (PLAYER_APE) PLAYER_APE.belly.scale.y = THREE.MathUtils.clamp(1 + (settings.height - PLAYER_APE.eyeHeight * APE_SCALE) / PLAYER_APE.bellyLen, 0.6, 1);
 }
 for (const x of [-1, 1]) {
   blob(APE.fur, x * 0.19, -0.27, 0.07, 0.085, 0.08, 0.08, apeTorso);    // shoulder
@@ -4395,7 +4397,7 @@ function updateApe(headPos, headQuat, dt = 1 / 72) {
   apeHead.quaternion.copy(headQuat);
   apeHead.position.copy(NECK_PIVOT).applyQuaternion(_yawQ).add(apeTorso.position).sub(_np.copy(NECK_PIVOT).applyQuaternion(headQuat));
   const PA = PLAYER_APE;
-  if (PA) { _torsoM.compose(apeTorso.position, apeTorso.quaternion, _one); posePlayerApe(_torsoM); }
+  if (PA) { _torsoM.compose(apeTorso.position, apeTorso.quaternion, _apeS); posePlayerApe(_torsoM); }
   const UA = PA ? PA.upper : ARM_UPPER, LA = PA ? PA.lower : ARM_LOWER;
   hands.forEach((h, k) => {
     const arm = apeArms[k];
@@ -4434,6 +4436,9 @@ function updateApe(headPos, headQuat, dt = 1 / 72) {
 // bones follow the controller grips and the fingers curl like the hand pose. The procedural ape stays
 // as the fallback; its hidden finger chains still give the fingertip that presses the watch.
 const _tm2 = new THREE.Matrix4(), _restTorso = new THREE.Matrix4(), _torsoM = new THREE.Matrix4();
+// The head and body are drawn smaller than the model, about the eyes; the arms and hands keep their size (Shady, Dec 15:
+// "make the entire model size the same as the size provided in the picture": a small head and body, long arms, big hands)
+const APE_SCALE = 0.85, _apeS = new THREE.Vector3(APE_SCALE, APE_SCALE, APE_SCALE);
 const _one = new THREE.Vector3(1, 1, 1), _tm = new THREE.Matrix4(), _bm = new THREE.Matrix4(), _bq = new THREE.Quaternion(),
   _bq2 = new THREE.Quaternion(), _bd = new THREE.Vector3(), _bd2 = new THREE.Vector3(), _bs = new THREE.Vector3();
 const _bsc = new THREE.Vector3();
@@ -4883,6 +4888,7 @@ async function loadPlayerApe() {
   }
 }
 const PLAYER_APE = await loadPlayerApe();
+if (PLAYER_APE) apeHead.scale.setScalar(APE_SCALE);
 // What your ape wears (cosmetics.js): ?wear=hat,glasses,badge / all / none picks it and it is kept
 // (settings.wear). The hat and glasses sit on your head (seen in the mirror), the badge on your chest.
 { const w = parseWear(URLQ.get('wear')); if (w != null) { settings.wear = w; try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } } }
@@ -4895,6 +4901,7 @@ function posePlayerApe(torsoM) {
   _restTorso.copy(torsoM);
   _tm.multiplyMatrices(torsoM, PA.chestRel).decompose(_bd, _bq, _bs);
   setBoneWorld(PA.chest, _bd, _bq);
+  PA.chest.scale.setScalar(APE_SCALE); PA.chest.updateMatrixWorld(true);   // (setBoneWorld keeps a bone's own scale)
 }
 // Set a bone's world transform, stretched by k along dir (and a little thinner), through its matrix:
 // a stretched parent would shear its child, which position/quaternion/scale cannot hold.
@@ -5688,7 +5695,7 @@ function teleport(pos, yaw) {
 const G = {
   NET, scene, camera, renderer, hands, bodies, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, pulse, ripApe, resetDummies, ragNetPose, ragNetApply,
   toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
-  skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT,
+  skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
   prewarm: (o) => prewarmShaders(o), makeMirror, makeMapButton, indexTip, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
