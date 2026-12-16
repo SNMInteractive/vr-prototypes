@@ -47,8 +47,8 @@ NECK_Z = 0.535               # head / body cut, just under his chin
 EYE_R = 0.036                # our eyeballs, at his eyes
 HAND_S = 1.35                # our hands, bigger to suit his thick arms (scaled about the wrist)
 # Shady (Dec 14, "fix the wrists"): no furry cuff ring; the forearm narrows into a slim wrist that widens into the hand
-ape_sdf.WRIST_TAPER = (0.05, 0.024, 0.13, 0.024)   # only a thin neck from the palm, hidden inside the forearm's end
-WRIST_SLIM_R = 0.038         # his forearm narrows to this at its end, just inside the back of our hand
+ape_sdf.WRIST_TAPER = (0.05, 0.024, 0.105, 0.024)   # only a thin neck from the palm, hidden inside the forearm's end
+WRIST_SLIM_R = 0.034         # his forearm narrows to this at its end, just inside the back of our hand
 WRIST_CUT = 0.022            # his arm ends 2.2 cm past his wrist joint, inside the back of our hand
 
 def log(*a): print('[shady]', *a, flush=True)
@@ -126,6 +126,8 @@ def load_his(pose=None, keep_groups=False):
     return body, joints
 
 SLIM = float(os.environ.get('SLIM', 0.88))     # torso width/depth and arm thickness (Shady, Dec 13: "a little more skinnier")
+ARM_SLIM = float(os.environ.get('ARM_SLIM', 0.8))   # arm thickness (Dec 16, Shady: the arms and hands "feel weird": his reference's arms are thinner than its hands)
+HAND_FLAT = float(os.environ.get('HAND_FLAT', 0.8))   # our hands' thickness (back of the hand to the palm), flatter like his reference
 BODY_S = float(os.environ.get('BODY_S', 0.88))   # the torso's size (Shady, Dec 14: "make the size of the model like the size of the model in the picture")
 NECK_DROP = float(os.environ.get('NECK_DROP', 0.05))   # the body sits this much lower under the head (Shady: "the chin is touching the chest")
 def vsmooth(t):
@@ -164,7 +166,7 @@ def shape_his(ob, joints):
         for A, B in zip(pts[:-1], pts[1:]):
             AB = B - A; t = np.clip(((P - A) @ AB) / (AB @ AB), 0, 1); Cs = A + t[:, None] * AB
             d = np.linalg.norm(P - Cs, axis=1); m = d < best; best[m] = d[m]; C[m] = Cs[m]
-        arm = C + (P - C) * SLIM + d_sh
+        arm = C + (P - C) * ARM_SLIM + d_sh
         a = np.clip(W[s], 0, 1)[:, None]
         out = out * (1 - a) + arm * a
         new_j[s] = {k: v + d_sh for k, v in J.items()}
@@ -603,6 +605,10 @@ def fit_hands(his, J, ape, tris=3200):
                        hand_tip=tp(origin + Rm @ np.array([s * 0.03, -0.01, 0.0])))
         hn = [n for n in names if n.startswith((f'palm{s}', f'wrist{s}', f'index{s}_', f'big{s}_', f'thumb{s}_'))]
         h = BP.part(ape, hn, origin - 0.2, origin + 0.2, 0.0022, tris, f'SM_ApePlayer_hand_{side}')
+        if HAND_FLAT != 1:   # flatter: squash along grip x (the back of the hand's normal) about the palm's middle
+            Hv = np.array([v.co[:] for v in h.data.vertices]); loc = (Hv - origin) @ Rm
+            loc[:, 0] = s * 0.03 + (loc[:, 0] - s * 0.03) * HAND_FLAT
+            h.data.vertices.foreach_set('co', (origin + loc @ Rm.T).astype(np.float32).ravel()); h.data.update()
         h.data.transform(T)
         hands[side] = h
         if HIS:   # his hands are all coat (Shady, Dec 13: "make it the same"): no skin-coloured palms or fingers
@@ -796,7 +802,9 @@ def main():
         for v in body.data.vertices:
             q = np.array(v.co) - Wp; d = q @ ax
             if d > 0.17 or d < -0.06 or np.linalg.norm(q - ax * d) > 0.1: continue
-            a = Sm(float(np.clip((d - 0.03) / 0.04, 0, 1))); bb = Sm(float(np.clip((d - 0.07) / 0.1, 0, 1)))
+            # (slim wrist, Dec 16: the bend is AT the wrist joint: hand only past it, hand -> twist over its 3 cm,
+            # twist -> forearm over the next 10 cm; it was hand to 3 cm up the arm, which bent the slim forearm itself)
+            a = Sm(float(np.clip((d + 0.005) / 0.03, 0, 1))); bb = Sm(float(np.clip((d - 0.025) / 0.1, 0, 1)))
             wh, wt = 1 - a, a * (1 - bb)
             others = [(g_.group, g_.weight) for g_ in v.groups if g_.group not in (hg.index, tg.index)]
             tot = sum(w for _, w in others); rest = 1 - wh - wt
@@ -873,6 +881,7 @@ def main():
             'neckFlatY': None,
             'tongue': tongue,
         },
+        'wrist': 'slim',   # the game leaves our hand's cuff as it is (taperWristCuff was for the old fur cuff)
         'belly_len': float(split_z - bottom - 0.02),
         'body_fwd': 0.0,   # his head sits right on his torso: the body stays under it as modelled (the SDF ape's hangs 4 cm forward)
         'source': 'Shady (made with Tripo)',
