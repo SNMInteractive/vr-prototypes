@@ -176,7 +176,8 @@ def shape_his(ob, joints):
     log('shape: slim', SLIM, 'torso middle y', round(cy, 3), 'shoulders in', round(float(abs(torso(joints[1]['shoulder'])[0] - joints[1]['shoulder'][0])) * 100, 1), 'cm, body down', NECK_DROP)
     return new_j
 
-SMOOTH_IT = int(os.environ.get('SMOOTH_IT', 70))   # Taubin passes over his skin (0: his surface as modelled)
+SMOOTH_IT = int(os.environ.get('SMOOTH_IT', 70))
+FACE_IT = int(os.environ.get('FACE_IT', 80))   # Taubin passes over his skin (0: his surface as modelled)
 def smooth_his(ob):
     """Shady (Dec 12): "flatten the surface of our player so there is no bumps": his model's clay lumps are
     smoothed out (Taubin smoothing: a shrink step and an inflate step each pass, so it keeps its size). His
@@ -202,13 +203,16 @@ def smooth_his(ob):
         if v.is_boundary: open_v[v.index] = True
     bm.free()
     w[open_v] = 0
+    # his face gets FACE_IT more passes (Shady, Dec 15: "make the face smoother"): his cheeks, brow and muzzle
+    face = np.clip((y - 0.06) / 0.04, 0, 1) * np.clip((z - 0.55) / 0.03, 0, 1) * np.clip((0.80 - z) / 0.03, 0, 1)
     Q = P.copy()
-    for _ in range(SMOOTH_IT):
+    for it in range(SMOOTH_IT + FACE_IT):
+        lw = w if it < SMOOTH_IT else w * face
         for lam in (0.5, -0.53):
             acc = np.zeros_like(Q)
             np.add.at(acc, E[:, 0], Q[E[:, 1]]); np.add.at(acc, E[:, 1], Q[E[:, 0]])
             avg = acc / np.maximum(deg, 1)[:, None]
-            Q += (lam * w)[:, None] * (avg - Q)
+            Q += (lam * lw)[:, None] * (avg - Q)
     me.vertices.foreach_set('co', Q.astype(np.float32).ravel()); me.update()
     dv = np.linalg.norm(Q - P, axis=1)
     log('smoothed his skin:', SMOOTH_IT, 'passes, moved mean', round(float(dv.mean()) * 1000, 2), 'mm, 99%', round(float(np.percentile(dv, 99)) * 1000, 1), 'mm, max', round(float(dv.max()) * 1000, 1), 'mm at', np.round(P[np.argmax(dv)], 3))
