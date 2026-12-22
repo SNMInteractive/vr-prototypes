@@ -35,6 +35,20 @@ function shrinkGeometry(geo, o, up, side) {
   a.needsUpdate = true;
   geo.computeBoundingSphere(); geo.computeBoundingBox();
 }
+// the round end of the hand's skin, past the joint and inside the arm: drawn in, so it stays in there when the
+// wrist bends (it came out behind it as a heel). j: m from the palm to the joint
+function tuck(geo, o, up, side, j) {
+  const a = geo.attributes.position, p = new THREE.Vector3();
+  for (let i = 0; i < a.count; i++) {
+    p.fromBufferAttribute(a, i);
+    const t = _r.subVectors(p, o).dot(up), d = t - j + 0.008;
+    if (p.x * side < 0.3 || d <= 0 || d > 0.08) continue;
+    const k = smooth(0, 0.02, d);
+    _r.addScaledVector(up, -t).multiplyScalar(1 - 0.12 * k);
+    p.copy(o).addScaledVector(up, t - 0.45 * d * k).add(_r);
+    a.setXYZ(i, p.x, p.y, p.z);
+  }
+}
 const V = (a) => new THREE.Vector3(...a);
 
 // the player ape (assets/ape-player.glb + .json): its skins, its bones and the places on its wrists
@@ -50,7 +64,10 @@ export function shrinkPlayerHands(scene, info) {
     for (const [b, p] of at) { b.position.copy(b.parent.worldToLocal(p)); b.updateMatrixWorld(true); }   // (a parent comes before its children)
   }
   for (const m of skins) if (!done.has(m.skeleton)) { done.add(m.skeleton); m.skeleton.calculateInverses(); }
-  info.wristAt = [0.028 * across(HAND.joint), along(HAND.joint)];   // the wrist joint on the grip (x to the hand's side, y up the arm)
+  // the wrist joint on the grip (x to the hand's side, y up the arm): right at the hand's bone, where the arm's skin ends
+  const w = bones.hand_L.getWorldPosition(new THREE.Vector3()).sub(V(info.grips.L.origin));
+  info.wristAt = [-w.dot(V(info.grips.L.x)), w.dot(V(info.grips.L.y))];
+  for (const S of ['L', 'R']) for (const m of skins) if (m.name.endsWith(`hand_${S}`)) tuck(m.geometry, V(info.grips[S].origin), V(info.grips[S].y), S === 'L' ? -1 : 1, info.wristAt[1]);
   info.arm_lower = bones.forearm_L.getWorldPosition(new THREE.Vector3()).distanceTo(bones.hand_L.getWorldPosition(new THREE.Vector3()));
   for (const w of [info.watch, info.hud]) if (w) {   // (as far above the joint as they were: a bent wrist doesn't push the arm over the watch's face)
     const k = across(w.y);
