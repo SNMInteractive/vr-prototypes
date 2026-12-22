@@ -224,6 +224,13 @@ export function buildLobby(G) {
   // ---- vines hanging from the ceiling edges: a wobbly tube with leaves ----
   const leafGeo = new THREE.PlaneGeometry(0.16, 0.09).translate(0.08, 0, 0);
   function vine(x, top, z, len, seed) {
+    for (const o of dynamic) {   // it ends above a sign it would hang in front of
+      const g = o.geometry?.parameters;
+      if (!g?.width || g.height === undefined) continue;
+      const side = Math.abs(Math.cos(o.rotation.y)) > 0.7 ? [x - o.position.x, z - o.position.z] : [z - o.position.z, x - o.position.x];
+      if (Math.abs(side[0]) < g.width / 2 + 0.15 && Math.abs(side[1]) < 0.4) len = Math.min(len, top - o.position.y - g.height / 2 - 0.12);
+    }
+    if (len < 0.15) return;
     const r = seeded(seed), pts = [];
     for (let i = 0; i <= 5; i++) pts.push(new THREE.Vector3(x + (r() - 0.5) * 0.18, top - (i / 5) * len, z + (r() - 0.5) * 0.18));
     const curve = new THREE.CatmullRomCurve3(pts);

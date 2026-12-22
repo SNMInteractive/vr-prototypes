@@ -74,6 +74,9 @@ import { createCutting } from './gore/cut.js';
 import { createTunnels } from './gore/tunnels.js';
 import { createFlesh } from './weapons/flesh.js';
 import { buildRack, buildFruitStand } from './weapons/playground.js';
+import { buildWallTrail } from './move/trail.js';
+import { createWallRun } from './move/wallrun.js';
+import { HAND, shrinkPlayerHands, shrinkDummyHands } from './look/hands.js';
 
 // ---------- Tuning ----------
 // Presets are the starting points. Every value can be changed live (wrist panel or page sliders)
@@ -97,7 +100,7 @@ const PARAMS = [
 let presetIndex = 0;
 let P = { ...PRESETS[presetIndex] };   // live values; a copy, so presets stay untouched
 let selParam = 0;                      // row picked on the wrist panel
-const HAND_RADIUS = 0.07;      // m, sphere around each controller grip
+const HAND_RADIUS = 0.06;      // m, sphere around each controller grip (0.07 until the hands got smaller, Dec 22)
 const BODY_RADIUS = 0.22;      // m, radius of the body capsule (feet to head)
 const GROUND_PROBE = 0.03;     // m, how far below the feet still counts as standing on something
 const GROUND_MIN_NY = 0.7;     // surface normal.y above this is walkable ground, below is wall
@@ -275,6 +278,7 @@ addBox(6, 1.5, 4, 0.4, 3, 6, matTile);
 addBox(8, 1.5, 4, 0.4, 3, 6, matTile);
 buildFruitStand(world, playgroundColliders, worldLook, TEX);   // Bonegrin's fruit grows on it
 buildRack(world, playgroundColliders, worldLook, TEX);   // the weapons' rack, beside where you start (weapons/playground.js)
+buildWallTrail(world, { x0: 10, x1: -10, z: 11.7, n: -1 });   // the wall behind you: hand prints to run along (move/wallrun.js)
 // the lamp: an enamel shade on a long cable, its light hanging in the dusty air
 {
   const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.26, 20, 1, true).translate(0, 4.68, 0), worldLook.mat(0x2e4a40, null, { shine: 0.8, hard: 30, foot: 0 }, { side: THREE.DoubleSide }));
@@ -570,9 +574,8 @@ function stepHandPose(hand, dt) {
   const b = gp?.buttons ?? [];
   const thumbDown = [3, 4, 5, 6].some((k) => b[k]?.touched || b[k]?.pressed);
   const target = { index: b[0]?.value ?? 0, big: b[1]?.value ?? 0, thumb: thumbDown ? 1 : 0 };
-  if (flashlight.on && flashlight.hand === hand) for (const f in TORCH_GRIP) target[f] = Math.max(target[f], TORCH_GRIP[f]);   // the fist closes round the torch
-  const held = HOOKS.handGrip?.(hand) ?? organs.grip(hand);   // or round the Bonegrin scanner (baboon/scanner.js), or an organ
-  if (held) for (const f in held) target[f] = Math.max(target[f], held[f]);
+  const held = HOOKS.handGrip?.(hand) ?? organs.grip(hand) ?? (flashlight.on && flashlight.hand === hand ? TORCH_GRIP : null);   // the fist closes round what it holds: a weapon, the Bonegrin scanner (baboon/scanner.js), an organ, the torch
+  if (held) for (const f in target) if (held[f] !== undefined) target[f] = held.wide ? held[f] : Math.max(target[f], held[f]);   // (wide: the fingers stop on it, however hard you squeeze)
   const ah = hand.apeHand;
   const k = Math.min(1, dt * 22);
   for (const f of ['index', 'big', 'thumb']) {
@@ -660,9 +663,9 @@ const torchParts = [];
 scene.add(torch);   // until a right hand shows up
 // Shady's flashlight model (made with Tripo; tools/flashlight/shrink_flashlight.py): 1 unit long down its
 // x axis, its glass lens at -x (the wide octagonal head), standing on y = 0. Turned so the lens looks down
-// the torch's -z, 17 cm long. (PR 36 had it the other way round: Shady saw the lens facing him.)
+// the torch's -z, 14.5 cm long (17 before the hands got smaller). (PR 36 had it the other way round: Shady saw the lens facing him.)
 new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
-  const m = gltf.scene, L = 0.17;
+  const m = gltf.scene, L = 0.145;
   m.traverse((o) => { if (o.isMesh) { o.material.side = THREE.FrontSide; if (o.material.normalMap) o.material.normalScale.set(0.5, 0.5); } });
   const box = new THREE.Box3().setFromObject(m), c = box.getCenter(new THREE.Vector3());
   m.position.copy(c).negate();
@@ -694,7 +697,7 @@ new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
 // The torch sits in your right fist (grip space: a rod held in the fist runs along its -z, out past the thumb
 // and index finger), so it turns with your hand and the beam goes where the torch points (Shady, Dec 12:
 // a light that followed the headset looked stuck in the hand and shone wherever his face went).
-const TORCH_IN_FIST = new THREE.Vector3(0, 0, 0.01), TORCH_GRIP = { index: 0.8, big: 0.85, thumb: 0.8 };
+const TORCH_IN_FIST = new THREE.Vector3(0, 0, 0.01), TORCH_GRIP = { index: 0.8, big: 0.85, thumb: 0.8, wide: true };
 function setFlashlight(on, quiet = false) {
   flashlight.on = on;
   const right = HOOKS.torchHand?.() ?? hands.find((h) => h.handedness === 'right') ?? hands[1];   // (the scanner in your right hand: the left)
@@ -847,7 +850,7 @@ function handWorld(hand, out) {
 // let the fingers and knuckles sink into the floor and walls (an open hand reaches about 10 cm past it).
 // So the whole visible hand is kept out: its palm heel, knuckles and finger and thumb tips, taken from the
 // hand as it was posed last frame (so a fist and an open hand each keep their own shape), in grip space.
-const HAND_PT_R = { palm: 0.026, knuckle: 0.016, tip: 0.012 };   // m, the hand's thickness round each point
+const HAND_PT_R = { palm: 0.026 * HAND.wrist, knuckle: 0.016 * HAND.size, tip: 0.012 * HAND.size };   // m, the hand's thickness round each point
 const handPts = { L: [], R: [] };   // { p (grip-local), r }
 const _ko = new THREE.Vector3(), _koQ = new THREE.Quaternion(), _kp = new THREE.Vector3(), _kt = new THREE.Vector3(), _kpush = new THREE.Vector3(), _gInv = new THREE.Matrix4(), _gM = new THREE.Matrix4(), _kOne = new THREE.Vector3(1, 1, 1);
 // The tip of the index finger you see (Shady's model: past the last joint by about that segment's length,
@@ -1063,9 +1066,20 @@ const prevRig = new THREE.Vector3();
 const _hw = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _corr = new THREE.Vector3();
-const _sw = new THREE.Vector3();
+const _sw = new THREE.Vector3(), _vin = new THREE.Vector3(), _mov = new THREE.Vector3();
+// running along walls on your hands (move/wallrun.js); every slap pats and buzzes, faster and higher as you speed up
+const wallRun = createWallRun({
+  colliders: () => colliders,
+  onSlap(h, run) {
+    const k = Math.min(1, run.speed / 8);
+    pulse(h, 0.35 + 0.45 * k, 35);
+    playSound('pat', handWorld(h, _mov), 0.35 + 0.25 * k, 0.9 + 0.35 * k);
+  },
+});
+const meanMove = (out) => { out.set(0, 0, 0); for (const v of moveHistory) out.add(v); return moveHistory.length ? out.divideScalar(moveHistory.length) : out; };
 
 function respawn() {
+  wallRun.stop();
   for (const h of hands) h.lastW = null;
   rig.position.copy(spawnPoint);
   rig.quaternion.setFromAxisAngle(UP, spawnYaw);
@@ -1082,14 +1096,16 @@ function stepLocomotion(dt) {
     velocity.set(0, 0, 0);
     grounded = false;
     moveHistory.length = 0;
+    wallRun.stop();
     for (const h of hands) { h.anchor = null; h.lastW = null; }
     return 0;
   }
   // knocked down (the baboon's baseball): your hands can't hold or push for a moment, you just drop
   const stunned = HOOKS.stun > 0;
-  if (stunned) { HOOKS.stun -= dt; for (const h of hands) h.anchor = null; }
+  if (stunned) { HOOKS.stun -= dt; wallRun.stop(); for (const h of hands) h.anchor = null; }
   const wasTouching = hands.some((h) => h.anchor);
   const hr = HAND_RADIUS * playerBody.scale.x;   // bigger hands (the baboon), bigger contact
+  if (grounded) wallRun.stop();
 
   // 1) Free flight: gravity, damping, speed clamp (only when no hand holds a surface)
   if (!wasTouching) {
@@ -1099,7 +1115,8 @@ function stepLocomotion(dt) {
       const f = Math.max(0, 1 - GROUND_FRICTION * dt);
       velocity.x *= f; velocity.z *= f;
     } else {
-      velocity.y -= P.gravity * dt;
+      const g = wallRun.on ? wallRun.air(rigToWorld(camera.position, _mov).setY((_mov.y + rig.position.y) / 2), velocity, dt, playerBody.scale.x) : 1;
+      velocity.y -= P.gravity * g * dt;
       velocity.multiplyScalar(Math.max(0, 1 - P.airDamping * dt));
     }
     if (velocity.length() > P.maxSpeed) velocity.setLength(P.maxSpeed);
@@ -1107,14 +1124,18 @@ function stepLocomotion(dt) {
   }
 
   // 2) Hands: anchored hands keep their contact point; the body moves opposite to the hand.
+  let slid = false;
+  if (wasTouching) meanMove(_vin); else _vin.copy(velocity);   // how you were moving when a hand meets something
   for (const h of hands) {
     if (!h.source) continue;
-    if (h.held || h.holdingApe || armLost(h) || stunned) { h.anchor = null; h.lastW = null; continue; }   // a hand holding a dummy, gore or an ape (or torn off) doesn't push off surfaces
+    if (h.held || h.holdingApe || armLost(h) || stunned) { h.anchor = null; h.lastW = null; h.run = undefined; continue; }   // a hand holding a dummy, gore or an ape (or torn off) doesn't push off surfaces
     handWorld(h, _hw);
 
     if (h.anchor) {
+      // running along a wall on the other hand: this one just comes along
+      if (h.run !== undefined && wallRun.follow(h, dt)) h.anchor.add(_mov.copy(_hw).sub(h.anchor).addScaledVector(h.normal, -_mov.dot(h.normal)));
       // Slow slide on steep walls so you cannot hang forever
-      if (h.normal.y < 0.5) h.anchor.y -= P.wallSlip * dt;
+      else if (h.normal.y < 0.5 && h.run === undefined) h.anchor.y -= P.wallSlip * dt;
       _d.copy(_hw).sub(h.anchor);
       const s = _d.dot(h.normal);           // + means hand moved away from the surface
       if (s > RELEASE_DIST) {
@@ -1123,8 +1144,20 @@ function stepLocomotion(dt) {
         // tangential: full friction; normal: only push out, never pull in
         _corr.copy(_d).addScaledVector(h.normal, -s).negate();
         if (s < 0) _corr.addScaledVector(h.normal, -s);
+        // a slap of a wall run: the speed you had goes on, and the wall slips by under the hand
+        const slips = h.run !== undefined && wallRun.last === h && wallRun.hold(h, _mov.copy(_corr), dt, P.gravity);
+        if (slips) { slid = true; h.anchor.add(_mov).sub(_corr); _corr.copy(_mov); }
         rig.position.add(_corr);
         handWorld(h, _hw);
+        if (slips) {
+          const met = resolveSphere(_hw, hr * 0.98);   // (slid into something else: a ledge, the next wall, the floor)
+          if (met && met.push.addScaledVector(h.normal, -met.push.dot(h.normal)).lengthSq() > 1e-6) { rig.position.add(met.push); handWorld(h, _hw); h.anchor = null; }
+          else if (!resolveSphere(_hw, hr + 0.03)) h.anchor = null;   // (the end of the wall)
+        }
+      }
+      if (!h.anchor) {
+        wallRun.off(h, hands);
+        if (wallRun.on && !slid) { slid = true; rig.position.addScaledVector(wallRun.run.dir, wallRun.run.speed * dt); handWorld(h, _hw); }   // (no still frame between two slaps)
       }
     }
 
@@ -1148,14 +1181,20 @@ function stepLocomotion(dt) {
         handWorld(h, _hw);
         h.anchor = _hw.clone();
         h.normal = hit.normal.clone();
-        const impact = Math.min(1, velocity.length() / 5);
-        pulse(h, 0.15 + 0.5 * impact, 25);
+        const other = hands.some((o) => o !== h && o.anchor && o.run === undefined);   // (the other hand holds on to something: no run)
+        if (other || !wallRun.touch(h, h.normal, _vin)) {
+          const impact = Math.min(1, velocity.length() / 5);
+          pulse(h, 0.15 + 0.5 * impact, 25);
+        }
       }
     }
   }
 
   // 3) Body capsule (feet to head) must never enter geometry; feet stand on walkable surfaces
+  _mov.copy(rig.position);
   grounded = resolveBody(!hands.some((h) => h.anchor));
+  // ran into something (a ledge, a corner): the hands let go instead of dragging you on into it
+  if (slid && _mov.sub(rig.position).dot(wallRun.run.dir) > 0.4 * wallRun.run.speed * dt) for (const h of hands) if (h.run !== undefined) { h.anchor = null; wallRun.off(h, hands); }
   for (const h of hands) if (h.source) h.lastW = handWorld(h, h.lastW ?? new THREE.Vector3());
 
   // 4) Velocity bookkeeping: while touching, velocity comes from how the hands moved the body
@@ -1167,11 +1206,16 @@ function stepLocomotion(dt) {
     velocity.set(0, 0, 0);
   } else if (wasTouching) {
     // Just let go: launch with the averaged recent motion
-    velocity.set(0, 0, 0);
-    for (const v of moveHistory) velocity.add(v);
-    if (moveHistory.length) velocity.divideScalar(moveHistory.length).multiplyScalar(P.jumpMult);
+    meanMove(velocity).multiplyScalar(P.jumpMult);
+    wallRun.release(velocity);
     if (velocity.length() > P.maxSpeed) velocity.setLength(P.maxSpeed);
     moveHistory.length = 0;
+    // and off you go in this same frame: standing still for one was a hitch at the start of every jump
+    if (!slid) {
+      rig.position.addScaledVector(velocity, dt);
+      grounded = resolveBody(false);
+      for (const h of hands) if (h.source) h.lastW = handWorld(h, h.lastW);
+    }
   }
 
   if (rig.position.y < -10) respawn();
@@ -2763,6 +2807,7 @@ async function loadApeKit() {
     const [body, organs, info] = await Promise.race([Promise.all([
       loader.loadAsync('assets/ape-dummy.glb'), loader.loadAsync('assets/ape-organs.glb'),
       fetch('assets/ape-dummy.json').then((r) => r.json())]), timeout]);
+    shrinkDummyHands(body.scene, info);
     return prepareApeKit(body.scene, organs.scene, info);
   } catch (e) {
     console.warn('Ape dummy model did not load, using the procedural dummies:', e);
@@ -3053,7 +3098,7 @@ function buildRag(b, prev = null) {
       if (samples.length) cols.push({ T, L, c, r, samples });
     }
   }
-  const R = { links, joints, cols, linkByPiece, still: 0, root: links.reduce((a, L) => (L.mass > a.mass ? L : a)) };
+  const R = { links, joints, cols, linkByPiece, still: 0, slow: 0, settle: 1, air: 0, root: links.reduce((a, L) => (L.mass > a.mass ? L : a)) };
   ragFromNodes(b, R);
   if (prev) {   // a torn body keeps moving the way its parts were moving
     for (const L of links) {
@@ -3261,7 +3306,7 @@ function stepRagdoll(b, dt) {
         if (w > 1e-12) { _rp.copy(_rd).multiplyScalar(dv / w); L.v.addScaledVector(_rp, L.invM); _rn.crossVectors(_ra, _rp); L.w.add(ragInvI(L, _rn, _ri)); }
       }
     }
-    const ld = 1 - RAG.linDamp * h, ad = 1 - RAG.angDamp * h;
+    const ld = (1 - RAG.linDamp * h) * R.settle, ad = (1 - RAG.angDamp * h) * R.settle;
     for (const L of R.links) if (!L.kin) { L.v.multiplyScalar(ld); L.w.multiplyScalar(ad); }
   }
   if (impact < -1 && clock.elapsedTime - (b.lastSound ?? -1) > 0.15) {   // thud on hard landings
@@ -3269,9 +3314,14 @@ function stepRagdoll(b, dt) {
     playSound('splat', _cp, Math.min(1, -impact / 4), 0.8);
   }
   // fall asleep once everything has been lying still for a moment
-  const calm = !held && !b.stabPins && touched && R.links.every((L) => L.v.lengthSq() < 0.004 && L.w.lengthSq() < 0.03);
+  // (a corner lying on the floor loses touch with it for a frame now and then: that doesn't count as flying)
+  R.air = touched ? 0 : R.air + dt;
+  const lies = !held && !b.stabPins && R.air < 0.12, calm = lies && R.links.every((L) => L.v.lengthSq() < 0.004 && L.w.lengthSq() < 0.03);
   R.still = calm ? R.still + dt : 0;
-  if (R.still > 0.5) { for (const L of R.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); } b.sleeping = true; }
+  // one that only creeps and trembles (wedged on a step, a limb folded under it) is brought to rest
+  R.slow = lies && R.links.every((L) => L.v.lengthSq() < 0.06 && L.w.lengthSq() < 4) ? R.slow + dt : 0;
+  R.settle = R.slow > 1.2 ? Math.max(0.7, 1 - (R.slow - 1.2) * 0.08) : 1;
+  if (R.still > 0.5 || R.slow > 3.5) { for (const L of R.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); } b.sleeping = true; R.still = R.slow = 0; }
   ragToNodes(b);
   if (R.root.x.y < -10) removeBody(b);
 }
@@ -4150,7 +4200,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB?.kind === 'torso' && pA.kind === 'torso' && tearing.auto(b, 0.34)) return;   // (it tears by itself)
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -4376,7 +4426,7 @@ function updateApe(headPos, headQuat, dt = 1 / 72) {
     else _sh.copy(SHOULDERS[side]).applyMatrix4(apeTorso.matrixWorld);
     // the grip (controller, or the rest pose beside the body): wrist behind the palm, forearm along grip +Y
     const gm = h.source ? h.grip.matrixWorld : PA ? _gm.multiplyMatrices(_torsoM, PA.sides[S].restGrip) : null;
-    if (gm) _wr.set((h.source ? h.apeHand.side : PA.sides[S].s) * 0.028, 0.1, 0).applyMatrix4(gm);
+    if (gm) _wr.set((h.source ? h.apeHand.side : PA.sides[S].s) * (PA?.wristAt[0] ?? 0.028), PA?.wristAt[1] ?? 0.1, 0).applyMatrix4(gm);
     else _wr.copy(_restWrist.set(side ? 0.3 : -0.3, -0.9, -0.05)).applyMatrix4(apeTorso.matrixWorld);
     _dir.subVectors(_wr, _sh);
     let reach = _dir.length(), stretch = 1;
@@ -4819,7 +4869,7 @@ function buildPlayerApe(root, info) {
       restGrip: new THREE.Matrix4().makeTranslation(-eyesB.x, -eyesB.y, -eyesB.z).multiply(grip),   // head-relative rest pose
       shoulder: V(info.shoulders[S]).sub(eyesB),
       upper: { bone: bones[`upperarm_${S}`], quat: up.quat, dir: fo.pos.clone().sub(up.pos).normalize() },
-      fore: { bone: bones[`forearm_${S}`], quat: fo.quat, dir: new THREE.Vector3(s * 0.028, 0.1, 0).applyMatrix4(grip).sub(fo.pos).normalize() },
+      fore: { bone: bones[`forearm_${S}`], quat: fo.quat, dir: new THREE.Vector3(s * info.wristAt[0], info.wristAt[1], 0).applyMatrix4(grip).sub(fo.pos).normalize() },
       twist: bones[`ftwist_${S}`] ?? null,   // turns with the hand, never bends: keeps the forearm straight
       fingers, tau: 0,
     };
@@ -4841,7 +4891,7 @@ function buildPlayerApe(root, info) {
   rig.traverse((o) => { if (o.isSkinnedMesh && (o.material === body || o.material === bodyIn)) skins.unshift(o); });
   return {
     skins, skinMats: [body, bodyIn],
-    sides, upper: info.arm_upper, lower: info.arm_lower, eyeHeight: eyes.y,
+    wristAt: info.wristAt, sides, upper: info.arm_upper, lower: info.arm_lower, eyeHeight: eyes.y,
     chest: bones.chest, belly: bones.belly, bellyLen: info.belly_len ?? 0.33, mouth: mouthParts, talk: makeTalk(apeHead, jaw ? apeJaw : null, mouthParts, headSk),
     chestRel,
     watch: info.watch, hud: info.hud,   // where the watch and the HUD sit on the furry wrists (grip space)
@@ -4852,6 +4902,7 @@ async function loadPlayerApe() {
     const timeout = new Promise((_, no) => setTimeout(() => no(new Error('timed out')), 20000));
     const [gltf, info] = await Promise.race([Promise.all([new GLTFLoader().loadAsync('assets/ape-player.glb'),
       fetch('assets/ape-player.json').then((r) => r.json())]), timeout]);
+    shrinkPlayerHands(gltf.scene, info);
     setApeHead(info);
     return buildPlayerApe(gltf.scene, info);
   } catch (e) {
@@ -5174,6 +5225,8 @@ function buildSounds() {
   const gutBlips = Array.from({ length: 11 }, (_, i) => [0.02 + i * 0.075 + 0.03 * Math.sin(i * 7.3), 300 + 170 * Math.sin(i * 2.9), 0.5 + 0.3 * Math.sin(i * 5.1)]);
   SOUNDS.guts = makeBuffer(1.0, (t) => { let v = 0; for (const [t0, f, a] of gutBlips) { const u = t - t0; if (u > 0 && u < 0.2) v += a * Math.sin(sndGlide(u, f, f * 0.42, 0.09)) * (1 - Math.exp(-u * 300)) * Math.exp(-u * 24); } return { v: v * 0.8 }; });
   // watch button click
+  // a palm slapping a wall as you run along it: a low knock and the clap of the skin
+  SOUNDS.pat = makeBuffer(0.14, (t) => ({ v: Math.sin(sndGlide(t, 210, 95, 0.05)) * Math.exp(-t * 42) * 0.8 + Math.sin(sndGlide(t, 760, 430, 0.02)) * Math.exp(-t * 130) * 0.35 }));
   SOUNDS.click = makeBuffer(0.04, (t) => ({ v: Math.sin(t * 2 * Math.PI * 2200) * Math.exp(-t * 120) * 0.5 }));
 }
 const voicePool = [];
@@ -5869,105 +5922,119 @@ const _apePos = new THREE.Vector3(), _apeQuat = new THREE.Quaternion();
 camera.layers.enable(HEAD_LAYER);   // desktop preview shows the ape's head; in VR your own head is hidden
 let frames = 0, fpsTime = 0, fps = 0, hudTimer = 0, lastSpeed = 0;
 
+// An error thrown out of a frame would stop the game for good (three asks for the next frame after this one: a
+// frozen picture in the headset). So every step is run on its own: one that fails is skipped and written to
+// the console once, and the rest of the game goes on.
+const frameErrors = new Map();
+function frameError(e, what) {
+  const k = `${what}: ${e?.message}`, n = (frameErrors.get(k) ?? 0) + 1;
+  if (frameErrors.size < 50 || n > 1) frameErrors.set(k, n);
+  if (n === 1) console.error('FRAME ERROR', k, e?.stack ?? '');
+}
+function run(steps, dt) { for (const step of steps) { try { step(dt); } catch (e) { frameError(e, step.name); } } }
+
+const lodged = [];   // parts stuck in another body (stepStabs: lodge) move after everything else has, so they don't lag
+const STEPS = [
+  function you(dt) { if (renderer.xr.isPresenting) stepYou(dt); else stepPreview(dt); },
+  function bodiesStep(dt) {
+    lodged.length = 0;
+    for (const b of bodies.slice()) {
+      if (b.spit || (b.lodge && !b.primary)) { lodged.push(b); continue; }   // (after what they are stuck on)
+      try { stepBody(b, dt); } catch (e) { frameError(e, 'body'); if ((b.failed = (b.failed ?? 0) + 1) > 5) removeBody(b); }
+    }
+  },
+  stepStabs,
+  function tearingStep(dt) { tearing.step(dt); },
+  function woundsStep(dt) { wounds.step(dt); },
+  function organsStep(dt) { organs.step(dt); },
+  function duelStep(dt) { duel.step(dt); },
+  function bleedingStep(dt) { for (const b of bodies) stepBleeding(b, dt); },
+  stepStrands,
+  function gutsStep(dt) { guts.step(dt); },
+  stepHandBlood, stepBlood,
+  function dyingStep(dt) { dying.step(dt); },
+  function spatterStep(dt) { spatter.step(dt); },
+  stepMapButtons, stepModePickers,
+  function lobbyStep(dt) { if (currentMap === 'lobby') lobby.step(dt); },
+  function airStep(dt) { if (currentMap === 'playground') { worldBeam.step(dt); worldAir(dt, camera.getWorldPosition(_apePos)); } },
+  function rateStep(dt) { watchFrameRate(dt, renderer.xr.isPresenting); },
+  function gameStep(dt) { mapGame()?.step(dt); },
+  function netStep(dt) { NET.step?.(dt); },
+  function gameAfterNet(dt) { mapGame()?.afterNet(dt); },   // (held apes sit in the baboon's hand)
+  function fleshStep(dt) { flesh.step(dt); },
+  function lodgedStep(dt) { stepLodged(lodged, dt); },
+  function stretchStep() { for (const b of bodies) if (b.rag) applyStretch(b); },
+];
+const DRAW = [
+  function skinsDraw() { SKIN_TICK++; /* (bones are posed for this frame now) */ scene.updateMatrixWorld(); skins.sync(); },
+  function spatterDraw() { spatter.draw(); },
+  function goreDraw() { batches.sync(camera.getWorldPosition(_goreEye)); },
+  function mirrorsDraw() { scene.matrixWorldAutoUpdate = false; renderMirrors(); },   // (updated above, for the mirrors and both eyes)
+  function pictureDraw() { scene.matrixWorldAutoUpdate = false; try { renderer.render(scene, camera); } finally { scene.matrixWorldAutoUpdate = true; } },
+];
+const mapGame = () => (currentMap === 'baboon' ? baboonGame : currentMap === 'arena' ? arenaGame : currentMap === 'playground' ? armory : null);
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   frames++; fpsTime += dt;
   for (const b of bodies) unstretch(b);   // the parts as the ragdoll has them (applyStretch, before drawing)
   if (fpsTime >= 0.5) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }
-
-  if (renderer.xr.isPresenting) {
-    apeHead.visible = false; camera.layers.disable(HEAD_LAYER);   // in VR only mirrors draw your own head
-    if (!heightCalibrated && camera.position.y > 0.3) calibrateHeight();
-    else if (heightCalibrated) trackStandingHeight();
-    stepSnapTurn();
-    pollButtons();
-    lastSpeed = stepLocomotion(dt);
-    keepHandsOut();
-    const wrists = !playerForm;   // as the baboon (or any other form) there is no watch or tuning panel on your wrists
-    if (wrists) pollTuningInput(dt);
-    rig.updateMatrixWorld(true);
-    for (const h of hands) if (h.source) { trackHand(h, dt); stepHandPose(h, dt); }
-    checkRips(dt);
-    camera.updateMatrixWorld();
-    updateApe(camera.getWorldPosition(_apePos), camera.getWorldQuaternion(_apeQuat), dt);
-    sampleHandPoints();
-    const talkLevel = stepVoice(dt);
-    if (PLAYER_APE) PLAYER_APE.talk(talkLevel);   // the mouth stretches open, the tongue comes out, the eyes grow
-    else apeJaw.rotation.x = -0.5 * talkLevel;    // (procedural head: the chin drops; the face looks down -z)
-    const left = hands.find((h) => h.handedness === 'left');
-    if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
-    const right = hands.find((h) => h.handedness === 'right');
-    if (right && !watchAttached) { right.grip.add(watch); watchAttached = true; }
-    watch.visible = wrists && !LOST_ARMS.R;
-    // Shady (Dec 14): "remove so you can edit gravity and speed settings, the menu on your left hand". The
-    // values are fixed (TUNING_LOCKED), so the left-wrist settings panel is gone altogether.
-    hud.visible = !TUNING_LOCKED && wrists && !LOST_ARMS.L;
-    if (LOST_ARMS.R && flashlight.on) setFlashlight(false);   // no right hand, no flashlight
-    if (right && watch.visible && !LOST_ARMS.L) stepWatch(dt, right);
-    watchTimer += dt;
-    if (wrists && (watchDirty || watchTimer > 5)) { watchTimer = 0; drawWatch(); }
-    hudTimer += dt;
-    if (!TUNING_LOCKED && wrists && (hudTimer > 0.25 || hudDirty)) { hudTimer = 0; drawHud(fps, lastSpeed); }
-  } else {
-    // desktop preview: slow orbit so you can see the test room
-    const t = clock.elapsedTime * 0.15;
-    rig.quaternion.identity();
-    if (TEST_SCENE) {
-      rig.position.set(0.05, 0, 1.85);
-      camera.position.set(0, 0.85, 0);
-      camera.lookAt(0.05, 0.62, 0.95);
-      if (testLimb && testLimb.pinned) {   // gentle turntable so you see the cap from a few angles
-        testLimb.obj.quaternion.setFromAxisAngle(UP, Math.sin(clock.elapsedTime * 0.5) * 0.5).multiply(testLimb.obj.userData.baseQuat);
-      }
-    } else {
-      rig.position.set(Math.sin(t) * 6, 0.6, Math.cos(t) * 6);
-      camera.lookAt(0, 1, -3);
-    }
-    // show the ape standing at spawn, looking into the mirror (in the lobby: on the rug, looking at the hall)
-    if (currentMap === 'lobby') updateApe(_apePos.set(lobby.spawn.x, settings.height, lobby.spawn.z), _apeQuat.identity(), dt);
-    else updateApe(_apePos.set(SPAWN.x, settings.height, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2), dt);
-  }
-  // a part stuck in another body (stepStabs: lodge) moves after everything else has, so it doesn't lag
-  const lodged = [];
-  for (const b of bodies.slice()) { if (b.spit || (b.lodge && !b.primary)) lodged.push(b); else stepBody(b, dt); }   // (after what they are stuck on)
-  stepStabs(dt);
-  tearing.step(dt);
-  wounds.step(dt);
-  organs.step(dt);
-  duel.step(dt);
-  for (const b of bodies) stepBleeding(b, dt);
-  stepStrands(dt);
-  guts.step(dt);
-  stepHandBlood(dt);
-  stepBlood(dt);
-  dying.step(dt);
-  spatter.step(dt);
-  stepMapButtons(dt);
-  stepModePickers(dt);
-  if (currentMap === 'lobby') lobby.step(dt);
-  if (currentMap === 'playground') { worldBeam.step(dt); worldAir(dt, camera.getWorldPosition(_apePos)); }
-  watchFrameRate(dt, renderer.xr.isPresenting);
-  if (currentMap === 'baboon') baboonGame?.step(dt);
-  if (currentMap === 'arena') arenaGame?.step(dt);
-  if (currentMap === 'playground') armory?.step(dt);
-  NET.step?.(dt);
-  if (currentMap === 'baboon') baboonGame?.afterNet(dt);   // held apes sit in the baboon's hand
-  if (currentMap === 'arena') arenaGame?.afterNet(dt);
-  if (currentMap === 'playground') armory?.afterNet(dt);
-  flesh.step(dt);
-  stepLodged(lodged, dt);
-  for (const b of bodies) if (b.rag) applyStretch(b);
-  SKIN_TICK++;   // (bones are posed for this frame now)
-  scene.updateMatrixWorld();
-  skins.sync();
-  spatter.draw();
-  batches.sync(camera.getWorldPosition(_goreEye));
-  scene.matrixWorldAutoUpdate = false;   // (done, for the mirrors and both eyes)
-  renderMirrors();
-  scene.matrixWorldAutoUpdate = false;
-  renderer.render(scene, camera);
-  scene.matrixWorldAutoUpdate = true;
+  run(STEPS, dt);
+  run(DRAW, dt);
 });
+// you in the headset: moving, your hands, tearing, your body, voice, watch
+function stepYou(dt) {
+  apeHead.visible = false; camera.layers.disable(HEAD_LAYER);   // in VR only mirrors draw your own head
+  if (!heightCalibrated && camera.position.y > 0.3) calibrateHeight();
+  else if (heightCalibrated) trackStandingHeight();
+  stepSnapTurn();
+  pollButtons();
+  lastSpeed = stepLocomotion(dt);
+  keepHandsOut();
+  const wrists = !playerForm;   // as the baboon (or any other form) there is no watch or tuning panel on your wrists
+  if (wrists) pollTuningInput(dt);
+  rig.updateMatrixWorld(true);
+  for (const h of hands) if (h.source) { trackHand(h, dt); stepHandPose(h, dt); }
+  checkRips(dt);
+  camera.updateMatrixWorld();
+  updateApe(camera.getWorldPosition(_apePos), camera.getWorldQuaternion(_apeQuat), dt);
+  sampleHandPoints();
+  const talkLevel = stepVoice(dt);
+  if (PLAYER_APE) PLAYER_APE.talk(talkLevel);   // the mouth stretches open, the tongue comes out, the eyes grow
+  else apeJaw.rotation.x = -0.5 * talkLevel;    // (procedural head: the chin drops; the face looks down -z)
+  const left = hands.find((h) => h.handedness === 'left');
+  if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
+  const right = hands.find((h) => h.handedness === 'right');
+  if (right && !watchAttached) { right.grip.add(watch); watchAttached = true; }
+  watch.visible = wrists && !LOST_ARMS.R;
+  // Shady (Dec 14): "remove so you can edit gravity and speed settings, the menu on your left hand". The
+  // values are fixed (TUNING_LOCKED), so the left-wrist settings panel is gone altogether.
+  hud.visible = !TUNING_LOCKED && wrists && !LOST_ARMS.L;
+  if (LOST_ARMS.R && flashlight.on) setFlashlight(false);   // no right hand, no flashlight
+  if (right && watch.visible && !LOST_ARMS.L) stepWatch(dt, right);
+  watchTimer += dt;
+  if (wrists && (watchDirty || watchTimer > 5)) { watchTimer = 0; drawWatch(); }
+  hudTimer += dt;
+  if (!TUNING_LOCKED && wrists && (hudTimer > 0.25 || hudDirty)) { hudTimer = 0; drawHud(fps, lastSpeed); }
+}
+function stepPreview(dt) {
+  // desktop preview: slow orbit so you can see the test room
+  const t = clock.elapsedTime * 0.15;
+  rig.quaternion.identity();
+  if (TEST_SCENE) {
+    rig.position.set(0.05, 0, 1.85);
+    camera.position.set(0, 0.85, 0);
+    camera.lookAt(0.05, 0.62, 0.95);
+    if (testLimb && testLimb.pinned) {   // gentle turntable so you see the cap from a few angles
+      testLimb.obj.quaternion.setFromAxisAngle(UP, Math.sin(clock.elapsedTime * 0.5) * 0.5).multiply(testLimb.obj.userData.baseQuat);
+    }
+  } else {
+    rig.position.set(Math.sin(t) * 6, 0.6, Math.cos(t) * 6);
+    camera.lookAt(0, 1, -3);
+  }
+  // show the ape standing at spawn, looking into the mirror (in the lobby: on the rug, looking at the hall)
+  if (currentMap === 'lobby') updateApe(_apePos.set(lobby.spawn.x, settings.height, lobby.spawn.z), _apeQuat.identity(), dt);
+  else updateApe(_apePos.set(SPAWN.x, settings.height, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2), dt);
+}
 
 loadFromUrl();
 buildPageSliders();

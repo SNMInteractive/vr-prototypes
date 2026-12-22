@@ -67,7 +67,8 @@ export async function startNet(G) {
   NET.state = net;
   const remotes = createRemoteApes(G);
   let client = null, LBC = null, Photon = null;
-  let pubIndex = 1, wantCode = null, retry = 0, retryTimer = null;
+  let pubIndex = 1, wantCode = null, retry = 0, retryTimer = null, joinTimer = null;
+  let asked = '';                     // the room last asked for (you can change map or code while the answer is on its way)
   let ripLog = [];                    // [dummyId, partA, partB, 1 if a weapon cut it], or a cut anywhere (4th: 3, gore/cut.js) since the last reset: replayed by late joiners
   let goreLog = [];                   // and after them: half torn bodies, organs taken out, opened bellies, the dead (gore/)
   const owned = new Map();            // bodies this client moves for everyone: body -> last time held (s)
@@ -127,9 +128,11 @@ export async function startNet(G) {
     retryTimer = setTimeout(connect, 1000 * Math.min(30, 2 ** retry));
   }
   function enterRoom() {
+    clearTimeout(joinTimer);
     net.status = 'JOINING';
     terminal.dirty();
-    client.joinRoom(roomName(), { createIfNotExists: true }, { maxPlayers: net.max, isVisible: !wantCode, emptyRoomLiveTime: 5000 });
+    asked = roomName();
+    client.joinRoom(asked, { createIfNotExists: true }, { maxPlayers: net.max, isVisible: !wantCode, emptyRoomLiveTime: 5000 });
   }
   // the terminal: a code joins that room, null goes back to the public rooms
   function joinRoom(code) {
@@ -162,14 +165,21 @@ export async function startNet(G) {
   client.onError = (code, msg) => { console.warn('Photon error', code, msg); net.error = String(msg || code).toUpperCase().slice(0, 40); terminal.dirty(); };
   client.onOperationResponse = (err, msg, op) => {
     if (!err || op !== OP_JOIN) return;
+    if (asked !== roomName()) { enterRoom(); return; }   // you want another room by now
     if (err === GAME_FULL && !wantCode && pubIndex < PUBLIC_ROOMS) { pubIndex++; enterRoom(); return; }
     net.error = err === GAME_FULL ? 'THAT ROOM IS FULL' : err === MAX_CCU ? 'SERVER FULL, TRY LATER' : String(msg || err).toUpperCase().slice(0, 40);
     net.status = 'ONLINE';
     terminal.dirty();
-    if (wantCode) setTimeout(() => joinRoom(null), 1500);   // back to the public room
+    const no = asked;   // back to the public rooms; those refused too: again in a while (unless you went somewhere yourself)
+    clearTimeout(joinTimer);
+    joinTimer = setTimeout(() => { if (asked === no && !net.joined) joinRoom(null); }, wantCode ? 1500 : 8000);
   };
 
   function onJoined() {
+    if (asked !== roomName()) {   // you changed map or code on the way in: out again, to the right one (JoinedLobby -> enterRoom)
+      setTimeout(() => { if (!net.joined && client.isJoinedToRoom()) client.leaveRoom(); }, 0);
+      return;
+    }
     net.joined = true;
     net.status = 'ONLINE';
     net.error = '';

@@ -240,7 +240,8 @@ export function createWeapons(G) {
     }
     return out.setFromRotationMatrix(_m);
   }
-  const gripPos = (kind, out) => (kind === 'fruit' ? out.set(0, -0.05, -0.035) : out.set(0, 0, 0.005));
+  // (the bottle by its neck: a hand this size doesn't go round its belly)
+  const gripPos = (kind, out) => (kind === 'fruit' ? out.set(0, -0.04, -0.03) : kind === 'molotov' ? out.set(0, 0.006, 0.082) : out.set(0, 0, 0.005));
   // the rise and turn that lay a gun along this controller's ray, so it shoots where you point
   function rayTilt(h) {
     const plain = { tilt: GUN_TILT, side: 0 };

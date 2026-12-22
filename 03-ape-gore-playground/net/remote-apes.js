@@ -12,6 +12,7 @@
 // and their flashlight: a faint beam for everyone, and real light from the two nearest.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { shrinkPlayerHands } from '../look/hands.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { Timeline, bracket, lerpN, nlerpQ } from './smooth.js';
 export const COATS = [0xd8643a, 0x48a858, 0xc8a832, 0x9a5ad0, 0x3aa8c8, 0xd05088, 0x8a6a4a, 0xe0e0e8];
@@ -35,6 +36,7 @@ export function createRemoteApes(G) {
     new GLTFLoader().loadAsync('assets/ape-player.glb'),
     fetch('assets/ape-player.json').then((r) => r.json()),
   ]).then(([gltf, info]) => {
+    shrinkPlayerHands(gltf.scene, info);   // (the same smaller hands as yours)
     // the vertex colours become (AO grey, tone) once, on the shared geometry every clone uses
     gltf.scene.traverse((o) => { if (o.isSkinnedMesh && /^SM_ApePlayer_hand_[LR]$/.test(o.name) && info.wrist !== 'slim') G.taperWristCuff?.(o); });   // (no fur ball at the wrist)
     gltf.scene.traverse((o) => { if (o.isMesh && o.geometry.attributes.color && !o.name.startsWith('SM_ApeEye') && !o.parent?.name?.startsWith('SM_ApeEye') && o.material.name !== 'MAT_Ape_Mouth') G.splitTone(o.geometry); });
