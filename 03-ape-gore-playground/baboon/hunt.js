@@ -12,7 +12,7 @@ const BABOON_SCALE_PLAYER = 1.6;   // the baboon player's hands and eyes are thi
 // near tie (GRAB.armWin), so a hand against the belly is still a hand. Shady (Dec 14): "you can easily grab a
 // player hands and cut it cuz big hands cause you to rip the whole body killing the player instanly": the
 // body used to win from 48 cm away (30 cm reach + an 18 cm head start), over a hand 10 cm from the palm.
-const GRAB = {
+export const GRAB = {
   reach: 0.13, armWin: 0.05,
   head: 0.11,                                   // ball round the head
   body: { top: 0.17, bottom: 0.64, r: 0.14 },   // capsule below the head
@@ -246,9 +246,18 @@ export function createHunt(G, kit, X) {
     const b = spawnDummyAt(id, head, yaw, color);
     const gone = nr === myNr() ? G.LOST_ARMS : lost.get(nr);
     for (const S of ['L', 'R']) if (gone?.[S]) { const { arm } = tearArmOff(b, S, true); if (arm) { G.disposeApe(arm); G.removeBody(arm); } }
-    if (tear === 'cloth' || tear === 'stab') {
+    if (stab?.w) {   // killed by a weapon: what it did to the body (weapons/flesh.js)
+      const pA = piece(b, 'torso_L'), pB = piece(b, 'torso_R'), at = new THREE.Vector3().fromArray(stab.a);
+      G.flesh.finish(b, stab.w, tear, at, new THREE.Vector3().fromArray(stab.d).normalize());
+      G.emitBlood(at, _v2.set(0, 1, 0), 40, 3.2, 1.2);
+      G.addDecal(head.x, X.map.groundAt(head.x, head.z, head.y), head.z, 0.5, { grow: 1.5 });
+      sound('roar', at, 2.4, 1.1);
+      return { part: bodyOf(pA), pA, partB: bodyOf(pB), pB };
+    }
+    if (tear === 'cloth' || tear === 'stab' || tear === 'burnt') {   // (it stays whole)
       const pA = piece(b, 'torso_L'), pB = piece(b, 'torso_R');
       if (stab) G.duel.woundIt(b, stab); else G.wounds.kill(b);
+      if (tear === 'burnt') G.flesh.ignite(b);
       if (tear === 'cloth') { pA.node.getWorldPosition(_v); sound('roar', _v, 2.4, 1.1); }
       return { part: b, pA, partB: b, pB };
     }

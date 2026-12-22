@@ -24,19 +24,12 @@ export const BONES = ['chest', 'belly', 'upperarm_L', 'forearm_L', 'hand_L', 'up
 // a flashlight beam: a long faint cone from the hand (the light itself comes from a small pool of spot lights)
 const BEAM_GEO = new THREE.ConeGeometry(0.9, 7, 18, 1, true).translate(0, -3.5, 0).rotateX(Math.PI / 2);   // apex at 0, opening along -z (the way the light points)
 const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff0d0, transparent: true, opacity: 0.05, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true });   // (see-through and two-sided: one pass, see map.js)
-const FLASH_LIGHTS = 2;
 const _q4 = new Float32Array(4);
 const newState = () => ({ hp: new THREE.Vector3(), hq: new THREE.Quaternion(), k: null, km: 0, c: null, j: 0, w: null, wq: null, f: 0, fd: null });
 
 export function createRemoteApes(G) {
   const players = new Map();   // actorNr -> player
-  // spot lights for the nearest remote flashlights; always in the scene (off = 0), so the light count never changes
-  const spots = [];
-  for (let i = 0; i < FLASH_LIGHTS; i++) {
-    const l = new THREE.SpotLight(0xfff0d8, 0, 24, 0.42, 0.55, 1.2);
-    G.scene.add(l, l.target);
-    spots.push(l);
-  }
+  const spots = G.friendLights;   // spot lights for the nearest remote flashlights: always in the scene (off = 0), so the light count never changes
   let kit = null;
   const kitReady = Promise.all([
     new GLTFLoader().loadAsync('assets/ape-player.glb'),

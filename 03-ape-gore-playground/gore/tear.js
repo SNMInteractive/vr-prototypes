@@ -83,7 +83,7 @@ export function createTearing(D) {
       if (m.isSkinnedMesh) {
         const at = skinAttrs(p.kit, i++, k0, p.kit.slots.length), geo = m.geometry.clone();
         geo.setAttribute('skinIndex', at.si); geo.setAttribute('skinWeight', at.sw);
-        geo.userData.shared = false;
+        geo.userData = { ...geo.userData, shared: false };   // (a clone shares its userData with what it was made from)
         if (!m.geometry.userData.shared) m.geometry.dispose();
         m.geometry = geo;
         const old = m.skeleton;
@@ -151,7 +151,7 @@ export function createTearing(D) {
       }
       m.geometry.dispose();
       m.geometry = made[i].clone();
-      m.geometry.userData.shared = false;
+      m.geometry.userData = { ...m.geometry.userData, shared: false };
       m.position.copy(c).negate(); m.quaternion.identity(); m.scale.set(1, 1, 1);
       m.frustumCulled = false;
       p.node.add(m);
@@ -160,7 +160,7 @@ export function createTearing(D) {
     group.removeFromParent();
     for (const m of organs) {
       const own = m.geometry;
-      if (/bone|cartilage/i.test(m.userData.tissue ?? '')) { m.geometry = own.clone(); m.geometry.userData.shared = false; m.frustumCulled = false; cpuMesh(p, m, own, false); }
+      if (/bone|cartilage/i.test(m.userData.tissue ?? '')) { m.geometry = own.clone(); m.geometry.userData = { ...m.geometry.userData, shared: false }; m.frustumCulled = false; cpuMesh(p, m, own, false); }
       else { own.computeBoundingBox(); boneAt(p, own.boundingBox.getCenter(_v).y).add(m); }
     }
   }
