@@ -6,9 +6,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBuilder, seeded, canvas, lam, FACE, scatterBones, splat, clothGeo } from './build.js';
-import { createSurface } from './surface.js';
-import { TEX } from './textures.js';
-import { createAir } from './fx.js';
+import { createSurface } from '../look/surface.js';
+import { TEX } from '../look/textures.js';
+import { createAir } from '../look/fx.js';
 
 const R = { x0: -9, x1: 9, z0: -7, z1: 7, h: 4.6 }, T = 0.5;
 const PANEL = { w: 2.1, h: 1.18, y: 1.06, x: 1.3 };   // a map's picture on the vote board (its middle)

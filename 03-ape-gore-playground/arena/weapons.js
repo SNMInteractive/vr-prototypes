@@ -6,7 +6,7 @@
 // origin is the middle of the fist.
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
-import { NOISE } from './textures.js';
+import { NOISE } from '../look/textures.js';
 
 export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit'];   // (their numbers go over the net)
 export const SPEC = {

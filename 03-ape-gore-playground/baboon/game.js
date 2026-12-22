@@ -42,12 +42,15 @@ const ease = (k) => 1 - (1 - k) ** 3;
 export async function createBaboonGame(G) {
   const kit = await loadBaboonKit('assets/baboon.glb', G.envMap);
   const map = buildBaboonMap(G.scene);
-  map.loadPiles();   // skull piles show up when their model is in; colliders are there from the start
-  map.loadStatues();   // the same for the stone statues
+  map.bakeSun(G.renderer);   // the moon's shadows; again when the models below are in
+  // skull piles and stone statues show up when their models are in; colliders are there from the start
+  Promise.all([map.loadPiles(), map.loadStatues()]).then(() => map.bakeSun(G.renderer));
   const coatOf = (nr) => G.NET.remote?.(nr)?.color ?? COATS[(nr - 1) % COATS.length];   // their own coat (the lobby's dye station)
   const myNr = () => G.NET.roster?.()?.me ?? 0;
 
   const { SND, sound } = createSounds(G);
+
+  const _eyeAt = new THREE.Vector3();
 
   // ---------- the wheel ----------
   const wheel = new THREE.Group();
@@ -942,6 +945,7 @@ export async function createBaboonGame(G) {
     const wall = performance.now() / 1000;
     const dt = lastWall ? Math.min(1, wall - lastWall) : frameDt;
     lastWall = wall;
+    map.step(frameDt, G.camera.getWorldPosition(_eyeAt));
     stepRules(dt);
     if (!isMaster() && game.ph !== 'solo') game.tLeft = Math.max(0, game.tLeft - dt);
     if (game.ph === 'solo') stepAI(frameDt);

@@ -3,9 +3,9 @@
 // hanging meat at the east end. Tight, lots of corners, up and down: swords and shotguns.
 import * as THREE from 'three';
 import { createBuilder, seeded, canvas, scatterBones, splat, FACE } from './build.js';
-import { createSurface } from './surface.js';
-import { TEX } from './textures.js';
-import { createAir, createBeams } from './fx.js';
+import { createSurface } from '../look/surface.js';
+import { TEX } from '../look/textures.js';
+import { createAir, createBeams } from '../look/fx.js';
 
 const X0 = -21, X1 = 21, Z0 = -14, Z1 = 14, H = 7, T = 0.5;
 const COLD = 11.5;          // x where the cold room's wall stands

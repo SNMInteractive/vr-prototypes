@@ -15,6 +15,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createSurface } from '../look/surface.js';
+import { TEX, seeded } from '../look/textures.js';
+import { createAir } from '../look/fx.js';
 import { buildBoombox } from './boombox.js';
 import { buildStore } from './store.js';
 
@@ -32,10 +35,7 @@ export const LOBBY_SPAWN = new THREE.Vector3(0, 0, 3.5);
 export const DYES = [0x4f5f73, 0x5a7ec0, 0xc8423a, 0xd8843a, 0xd8c040, 0x7ac048, 0x3a9a58, 0x2fa0a0, 0x8a5ad0, 0xd86aa8, 0x8a5a3a, 0x8a8e96, 0x34343a, 0xe8e4dc];
 export const DYE_NAMES = ['SLATE', 'BLUE', 'RED', 'ORANGE', 'YELLOW', 'LIME', 'GREEN', 'TEAL', 'PURPLE', 'PINK', 'BROWN', 'GREY', 'BLACK', 'WHITE'];
 
-export function seeded(seed) {
-  let s = seed >>> 0;
-  return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
+export { seeded };
 export function canvas(w, h, draw) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -45,44 +45,8 @@ export function canvas(w, h, draw) {
   t.anisotropy = 4;
   return t;
 }
-export function tiled(size, draw) { const t = canvas(size, size, draw); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; }
-
-// ---- textures (tile once per metre: world-space UVs, see uvWorld) ----
 const R = seeded(1212);
-const TEX = {
-  planks: tiled(256, (x, n) => {   // floor boards: 4 boards a metre, staggered joints
-    for (let i = 0; i < 4; i++) {
-      x.fillStyle = ['#8a5c36', '#7e5330', '#93633b', '#83582f'][i];
-      x.fillRect(0, i * 64, n, 64);
-      for (let k = 0; k < 40; k++) { x.fillStyle = `rgba(60,35,15,${0.08 + R() * 0.12})`; x.fillRect(R() * n, i * 64 + R() * 64, 20 + R() * 60, 1 + R() * 2); }
-      x.fillStyle = '#4a2e18'; x.fillRect(0, i * 64, n, 3);
-      const j = (i * 97) % n; x.fillRect(j, i * 64, 3, 64);
-    }
-  }),
-  stone: tiled(256, (x, n) => {    // big stone blocks with mortar, a bit of moss low down
-    x.fillStyle = '#5a5248'; x.fillRect(0, 0, n, n);
-    for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) {
-      const w = n / 2.5, off = (r % 2) * w / 2, bx = c * w - off, by = r * 64;
-      const v = 128 + Math.floor(R() * 30);
-      x.fillStyle = `rgb(${v + 14},${v + 4},${v - 12})`;
-      for (const dx of [0, n]) { x.beginPath(); x.roundRect(bx + dx + 3, by + 3, w - 6, 58, 6); x.fill(); }
-      for (let k = 0; k < 12; k++) { x.fillStyle = `rgba(40,30,20,${0.06 + R() * 0.1})`; x.beginPath(); x.arc(R() * n, by + R() * 64, 2 + R() * 6, 0, 7); x.fill(); }
-    }
-  }),
-  beams: tiled(128, (x, n) => {
-    x.fillStyle = '#4a3020'; x.fillRect(0, 0, n, n);
-    for (let i = 0; i < 30; i++) { x.fillStyle = `rgba(20,10,5,${0.1 + R() * 0.2})`; x.fillRect(0, R() * n, n, 1 + R() * 2); }
-    x.fillStyle = '#2a1a10'; x.fillRect(0, 0, n, 6);
-  }),
-  bark: tiled(128, (x, n) => {
-    x.fillStyle = '#6a4628'; x.fillRect(0, 0, n, n);
-    for (let i = 0; i < 40; i++) { x.strokeStyle = `rgba(30,18,8,${0.2 + R() * 0.4})`; x.lineWidth = 1 + R() * 3; const p = R() * n; x.beginPath(); x.moveTo(0, p); x.bezierCurveTo(n / 3, p + (R() - 0.5) * 12, 2 * n / 3, p + (R() - 0.5) * 12, n, p); x.stroke(); }
-  }),
-  crate: tiled(128, (x, n) => {
-    x.fillStyle = '#a8763e'; x.fillRect(0, 0, n, n);
-    for (let i = 0; i < 4; i++) { x.fillStyle = '#5a3a1c'; x.fillRect(0, i * 32, n, 2); }
-    x.fillStyle = '#7a5028'; x.fillRect(0, 0, 10, n); x.fillRect(n - 10, 0, 10, n); x.fillRect(0, 0, n, 10); x.fillRect(0, n - 10, n, 10);
-  }),
+const PIC = {
   rug: canvas(512, 512, (x, n) => {
     x.fillStyle = '#7a2a22'; x.beginPath(); x.ellipse(n / 2, n / 2, n / 2 - 2, n / 2 - 2, 0, 0, 7); x.fill();
     for (const [r, c] of [[0.44, '#d8a040'], [0.4, '#7a2a22'], [0.3, '#2f6a5a'], [0.26, '#d8a040'], [0.22, '#7a2a22']]) { x.fillStyle = c; x.beginPath(); x.ellipse(n / 2, n / 2, n * r, n * r, 0, 0, 7); x.fill(); }
@@ -110,15 +74,19 @@ export function buildLobby(G) {
   group.name = 'Lobby';
   G.scene.add(group);
   const colliders = [];
-  const lam = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const surface = createSurface({ box: [MODE.x0 - 0.6, -0.4, STORE.z0 - 0.6, LOBBY.x1 + 0.6, LOBBY.h + 0.5, LOBBY.z1 + 0.6], cell: 0.3, foot: { color: 0x33261a, height: 0.4, amount: 0.7 } });
+  const mat = surface.mat, two = { side: THREE.DoubleSide };
+  const lam = (color, extra = {}) => surface.dress(new THREE.MeshLambertMaterial({ color, ...extra }), { foot: 0 });
+  const LEAF = { shine: 0.35, hard: 20, bump: 0.5, grain: 2.4, grainAmt: 0.8, foot: 0 };
   const MAT = {
-    floor: lam(0xffffff, { map: TEX.planks }), stone: lam(0xffffff, { map: TEX.stone }), beam: lam(0xffffff, { map: TEX.beams }),
-    hallFloor: lam(0xb8b0a8, { map: TEX.stone }), wood: lam(0x7a4e2a), woodDark: lam(0x4a2e18), bark: lam(0xffffff, { map: TEX.bark }),
-    crate: lam(0xffffff, { map: TEX.crate }), metal: lam(0x3a3c40), iron: lam(0x24262a),
-    leaf: lam(0x3f8a3a, { side: THREE.DoubleSide }), leafDark: lam(0x2a6430, { side: THREE.DoubleSide }), vine: lam(0x35602a),
-    pot: lam(0xa85a38), bone: lam(0xe0d6bc), rock: lam(0x6a6660), white: lam(0xe8e4dc),
-    needles: lam(0x2a6a3a), gold: lam(0xe8b830, { emissive: 0x3a2400 }), red: lam(0xb82a26), paper: lam(0xf0e6c8),
+    floor: mat(0xffe2c8, TEX.planks(), { shine: 0.3, hard: 26, stain: 0.45, foot: 0, late: 2 }), stone: mat(0xccbca6, TEX.stone(), { late: 1 }), beam: mat(0xa08a78, TEX.planks(), { foot: 0, late: 1 }),
+    hallFloor: mat(0xd8ccc0, TEX.flags(), { shine: 0.35, hard: 26, foot: 0, late: 2 }), wood: mat(0xe0b890, TEX.planks(), { shine: 0.2, foot: 0.5 }), woodDark: mat(0x947a68, TEX.planks(), { foot: 0.5 }), bark: mat(0xc89a70, TEX.bark(), { foot: 0.3 }),
+    crate: mat(0xffffff, TEX.box(), { stain: 0.45 }), metal: mat(0x44464a, null, { shine: 0.9, hard: 26, bump: 0.5, grain: 1.5, foot: 0.3 }), iron: mat(0x33353a, null, { shine: 0.9, hard: 26, bump: 0.6, grain: 1.6, foot: 0.3 }),
+    leaf: mat(0x3f8a3a, null, LEAF, two), leafDark: mat(0x2a6430, null, LEAF, two), vine: mat(0x35602a, null, LEAF),
+    pot: mat(0xa85a38, null, { bump: 0.5, grain: 1.5, grainAmt: 0.6, stain: 0.6, foot: 0.7 }), bone: mat(0xe0d6bc, null, { shine: 0.3, hard: 24, bump: 0.3, grain: 2.2, foot: 0.35 }), rock: mat(0xb0aaa0, TEX.cliff()), white: mat(0xe8e4dc, null, { foot: 0 }),
+    needles: mat(0x2a6a3a, null, { ...LEAF, bump: 1.2, grain: 3, grainAmt: 1.2 }), gold: mat(0xe8b830, null, { shine: 1.6, hard: 34, bump: 0.3, grain: 1.8, foot: 0 }, { emissive: 0x3a2400 }), red: mat(0xb82a26, null, { shine: 0.4, foot: 0 }), paper: mat(0xf0e6c8, null, { foot: 0 }),
   };
+  for (const m of [MAT.stone, MAT.hallFloor]) m.userData.tile = 2;   // (metres to a repeat; the rest: 1)
 
   // ---- static geometry, merged per material at the end ----
   const bins = new Map();   // material -> [geometry]
@@ -133,7 +101,7 @@ export function buildLobby(G) {
   }
   const collide = (x0, y0, z0, x1, y1, z1) => colliders.push({ min: new THREE.Vector3(x0, y0, z0), max: new THREE.Vector3(x1, y1, z1) });
   // a solid box (centre, size), world-tiled texture, a collider unless solid=false
-  function box(cx, cy, cz, sx, sy, sz, mat, solid = true, tile = 1) {
+  function box(cx, cy, cz, sx, sy, sz, mat, solid = true, tile = mat.userData.tile ?? 1) {
     const g = uvWorld(new THREE.BoxGeometry(sx, sy, sz).translate(cx, cy, cz), tile);
     put(g, mat);
     if (solid) collide(cx - sx / 2, cy - sy / 2, cz - sz / 2, cx + sx / 2, cy + sy / 2, cz + sz / 2);
@@ -235,39 +203,13 @@ export function buildLobby(G) {
 
   // ---- torches: an iron bracket, a stick, a flame that flickers ----
   const flames = [];
-  const flameGeo = new THREE.ConeGeometry(0.07, 0.24, 6).translate(0, 0.12, 0), innerGeo = new THREE.ConeGeometry(0.04, 0.15, 6).translate(0, 0.075, 0);
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xff7a1c, toneMapped: false }), innerMat = new THREE.MeshBasicMaterial({ color: 0xffe080, toneMapped: false });
-  const glowTex = canvas(64, 64, (x) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,170,70,0.9)'); g.addColorStop(1, 'rgba(255,120,30,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); });
-  // the glows: quads that face the camera (as sprites do), one per torch, all in one draw (stepFlames)
-  const glowMat = new THREE.ShaderMaterial({
-    uniforms: { map: { value: glowTex }, ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog) },
-    vertexShader: `#include <common>
-      #include <fog_pars_vertex>
-      attribute vec3 gPos; attribute vec2 gSize; varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        vec4 mvPosition = viewMatrix * modelMatrix * vec4(gPos, 1.0);
-        mvPosition.xy += position.xy * gSize;
-        gl_Position = projectionMatrix * mvPosition;
-        #include <fog_vertex>
-      }`,
-    fragmentShader: `uniform sampler2D map; varying vec2 vUv;
-      #include <common>
-      #include <fog_pars_fragment>
-      void main() {
-        gl_FragColor = texture2D(map, vUv);
-        #include <colorspace_fragment>
-        #include <fog_fragment>
-      }`,
-    blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: true,
-  });
   function torch(x, y, z, ry) {   // on a wall; ry: the way it sticks out (FACE.*)
     const o = new THREE.Object3D(); o.position.set(x, y, z); o.rotation.y = ry; o.updateMatrix();
     const at = (lx, ly, lz) => new THREE.Vector3(lx, ly, lz).applyMatrix4(o.matrix);
     let p = at(0, 0, 0.06); box(p.x, p.y, p.z, 0.08, 0.16, 0.12, MAT.iron, false);
     p = at(0, 0.12, 0.16); put(new THREE.CylinderGeometry(0.035, 0.025, 0.42, 6), MAT.woodDark, p.x, p.y, p.z, ry, 0.35);
     p = at(0, 0.33, 0.24); put(new THREE.CylinderGeometry(0.06, 0.045, 0.08, 6), MAT.iron, p.x, p.y, p.z);
-    flames.push({ p: at(0, 0.36, 0.24), ph: R() * 10 });   // (drawn all together: buildFlames)
+    p = at(0, 0.36, 0.24); flames.push({ x: p.x, y: p.y, z: p.z, s: 0.2 });
   }
   for (const z of [-4, 2.5]) torch(LOBBY.x0 + 0.02, 2.3, z, FACE.east);
   for (const z of [-6, 4]) torch(LOBBY.x1 - 0.02, 2.3, z, FACE.west);
@@ -311,9 +253,10 @@ export function buildLobby(G) {
     collide(x - b, y0, z - a, x + b, y1, z + a);
     collide(x - r * 0.7, y0, z - r * 0.7, x + r * 0.7, y1, z + r * 0.7);
   }
+  const staves = (g) => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * 0.85, uv.getX(i) * 2); return g; };   // planks standing up
   function barrel(x, z, y = 0) {
-    put(new THREE.CylinderGeometry(0.3, 0.3, 0.85, 10), MAT.wood, x, y + 0.425, z);
-    for (const hy of [0.15, 0.7]) put(new THREE.CylinderGeometry(0.31, 0.31, 0.05, 10), MAT.iron, x, y + hy, z);
+    put(staves(new THREE.CylinderGeometry(0.3, 0.3, 0.85, 14)), MAT.wood, x, y + 0.425, z);
+    for (const hy of [0.15, 0.7]) put(new THREE.CylinderGeometry(0.31, 0.31, 0.05, 14), MAT.iron, x, y + hy, z);
     round(x, z, 0.3, y, y + 0.85);
   }
   function plant(x, z, s = 1, seed = 1) {   // a jungle plant in a clay pot
@@ -356,7 +299,7 @@ export function buildLobby(G) {
   for (const p of piles) { p.col = { min: new THREE.Vector3(p.x - 0.3 * p.s, 0, p.z - 0.3 * p.s), max: new THREE.Vector3(p.x + 0.3 * p.s, 0.3 * p.s, p.z + 0.3 * p.s) }; colliders.push(p.col); }
   bones(5.6, -6.1, 8, 31); bones(7.2, -4.6, 6, 37);
   // the round rug in the middle
-  const rug = new THREE.Mesh(new THREE.CircleGeometry(2.4, 40), new THREE.MeshLambertMaterial({ map: TEX.rug, transparent: true }));
+  const rug = new THREE.Mesh(new THREE.CircleGeometry(2.4, 40), mat(0xffffff, null, { shine: 0, bump: 0.7, grain: 5, grainAmt: 0.6, foot: 0 }, { map: PIC.rug, transparent: true }));
   rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.006, 0.3); group.add(rug);
 
   // south-west corner: log stairs up to a plank ledge. The ledge is 40 cm thick, so a jump from under it
@@ -426,13 +369,13 @@ export function buildLobby(G) {
     const r = seeded(404);
     for (let i = 0; i < 60; i++) { x.fillStyle = '#' + new THREE.Color(DYES[i % DYES.length]).getHexString(); x.globalAlpha = 0.5 + r() * 0.4; const px = r() * w, py = r() * h * 0.8 + h * 0.2; x.beginPath(); x.arc(px, py, 6 + r() * 26, 0, 7); x.fill(); x.fillRect(px - 2, py, 4, r() * 50); }
   });
-  const splats = new THREE.Mesh(new THREE.PlaneGeometry(4, 1), new THREE.MeshLambertMaterial({ map: splatTex, transparent: true }));
+  const splats = new THREE.Mesh(new THREE.PlaneGeometry(4, 1), mat(0xffffff, null, { shine: 0.8, hard: 40, foot: 0 }, { map: splatTex, transparent: true }));
   place(splats, LOBBY.x1 - 0.015, SHELF.y + 0.5, (SHELF.z0 + SHELF.z1) / 2, FACE.west);
   place(sign([{ text: 'DYE STATION', size: 90, color: '#ffd77a' }, { text: 'DIP A HAND IN A BUCKET', size: 40 }], 2.6, 0.8), LOBBY.x1 - 0.02, 2.55, (SHELF.z0 + SHELF.z1) / 2, FACE.west);
   const buckets = [];
   const bucketGeo = new THREE.CylinderGeometry(0.115, 0.095, 0.2, 12, 1, true), bucketBottom = new THREE.CircleGeometry(0.095, 12);
   const bandGeo = new THREE.CylinderGeometry(0.108, 0.104, 0.07, 12, 1, true), paintGeo = new THREE.CircleGeometry(0.108, 16), handleGeo = new THREE.TorusGeometry(0.115, 0.006, 4, 12, Math.PI);
-  const bucketMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8, side: THREE.DoubleSide });
+  const bucketMat = mat(0x9aa0a8, null, { shine: 1, hard: 30, bump: 0.4, grain: 2, foot: 0 }, two);
   const bucketGap = (SHELF.z1 - SHELF.z0 - 0.3) / (DYES.length - 1);
   DYES.forEach((color, i) => {
     const g = new THREE.Group();
@@ -537,7 +480,7 @@ export function buildLobby(G) {
   crate(3.6, FOYER.z0 + 0.6, 0.7); crate(3.9, FOYER.z0 + 1.45, 0.5); crate(3.6, FOYER.z0 + 0.6, 0.5, 0.7);
   for (let i = 0; i < 4; i++) put(new THREE.BoxGeometry(2.2, 0.04, 0.22), MAT.wood, 2.7, 0.02 + i * 0.045, FOYER.z1 - 0.8 - i * 0.03, 0.2 + i * 0.05);
   plant(-4.4, FOYER.z0 + 0.6, 1.0, 17); plant(-2.4, FOYER.z0 + 0.55, 0.8, 19);
-  const store = buildStore(G, { group, MAT, FACE, box, box2, put, collide, sign, place, torch, plant, crate, round, ROOM: STORE });
+  const store = buildStore(G, { group, surface, MAT, FACE, box, box2, put, collide, sign, place, torch, plant, crate, round, ROOM: STORE });
 
   // ---- lights: point lights for the mode room, the store foyer and the store (the lobby uses the game's lamp).
   // They stay in the scene on every map (off there), so the light count, and so the shaders, never change.
@@ -551,52 +494,25 @@ export function buildLobby(G) {
     put(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 10), MAT.woodDark, x, y - 0.72, z);   // a wheel of wood with candles on it
     for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; put(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 5), MAT.white, x + Math.cos(a) * 0.36, y - 0.63, z + Math.sin(a) * 0.36); }
   }
-  const candleFlames = [];
-  for (const [x, y, z] of LAMPS) {
-    for (let i = 0; i < 6; i++) {
-      const a = i / 6 * Math.PI * 2;
-      candleFlames.push(new THREE.Vector3(x + Math.cos(a) * 0.36, y - 0.57, z + Math.sin(a) * 0.36));
-    }
-  }
-  // Frame rate (Shady, Dec 14): the torch flames, their glows and the candle flames were 93 meshes, a draw
-  // call each, per eye. Now 3: the outer flames, the inner flames + candle flames (instanced), and the glows
-  // (one mesh of camera-facing quads, like the sprites they were).
-  const nT = flames.length, nC = candleFlames.length;
-  const outerI = new THREE.InstancedMesh(flameGeo, flameMat, nT), innerI = new THREE.InstancedMesh(innerGeo, innerMat, nT + nC);
-  for (const m of [outerI, innerI]) { m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); group.add(m); }
-  const glowGeo = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1));
-  glowGeo.instanceCount = nT;
-  const gPos = new THREE.InstancedBufferAttribute(new Float32Array(nT * 3), 3).setUsage(THREE.DynamicDrawUsage);
-  const gSize = new THREE.InstancedBufferAttribute(new Float32Array(nT * 2), 2).setUsage(THREE.DynamicDrawUsage);
-  glowGeo.setAttribute('gPos', gPos); glowGeo.setAttribute('gSize', gSize);
-  const glows = new THREE.Mesh(glowGeo, glowMat);
-  glows.frustumCulled = false;
-  group.add(glows);
-  const _fm = new THREE.Matrix4(), _fs = new THREE.Vector3(), _fq = new THREE.Quaternion();
-  function stepFlames() {
-    flames.forEach((fl, i) => {
-      const k = 0.85 + Math.sin(t * 13 + fl.ph) * 0.08 + Math.sin(t * 29 + fl.ph * 3) * 0.06, sy = k * 1.1, g = 0.6 + k * 0.15;
-      _fm.compose(fl.p, _fq, _fs.set(1, sy, 1));
-      outerI.setMatrixAt(i, _fm); innerI.setMatrixAt(i, _fm);
-      gPos.setXYZ(i, fl.p.x, fl.p.y + 0.12 * sy, fl.p.z); gSize.setXY(i, g, g * sy);
-    });
-    candleFlames.forEach((p, i) => { _fm.compose(p, _fq, _fs.set(1, 0.9 + Math.sin(t * 17 + p.x * 5 + p.z * 3) * 0.12, 1)); innerI.setMatrixAt(nT + i, _fm); });
-    outerI.instanceMatrix.needsUpdate = innerI.instanceMatrix.needsUpdate = gPos.needsUpdate = gSize.needsUpdate = true;
-  }
+  // the torches, the candles and the dust in the air: one mesh, moved by its shader (look/fx.js)
+  for (const [x, y, z] of LAMPS) for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; flames.push({ x: x + Math.cos(a) * 0.36, y: y - 0.57, z: z + Math.sin(a) * 0.36, s: 0.07, candle: true }); }
+  const stepAir = createAir(group, flames, { n: 60, color: 0x4a3a24, box: [7, 4, 7] });
 
   // ---- merge the static pieces ----
   for (const [mat, geos] of bins) {
     const m = new THREE.Mesh(mergeGeometries(geos), mat);
     m.matrixAutoUpdate = false;
+    m.renderOrder = mat.userData.late ?? 0;   // (walls and floors after what stands in front of them)
     group.add(m);
   }
   bins.clear();
+  surface.bakeVolume(colliders, [[0, LOBBY.h - 0.9, 0], ...extraLights.slice(0, 2).map((l) => l.position.toArray())]);
 
   // ---- Shady's skull pile model (loads after the lobby is up) ----
   new GLTFLoader().loadAsync('assets/skull-pile.glb').then((gltf) => {
     const near = gltf.scene.getObjectByName('SkullPile');
     if (!near) return;
-    const mat = new THREE.MeshLambertMaterial({ map: near.material.map, normalMap: near.material.normalMap });
+    const mat = surface.dress(new THREE.MeshLambertMaterial({ map: near.material.map, normalMap: near.material.normalMap }), { foot: 0, shine: 0.25 });
     for (const p of piles) {
       const m = new THREE.Mesh(near.geometry, mat); m.position.set(p.x, 0, p.z); m.rotation.y = p.ry; m.scale.setScalar(p.s); group.add(m);
       m.updateMatrixWorld(true);
@@ -609,7 +525,6 @@ export function buildLobby(G) {
   // ---- each frame: flames, the dye buckets, the board ----
   const _h = new THREE.Vector3(), _b = new THREE.Vector3();
   let t = 0, boardT = 0, lampBase = 0;
-  stepFlames();   // (the flames in place before the first frame)
   function dip(bk, hand) {
     if (bk.cool > 0) return;
     bk.cool = 0.6;
@@ -623,7 +538,7 @@ export function buildLobby(G) {
   }
   function step(dt) {
     t += dt;
-    stepFlames();
+    stepAir(dt, G.camera.getWorldPosition(_h));
     if (G.lamp) {   // the lobby lamp flickers a touch with its candles
       lampBase = lampBase || G.lamp.intensity;
       G.lamp.intensity = lampBase * (0.96 + Math.sin(t * 11) * 0.02 + Math.sin(t * 23.7) * 0.02);
@@ -665,7 +580,7 @@ export function buildLobby(G) {
   return {
     group, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, lights: extraLights, setTree, buckets, dip, drawBoard, radio, store,
     terminal: { pos: new THREE.Vector3(LOBBY.x0 + 0.75, 0, -1.0), yaw: Math.PI / 2 },   // its front faces east, into the room
-    env: { background: 0x0c0a08, fog: [10, 48], hemi: 1.15, hemiColors: [0xd8c8b0, 0x3a2a1c], lamp: 30, lampPos: new THREE.Vector3(0, LOBBY.h - 0.9, 0) },
+    env: { background: 0x0c0a08, fog: [10, 48], hemi: 1.4, hemiColors: [0xd8c8b0, 0x3a2a1c], lamp: 30, lampPos: new THREE.Vector3(0, LOBBY.h - 0.9, 0) },
     rooms: { LOBBY, HALL, SIDE, MODE, FOYER, STORE },
   };
 }

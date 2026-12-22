@@ -1,4 +1,5 @@
-// How the Arena's surfaces take light. Three things are worked out once, when a map is built, so a frame only
+// How the maps' surfaces take light (the lobby, the playground, Bonegrin's map and the Arena).
+// Three things are worked out once, when a map is built, so a frame only
 // has to look them up:
 //   - a light volume (a small 3D texture over the map): how closed in each spot is (soft dark in corners, under
 //     bridges and belts), and how much of each lamp gets there round the walls and props
@@ -35,9 +36,12 @@ uniform highp sampler2DShadow aSun;
 uniform mat4 aSunM;
 #endif
 #ifdef A_WET
+uniform float aWet;
+#endif
+#ifdef A_LAMPS
 uniform sampler2D aLamps;
 uniform vec4 aLampR;         // x0, z0, 1 / width, 1 / depth
-uniform float aLampY, aWet;
+uniform float aLampY;
 #endif
 `;
 const SURFACE = /* glsl */`
@@ -78,9 +82,13 @@ float aVis[ 8 ] = float[ 8 ]( 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 );
 	{
 		vec4 s = aSunM * vec4( vAW + aG * 0.07, 1.0 );
 		s.xyz /= s.w;
-		aVis[ 0 ] = texture( aSun, vec3( s.xy, s.z - 0.0004 ) );
+		aVis[ A_SUN ] = texture( aSun, vec3( s.xy, s.z - 0.0004 ) );
 	}
-	aVis[ 1 ] = aV.b; aVis[ 2 ] = aV.g;
+	#if A_SUN == 0
+		aVis[ 1 ] = aV.b; aVis[ 2 ] = aV.g;
+	#else
+		aVis[ 0 ] = aV.b; aVis[ 1 ] = aV.a;
+	#endif
 #else
 	aVis[ 0 ] = aV.g; aVis[ 1 ] = aV.b; aVis[ 2 ] = aV.a;
 #endif
@@ -91,7 +99,7 @@ const LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace(
 		directLight.color *= aVis[ i ];
 		$3
 		#ifdef A_SHINE
-		if ( aFX > 0.5 ) aSpec += directLight.color * ( pow( saturate( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ) ), aHard ) * saturate( dot( geometryNormal, directLight.direction ) * 6.0 ) );
+		if ( aFX > 0.5 ) aSpec += directLight.color * ( pow( saturate( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ) ), aHard * ( 1.0 + 7.0 * aPool ) ) * saturate( dot( geometryNormal, directLight.direction ) * 6.0 ) );
 		#endif`);
 const OCCLUDE = /* glsl */`
 #ifdef A_SUN
@@ -105,7 +113,7 @@ const SHINE = /* glsl */`
 	#ifdef A_SHINE
 	outgoingLight += aSpec * aShine * 0.16 * aV.r * mix( vec3( 1.0 ), diffuseColor.rgb * 2.2, 0.45 * ( 1.0 - aPool ) );
 	#endif
-	#ifdef A_WET
+	#ifdef A_LAMPS
 	if ( aFX > 0.5 && aShine > 0.02 ) {   // the lamps overhead, mirrored
 		vec3 nW = inverseTransformDirection( normal, viewMatrix ), eW = normalize( cameraPosition - vAW );
 		vec3 r = reflect( - eW, nW );
@@ -122,8 +130,9 @@ const SHINE = /* glsl */`
 const PLAIN = { shine: 0.12, hard: 18, bump: 0.35, grain: 0.9, grainAmt: 0.5, stain: 0.35, foot: 1, top: 0, wet: 0, late: 0 };
 
 // box: [x0, y0, z0, x1, y1, z1] of the map; cell: size of the light volume's cells (m)
-// sun: the first light stands far off and throws sharp shadows. foot: { color, height, amount } sand or dirt.
-export function createSurface({ box, cell, sun = false, foot, lamps = null }) {
+// sun: which light (0 or 2) stands far off and throws sharp shadows; wide: the map is too big to see from where
+// it stands, so its picture is taken flat, along its direction. foot: { color, height, amount } sand or dirt.
+export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps = null }) {
   const [x0, y0, z0, x1, y1, z1] = box;
   const nx = Math.ceil((x1 - x0) / cell), ny = Math.ceil((y1 - y0) / cell), nz = Math.ceil((z1 - z0) / cell);
   const data = new Uint8Array(nx * ny * nz * 4).fill(255);
@@ -136,7 +145,8 @@ export function createSurface({ box, cell, sun = false, foot, lamps = null }) {
     aFootC: { value: new THREE.Color(foot.color) },
   };
   let sunRT = null;
-  if (sun) {
+  const hasSun = sun >= 0;
+  if (hasSun) {
     const depth = new THREE.DepthTexture(2048, 2048, THREE.UnsignedIntType);
     depth.compareFunction = THREE.LessEqualCompare;
     depth.minFilter = depth.magFilter = THREE.LinearFilter;
@@ -154,10 +164,10 @@ export function createSurface({ box, cell, sun = false, foot, lamps = null }) {
     };
     mat.userData.late = p.late;   // floors 2, walls 1: drawn after what stands in front of them, so hidden pixels cost nothing
     const shine = p.shine >= 0.2;   // (a dull surface skips the sums for its shine)
-    const wet = !!lamps && p.wet > 0;
+    const wet = p.wet > 0;
     mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, U, own);
-      const defs = (sun ? '#define A_SUN\n' : '') + (wet ? '#define A_WET\n' : '') + (shine ? '#define A_SHINE\n' : '');
+      const defs = (hasSun ? `#define A_SUN ${sun}\n` : '') + (wet ? '#define A_WET\n' : '') + (wet && lamps ? '#define A_LAMPS\n' : '') + (shine ? '#define A_SHINE\n' : '');
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAW;')
         .replace('#include <fog_vertex>', '#include <fog_vertex>\nvAW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
       s.fragmentShader = defs + s.fragmentShader.replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\n' + HEAD)
@@ -166,7 +176,7 @@ export function createSurface({ box, cell, sun = false, foot, lamps = null }) {
         .replace('#include <aomap_fragment>', OCCLUDE)
         .replace('#include <envmap_fragment>', SHINE);
     };
-    mat.customProgramCacheKey = () => `arena-surface${sun ? 's' : ''}${wet ? 'w' : ''}${shine ? 'g' : ''}`;
+    mat.customProgramCacheKey = () => `map-surface${hasSun ? `s${sun}` : ''}${wet ? 'w' : ''}${wet && lamps ? 'l' : ''}${shine ? 'g' : ''}`;
     return mat;
   }
   // tex: { map, normalMap } from textures.js, or none for a plain colour
@@ -216,23 +226,29 @@ export function createSurface({ box, cell, sun = false, foot, lamps = null }) {
         out[c] = w > 2 ? v * (1 - occ[c]) : v;
       }
     };
-    if (sun) {
+    if (hasSun) {
       const sky = new Float32Array(N);   // open to the sky, softly
       for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) { let v = 1; for (let j = ny - 1; j >= 0; j--) { const c = i + j * sy + k * sz; sky[c] = v; v *= 1 - occ[c]; } }
       blurH(sky, 1); blurH(sky, 2);
       for (let c = 0; c < N; c++) data[c * 4 + 1] = 255 * Math.min(1, sky[c] * 1.15);
-      if (lights[1]) seen(lights[1], 2);
+      if (sun === 0) { if (lights[1]) seen(lights[1], 2); } else { seen(lights[0], 2); seen(lights[1], 3); }
     } else lights.slice(0, 3).forEach((l, i) => seen(l, i + 1));
     vol.needsUpdate = true;
   }
 
   // ---- the sun's picture of the map (drawn once, and once more when the models are in) ----
   function bakeSun(renderer, group, light) {
-    if (!sun) return;
-    const cam = new THREE.PerspectiveCamera(66, 1, 8, 90), scene = new THREE.Scene(), mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 });
+    if (!hasSun) return;
+    const cam = wide ? new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 300) : new THREE.PerspectiveCamera(66, 1, 8, 90), scene = new THREE.Scene(), mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 });
     cam.position.set(light[0], light[1], light[2]);
     cam.lookAt((x0 + x1) / 2, 0, (z0 + z1) / 2);
     cam.updateMatrixWorld();
+    if (wide) {   // just big enough for the whole map
+      const b = new THREE.Box3(), v = new THREE.Vector3();
+      for (let i = 0; i < 8; i++) b.expandByPoint(v.set(i & 1 ? x0 : x1, i & 2 ? 0 : y1, i & 4 ? z0 : z1).applyMatrix4(cam.matrixWorldInverse));
+      Object.assign(cam, { left: b.min.x, right: b.max.x, bottom: b.min.y, top: b.max.y, near: -b.max.z - 2, far: -b.min.z + 2 });
+      cam.updateProjectionMatrix();
+    }
     group.updateMatrixWorld(true);
     group.traverse((o) => {
       if (!o.isMesh || o.isInstancedMesh || o.userData.noShadow || o.material.transparent || o.material.side === THREE.BackSide) return;
