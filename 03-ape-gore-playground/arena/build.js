@@ -4,24 +4,11 @@
 // Quest). Rules from Shady's playtests: no two faces share a plane, colliders never bigger than what you see.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { seeded, canvas, tiled, uvWorld } from '../lobby/lobby.js';
+import { seeded, canvas, uvWorld } from '../lobby/lobby.js';
 
-export { seeded, canvas, tiled };
+export { seeded, canvas };
 export const lam = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
 export const FACE = { south: 0, north: Math.PI, east: Math.PI / 2, west: -Math.PI / 2 };   // the way a sign (a plane facing +z) looks
-
-// speckles for a texture: [colour, count, smallest radius, biggest, alpha]; each dot wraps round the edges
-export function speckle(x, n, r, spots) {
-  for (const [color, count, r0, r1, alpha] of spots) {
-    x.fillStyle = color;
-    for (let i = 0; i < count; i++) {
-      x.globalAlpha = alpha * (0.4 + 0.6 * r());
-      const px = r() * n, py = r() * n, rr = r0 + r() * (r1 - r0);
-      for (const [dx, dy] of [[0, 0], [n, 0], [-n, 0], [0, n], [0, -n]]) { x.beginPath(); x.arc(px + dx, py + dy, rr, 0, 7); x.fill(); }
-    }
-  }
-  x.globalAlpha = 1;
-}
 
 // a soft dark patch where something stands on the floor (one texture, nine-patch by geometry: soft edge, dark middle)
 let shadeMat = null;
@@ -32,7 +19,8 @@ function shadeMaterial() {
   });
 }
 
-export function createBuilder(parent, name) {
+// surface: how the map's materials take light (surface.js)
+export function createBuilder(parent, name, surface) {
   const group = new THREE.Group();
   group.name = name;
   group.visible = false;
@@ -115,13 +103,13 @@ export function createBuilder(parent, name) {
     for (const [mat, geos] of bins) {
       const m = new THREE.Mesh(mergeGeometries(geos), mat);
       m.matrixAutoUpdate = false;
-      if (mat === shadeMat) m.renderOrder = 1;
+      m.renderOrder = mat === shadeMat ? 1 : mat.userData.late ?? 0;
       group.add(m);
       for (const g of geos) g.dispose();
     }
     bins.clear();
   }
-  return { group, colliders, put, collide, box, box2, round, shade, stairs, sign, place, groundAt, finish };
+  return { group, surface, colliders, put, collide, box, box2, round, shade, stairs, sign, place, groundAt, finish };
 }
 
 // ---------- shared pieces ----------
@@ -131,11 +119,12 @@ export function scatterBones(B, mat, x, z, n, spread, seed, y = 0) {
   for (let i = 0; i < n; i++) B.put(i % 4 === 0 ? skullGeo : boneGeo, mat, x + (r() - 0.5) * spread, y + (i % 4 === 0 ? 0.07 : 0.025), z + (r() - 0.5) * spread, r() * 6.3, i % 4 === 0 ? 0 : Math.PI / 2, 0);
 }
 // dried blood: a splat with drops round it (one texture for the whole Arena)
-let splatMat = null;
-export function splatMaterial() {
-  return splatMat ??= new THREE.MeshLambertMaterial({
+let splatMap = null;
+const bloodMats = new Map();   // surface -> its blood: still a little wet, so it shines
+function bloodMaterial(surface) {
+  if (!bloodMats.has(surface)) bloodMats.set(surface, surface.mat(0xffffff, null, { shine: 0.75, hard: 60, bump: 0.5, grain: 1.7, grainAmt: 0.5, stain: 0.2, foot: 0 }, {
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-    map: canvas(256, 256, (x) => {
+    map: splatMap ??= canvas(256, 256, (x) => {
       const r = seeded(66);
       x.fillStyle = '#4a0a08';
       x.globalAlpha = 0.85;
@@ -144,10 +133,11 @@ export function splatMaterial() {
       x.fillStyle = '#2a0404'; x.globalAlpha = 0.35;
       for (let i = 0; i < 10; i++) { const a = r() * 7, d = r() * 40; x.beginPath(); x.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 8 + r() * 18, 0, 7); x.fill(); }
     }),
-  });
+  }));
+  return bloodMats.get(surface);
 }
 const splatGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-export function splat(B, x, z, s, a = 0, y = 0) { B.put(splatGeo, splatMaterial(), x, y + 0.012, z, a, 0, 0, s, 1, s * 0.8); }
+export function splat(B, x, z, s, a = 0, y = 0) { B.put(splatGeo, bloodMaterial(B.surface), x, y + 0.012, z, a, 0, 0, s, 1, s * 0.8); }
 // a hanging cloth: heavier folds toward the bottom, a torn hem
 export function clothGeo(w, h, seed, tears = 7) {
   const r = seeded(seed), nx = tears * 2, ny = 6, g = new THREE.PlaneGeometry(w, h, nx, ny), p = g.attributes.position;

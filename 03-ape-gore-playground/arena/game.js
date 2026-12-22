@@ -20,6 +20,7 @@ import { buildArenaLobby } from './lobby.js';
 import { buildPit } from './pit.js';
 import { buildMeatworks } from './meatworks.js';
 import { KINDS, SPEC, createWeapons, weaponSounds } from './weapons.js';
+import { watchFrameRate } from './surface.js';
 
 const URLQ = new URLSearchParams(location.search);
 const NEED = URLQ.get('solo') === '1' ? 1 : 2;   // ?solo=1: a match starts with one ape, to look round and test
@@ -42,6 +43,7 @@ export async function createArenaGame(G) {
   G.scene.add(root);
   const lobby = buildArenaLobby(root, [{ name: 'THE BONE PIT', picture: 'assets/arena/pit.jpg' }, { name: 'THE MEATWORKS', picture: 'assets/arena/meatworks.jpg' }]);
   const maps = [buildPit(root), buildMeatworks(root)];
+  for (const m of maps) if (m.bakeSun) { m.bakeSun(G.renderer); m.loadModels.then(() => m.bakeSun(G.renderer)); }   // its shadows; again when the statues are in
   const areas = [lobby, ...maps];
   let area = lobby;
   G.makeMapButton(lobby.group, lobby.button.pos, lobby.button.yaw, 'LOBBY', 'LEAVE THE ARENA', 0xd8a040, () => G.setMap('lobby'), lobby.colliders);
@@ -904,6 +906,7 @@ export async function createArenaGame(G) {
     W.step(frameDt);
     stepBanner(dt);
     area.step(frameDt, G.camera.getWorldPosition(_eye));
+    watchFrameRate(frameDt, G.renderer.xr.isPresenting);
     uiT -= dt;
     if (uiT <= 0 && area === lobby) { uiT = 0.25; drawBoards(); }
   }
