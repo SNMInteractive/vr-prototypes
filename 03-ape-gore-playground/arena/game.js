@@ -2,7 +2,7 @@
 //
 // You arrive in the Arena's own lobby (lobby.js). With two apes there the vote opens: put a hand on one of the
 // two pictures on the board. The map with the most votes is played (a tie or no votes: a coin toss). Five
-// minutes, everyone against everyone, with the swords, katanas, axes, pistols, shotguns and molotovs lying about the
+// minutes, everyone against everyone, with the swords, katanas, axes, daggers, pistols, shotguns and molotovs lying about the
 // map (weapons/); killed, you are back a few seconds later somewhere else. One minute in, a bone fruit grows at a
 // random hidden spot: whoever holds it to their mouth becomes Bonegrin (baboon/hunt.js: grabbing, tearing,
 // biting) for 45 seconds or until killed. Most points when the time is up wins, and it's back to the vote.

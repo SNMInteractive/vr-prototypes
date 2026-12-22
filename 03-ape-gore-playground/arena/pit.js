@@ -185,6 +185,7 @@ export function buildPit(parent) {
     p = turn(q, 17, -17); P(q % 2 ? 'pistol' : 'axe', p[0], 0, p[1]);
     p = turn(q, -15, -21.5); P('pistol', p[0], LOW.h, p[1]);
     p = turn(q, 5.2, -9.4); P('molotov', p[0], 0, p[1]);
+    p = turn(q, 9.2, -17.2); P('dagger', p[0], 0, p[1]);
     p = turn(q, 16, -1.6); spawns.push(V(p[0], 0, p[1]));
     p = turn(q, -13, -17.6); spawns.push(V(p[0], 0, p[1]));
     p = turn(q, 0, -21.6); spawns.push(V(p[0], 0, p[1]));

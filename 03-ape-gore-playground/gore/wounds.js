@@ -8,7 +8,7 @@ import * as THREE from 'three';
 
 export const HURT = {
   bleedOut: 4.6,               // wounds that kill by themselves: a stab counts 0.7 to 1.4, times where it is:
-  part: { torso: 1, head: 1.2, upperarm: 0.6, forearm: 0.4, hand: 0.3 },
+  part: { torso: 1, belly: 1, head: 1.2, skull: 1, upperarm: 0.6, forearm: 0.4, hand: 0.3 },
   belly: 2.1,                  // belly wounds (0.8 to 1.5 a stab) before it opens
 };
 // the spots that kill, in the model's frame (x across, y up, z forward); the heart and brain from the organs' own
@@ -162,8 +162,9 @@ export function createWounds(D) {
 
   // blood on the bone that did it
   function bloody(bl) {
-    const col = bl.stub?.geometry.attributes.color;
-    if (!col || bl.bloody > 2) return;
+    if (!bl.stub || bl.bloody > 2) return;
+    bl.stub.geometry = bl.stub.geometry.clone();   // (a new shape, so the batch it is drawn in takes it over)
+    const col = bl.stub.geometry.attributes.color;
     bl.bloody = (bl.bloody ?? 0) + 1;
     for (let i = 0; i < col.count; i++) { const k = 0.45 + 0.35 * Math.sin(i * 2.3) ** 2; col.setXYZ(i, col.getX(i) * (1 - k) + 0.13 * k, col.getY(i) * (1 - k), col.getZ(i) * (1 - k) + 0.004 * k); }
     col.needsUpdate = true;

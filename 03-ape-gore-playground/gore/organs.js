@@ -8,6 +8,9 @@
 // beating for a while. In your hand you feel each beat: squeeze with it and it stays alive, beats harder and pumps
 // more blood with every beat you hit in a row; miss, or stop, and it slows down and dies. Four even squeezes
 // bring a stopped heart back.
+//
+// The eyes come out too (Dec 22: "make it so you can grab the eyes and pull them out"), of anybody, no cut needed: take
+// hold of one and pull. It gives a little, slides out of its socket, and pops out with the nerve behind it.
 import * as THREE from 'three';
 import { heartGeometry, heartMaterial } from './heart.js';
 
@@ -22,6 +25,7 @@ export const HEART = {
   gain: 0.2, miss: 0.05,     // life for a squeeze on the beat, off it
   revive: 4, even: [0.5, 1.2],   // squeezes to bring a stopped one back, s between them
 };
+export const EYE = { reach: 0.062, give: 0.085, out: 0.55, nerve: 0.045 };   // m from your palm or finger to it, m of pull until it pops, how much of the pull it follows, m of nerve on it
 const rnd = (a, b) => a + Math.random() * (b - a), clamp = THREE.MathUtils.clamp;
 
 // D: what it uses of index.html. closed(p): that part's cut isn't open yet; now(): s; send(msg): to the other players
@@ -58,6 +62,143 @@ export function createOrgans(D) {
     for (const m of p.midFace?.organs ?? []) if (m.parent && NAMES.test(m.userData.organ)) { if (!out.has(m.userData.organ)) out.set(m.userData.organ, []); out.get(m.userData.organ).push(m); }
     return out;
   }
+  // ---------- eyes ----------
+  const pulls = [];      // eyes a hand is pulling at: { p, h, mesh, home, from, c, n, way, snd }
+  const mids = new WeakMap();
+  function eyeAt(p) {    // the middle of a part's eye and the way it looks out, in the model's frame; r: its size
+    const g = p.eye.geometry;
+    let m = mids.get(g);
+    if (!m) { g.computeBoundingBox(); const c = g.boundingBox.getCenter(new THREE.Vector3()), s = g.boundingBox.getSize(new THREE.Vector3()); mids.set(g, (m = { c, r: Math.min(s.x, s.y) / 2, n: new THREE.Vector3(Math.sign(c.x) * 0.3, 0.04, 1).normalize() })); }
+    return m;
+  }
+  function pickEye(h) {
+    let best = null, bd = EYE.reach;
+    D.indexTip(h, _v2);
+    for (const b of D.bodies) {
+      if (!b.pieces || b.netHeld || b.obj.position.distanceToSquared(h.pos) > 1.4) continue;
+      for (const p of b.pieces) {
+        if (!p.eye?.parent || pulls.some((e) => e.p === p)) continue;
+        p.eye.updateWorldMatrix(true, false);
+        _v.copy(eyeAt(p).c).applyMatrix4(p.eye.matrixWorld);
+        const d = Math.min(_v.distanceTo(h.pos), _v.distanceTo(_v2) + 0.012);
+        if (d < bd) { bd = d; best = p; }
+      }
+    }
+    return best;
+  }
+  function grabEye(h) {
+    const p = h && D.canRip() ? pickEye(h) : null;
+    if (!p) return false;
+    const m = p.eye, e = eyeAt(p);
+    pulls.push((h.eye = { p, h, mesh: m, home: m.position.clone(), from: m.parent.worldToLocal(h.pos.clone()), c: e.c, n: e.n, way: 0, snd: 0 }));
+    D.pulse(h, 0.4, 40);
+    D.playSound('squish', h.pos, 0.6, 1.35);
+    return true;
+  }
+  function dropEye(h) {   // let go before it was out: back it slides
+    const E = h.eye;
+    h.eye = null;
+    if (!E) return false;
+    E.h = null;
+    return true;
+  }
+  function stepEyes(dt) {
+    for (let i = pulls.length - 1; i >= 0; i--) {
+      const E = pulls[i], { p, h, mesh: m } = E, T = D.bodyOfPiece(p);
+      if (!T || p.eye !== m || !m.parent) { if (h?.eye === E) h.eye = null; pulls.splice(i, 1); continue; }
+      if (!h) {
+        m.position.lerp(E.home, 1 - Math.exp(-dt * 22));
+        if (m.position.distanceTo(E.home) < 0.0008) { m.position.copy(E.home); pulls.splice(i, 1); }
+        continue;
+      }
+      // how far the hand has gone from where it took hold, out of the head
+      m.parent.worldToLocal(_v.copy(h.pos)).sub(E.from);
+      const len = _v.length(), out = _v.dot(E.n), way = Math.max(out, len * 0.6);
+      m.position.copy(E.home).addScaledVector(E.n, Math.max(0, out) * EYE.out).addScaledVector(_v2.copy(_v).addScaledVector(E.n, -out).clampLength(0, 0.03), 0.4);
+      if (way > E.snd + 0.02) { E.snd = way; D.playSound('tearstep', h.pos, 0.25 + way * 4, 1.5); m.parent.localToWorld(_v2.copy(E.c).sub(p.kit.center)); D.emitBlood(_v2, h.vel, 4, 0.6, 0.9); }
+      D.pulse(h, Math.min(1, 0.15 + way * 7), 18);
+      if (way < EYE.give) continue;
+      m.position.copy(E.home).addScaledVector(E.n, EYE.give * EYE.out);
+      h.eye = null; pulls.splice(i, 1);
+      pluck(p, 'eye', h);
+    }
+  }
+  // the bit of nerve that stays on it
+  let nerve = null;
+  function nerveGeo() {
+    if (nerve) return nerve;
+    const g = new THREE.CylinderGeometry(0.0062, 0.0026, EYE.nerve, 8, 6, false).translate(0, -EYE.nerve / 2, 0), P = g.attributes.position, col = new Float32Array(P.count * 3);
+    for (let i = 0; i < P.count; i++) { const y = P.getY(i) / EYE.nerve; P.setX(i, P.getX(i) + 0.007 * Math.sin(y * 7)); P.setZ(i, P.getZ(i) + 0.005 * Math.sin(y * 5 + 1) * -y); const k = 0.5 + 0.5 * Math.sin(i * 2.7 + y * 20); col.set([0.62 - 0.25 * k, 0.12 + 0.12 * k, 0.12 + 0.08 * k], i * 3); }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    g.rotateX(Math.PI / 2);   // (behind it: the eye looks along +z)
+    return (nerve = g);
+  }
+  // the socket it leaves
+  function socket(p, T, quiet) {
+    const F = D.flesh(), e = eyeAt({ eye: { geometry: p.kit.eyeGeo } }), skin = p.skins[0], kitGeo = p.kit.meshes[0].geo;
+    const same = skin.geometry === kitGeo, geo = hollowOut(kitGeo, e);
+    p.kit = { ...p.kit, meshes: [{ ...p.kit.meshes[0], geo }], eyeGeo: null };
+    skin.geometry = same ? geo : hollowOut(skin.geometry, e);
+    lining(p, geo, e);
+    const at = e.c.clone().sub(p.kit.center).addScaledVector(e.n, -0.012);
+    F.bleeds(T, p, [at], e.n, quiet ? 0.15 : 0.5, 1);
+    return at;
+  }
+  // the skin behind the ball sinks in
+  const SOCKET = 0.024;   // m deep, from the middle of the ball
+  const beside = (e, v) => { const d = v.sub(e.c).dot(e.n); return { d, t: v.addScaledVector(e.n, -d).length() / e.r }; };
+  function hollowOut(from, e) {
+    const g = from.clone(), P = from.attributes.position.clone(), N = from.attributes.normal.clone(), moved = new Set();
+    g.userData = { ...from.userData, shared: false };
+    for (let i = 0; i < P.count; i++) {
+      const { d, t } = beside(e, _v.fromBufferAttribute(P, i));
+      if (t >= 1 || d < -0.03) continue;
+      const k = THREE.MathUtils.smoothstep(1 - t, 0, 0.26), to = -SOCKET * Math.sqrt(Math.max(0, 1 - t * t));
+      _v2.fromBufferAttribute(P, i).addScaledVector(e.n, (to - d) * k);
+      P.setXYZ(i, _v2.x, _v2.y, _v2.z); moved.add(i);
+    }
+    // (their normals again)
+    const I = from.index?.array, n = I ? I.length : P.count, sum = new Map(), at = (i) => `${Math.round(P.getX(i) * 2e4)},${Math.round(P.getY(i) * 2e4)},${Math.round(P.getZ(i) * 2e4)}`, a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let i = 0; i < n; i += 3) {
+      const q = [0, 1, 2].map((k) => (I ? I[i + k] : i + k));
+      if (!q.some((k) => moved.has(k))) continue;
+      a.fromBufferAttribute(P, q[0]); b.fromBufferAttribute(P, q[1]).sub(a); c.fromBufferAttribute(P, q[2]).sub(a); b.cross(c);
+      for (const k of q) if (moved.has(k)) { const s = at(k); if (!sum.has(s)) sum.set(s, new THREE.Vector3()); sum.get(s).add(b); }
+    }
+    for (const i of moved) { const v = sum.get(at(i)); if (v?.lengthSq()) { a.copy(v).normalize(); N.setXYZ(i, a.x, a.y, a.z); } }
+    g.setAttribute('position', P); g.setAttribute('normal', N);
+    return g;
+  }
+  // raw flesh over it: wet and torn round the edge, dark at the bottom
+  function lining(p, geo, e) {
+    const P = geo.attributes.position, N = geo.attributes.normal, I = geo.index?.array, n = I ? I.length : P.count, c = p.kit.center, ids = new Map(), pos = [], uv = [], col = [], idx = [];
+    const ax = new THREE.Vector3(0, 1, 0).cross(e.n).normalize(), ay = e.n.clone().cross(ax), q = new THREE.Vector3();
+    const put = (i) => {
+      q.fromBufferAttribute(P, i);
+      const s = `${Math.round(q.x * 2e4)},${Math.round(q.y * 2e4)},${Math.round(q.z * 2e4)}`;
+      if (ids.has(s)) return ids.get(s);
+      const x = _v.copy(q).sub(e.c).dot(ax), y = _v.dot(ay), { d, t } = beside(e, _v.copy(q)), a = Math.atan2(y, x);
+      _v2.fromBufferAttribute(N, i);
+      const lip = 0.0006 + 0.0032 * Math.exp(-(((t - 0.98) / 0.12) ** 2)) * (0.6 + 0.4 * Math.sin(a * 7 + 1) * Math.sin(a * 3));
+      q.addScaledVector(_v2, lip).sub(c);
+      pos.push(q.x, q.y, q.z);
+      uv.push((x * 1.6 + d) * 2 + 0.3, (y * 1.6 + d) * 2);
+      const k = t > 0.9 ? 1.05 - 0.6 * Math.min(1, (t - 0.9) / 0.25) : 0.06 + 0.99 * THREE.MathUtils.smoothstep(t, 0.3, 0.92), streak = 0.82 + 0.18 * Math.sin(a * 9 + t * 5);
+      col.push(k * streak, 0.86 * k * streak, 0.84 * k * streak);
+      ids.set(s, ids.size);
+      return ids.size - 1;
+    };
+    for (let i = 0; i < n; i += 3) {
+      const tri = [0, 1, 2].map((k) => (I ? I[i + k] : i + k));
+      const near = tri.map((k) => beside(e, _v.fromBufferAttribute(P, k)));
+      if (!near.some((m) => m.t < 0.97 && m.d > -0.04) || near.some((m) => m.t > 1.45)) continue;
+      const [a, b, d] = tri.map(put);
+      if (a !== b && b !== d && a !== d) idx.push(a, b, d);
+    }
+    if (idx.length) D.flesh().addShape(p, pos, uv, col, idx);
+  }
+
   // the organ a hand at `at` would take: { p, name, meshes, d } or null. Only from the open side of the cut.
   function pick(at) {
     let best = null;
@@ -65,8 +206,7 @@ export function createOrgans(D) {
       if (!b.pieces || b.obj.position.distanceToSquared(at) > 1) continue;
       for (const p of b.pieces) {
         if (!p.midFace || !p.organsShown || D.closed(p)) continue;
-        const cap = p.kit.caps.find((c) => c.joint === 'mid');
-        for (const [name, meshes] of exposed(p)) for (const m of meshes) {
+        for (const cap of p.openCaps ?? []) for (const [name, meshes] of exposed(p)) for (const m of meshes) {
           m.updateWorldMatrix(true, false);
           m.worldToLocal(_v.copy(at));   // (model frame)
           if (_v2.subVectors(_v, cap.origin).dot(cap.n) < -0.05) continue;
@@ -74,7 +214,7 @@ export function createOrgans(D) {
           for (let i = 0; i < pos.count; i += 2) {
             if ((pos.getX(i) - cap.origin.x) * cap.n.x < -0.06) continue;   // too deep in the meat
             const d = Math.hypot(pos.getX(i) - _v.x, pos.getY(i) - _v.y, pos.getZ(i) - _v.z);
-            if (d < REACH && (!best || d < best.d)) best = { p, name, d };
+            if (d < REACH && (!best || d < best.d)) best = { p, name, d, cap };
           }
         }
       }
@@ -83,8 +223,8 @@ export function createOrgans(D) {
   }
   const keyOf = (p, name) => `${name}@${p.name}`;
   // out it comes; h: the hand that took it (null: another player's)
-  function pluck(p, name, h, quiet = false) {
-    const meshes = exposed(p).get(name), T = D.bodyOfPiece(p);
+  function pluck(p, name, h, quiet = false, by = null) {
+    const T = D.bodyOfPiece(p), isEye = name === 'eye', meshes = isEye ? (p.eye?.parent ? [p.eye] : null) : exposed(p).get(name);
     if (!meshes?.length || !T) return null;
     const box = new THREE.Box3(), at = meshes[0], nest = at.parent;
     for (const m of meshes) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox); }
@@ -95,15 +235,27 @@ export function createOrgans(D) {
     root.position.copy(mid).applyMatrix4(at.matrixWorld);
     root.add(soft);
     for (const m of meshes) { m.position.copy(mid).negate(); soft.add(m); }
-    p.midFace.organs = p.midFace.organs.filter((m) => !meshes.includes(m));
+    if (isEye) {
+      const e = eyeAt(p), tail = new THREE.Mesh(nerveGeo(), p.eye.material);
+      tail.quaternion.setFromUnitVectors(_v.set(0, 0, 1), e.n); tail.position.copy(e.n).multiplyScalar(-e.r * 0.86);
+      soft.add(D.batches.add(tail));
+      p.eye = null;
+      if (quiet) for (const q of T.pieces) if (q !== p && q.eye && q.side === p.side) { q.eye.removeFromParent(); q.eye = null; q.kit.eyeGeo = null; }   // (late: the other half of one that is cut by now)
+      socket(p, T, quiet);
+      T.ape.hurt = (T.ape.hurt ?? 0) + 1.2;
+      if (!T.ape.dead && !quiet) { if (T.pinned) D.startRock(T, _v.copy(e.n).negate().transformDirection(p.node.matrixWorld), 0.7); T.spasm = Math.max(T.spasm ?? 0, 1.1); }
+    } else {
+      p.midFace.organs = p.midFace.organs.filter((m) => !meshes.includes(m));
+      if (!p.peel) D.tunnels.redo(p);
+    }
     const samples = D.spreadPoints(meshes[0].geometry.attributes.position, 8).map((s) => s.sub(mid));
     const b = D.makeBody(root, samples, 'organ', { box: box.clone().translate(mid.clone().negate()), angK: 3, bleed: 7, soft, squash: 0, squashV: 0, organ: { id: p.ape.id, name: keyOf(p, name), kind: name } });
     b.vel.copy(T.vel ?? _v.set(0, 0, 0));
     loose.push(b);
     while (loose.length > MAX_LOOSE) { const i = loose.findIndex((o) => !o.primary && !o.netHeld); if (i < 0) break; const o = loose.splice(i, 1)[0]; forget(o); D.removeBody(o); }
     // vessels and shreds hold it for a moment
-    const cap = p.kit.caps.find((c) => c.joint === 'mid'), back = _v.copy(mid).addScaledVector(cap.n, -0.02);
-    if (T.obj && !quiet) for (const [kind, n] of [['vessel', name === 'heart' ? 4 : 2], ['flesh', 2], ['tendon', 1]]) for (let i = 0; i < n; i++) {
+    const cap = isEye ? { n: eyeAt({ eye: meshes[0] }).n } : by ?? p.openCaps?.[0] ?? p.kit.caps[0], back = _v.copy(mid).addScaledVector(cap.n, -0.02);
+    if (T.obj && !quiet) for (const [kind, n] of isEye ? [['nerve', 1], ['vessel', 2], ['flesh', 1]] : [['vessel', name === 'heart' ? 4 : 2], ['flesh', 2], ['tendon', 1]]) for (let i = 0; i < n; i++) {
       const s = _v2.set(rnd(-0.02, 0.02), rnd(-0.03, 0.03), rnd(-0.02, 0.02));
       D.addStrand(T, back.clone().add(s).sub(p.kit.center), b, s.clone().multiplyScalar(0.6), { na: nest, nb: root, kind, ...(name === 'heart' && kind === 'vessel' ? { r: rnd(0.0045, 0.0065) } : {}) });
     }
@@ -126,7 +278,8 @@ export function createOrgans(D) {
   }
   function grab(h) {
     const o = pick(h.pos);
-    return o ? pluck(o.p, o.name, h) : null;
+    if (!o && grabEye(h)) return true;
+    return o ? pluck(o.p, o.name, h, false, o.cap) : null;
   }
   function forget(b) { const i = b.heart ? hearts.indexOf(b.heart) : -1; if (i >= 0) hearts.splice(i, 1); }
 
@@ -242,6 +395,7 @@ export function createOrgans(D) {
 
   function step(dt) {
     if (dt <= 0) return;
+    stepEyes(dt);
     for (let i = loose.length - 1; i >= 0; i--) { const b = loose[i]; if (!D.bodies.includes(b)) { loose.splice(i, 1); forget(b); } else stepLoose(b, dt); }
     for (let i = hearts.length - 1; i >= 0; i--) {
       const H = hearts[i];
@@ -252,17 +406,20 @@ export function createOrgans(D) {
   // another player's: took an organ ('o'), squeezed the heart ('b')
   function fromNet(d, quiet = false) {
     if (d.k === 'o') {
-      const p = D.findPiece(d.d, d.p);
-      if (p) return pluck(p, d.o, null, quiet);
+      // (joining late: it may have been cut since, and the organ be in another piece of the same side)
+      const p = D.findPiece(d.d, d.p), has = (q) => (d.o === 'eye' ? q.eye?.parent : exposed(q).has(d.o)), at = p && !has(p) ? D.bodies.filter((b) => b.ape?.id === d.d).flatMap((b) => b.pieces ?? []).find((q) => q.side === p.side && has(q)) : p;
+      if (at) return pluck(at, d.o, null, quiet);
     } else if (d.k === 'b') {
       const b = loose.find((o) => o.organ.id === d.d && o.organ.name === d.o), H = b?.heart;
       if (H) { H.life = d.l / 100; H.ph = 0; H.lastPress = now(); beat(H, d.v / 100, !!d.g, null); }
     }
     return null;
   }
-  function clear() { hearts.length = 0; loose.length = 0; }
+  // cut through (gore/cut.js): it is just meat now
+  function lose(H) { const i = hearts.indexOf(H); if (i >= 0) hearts.splice(i, 1); H.mesh.removeFromParent(); H.mat.dispose(); if (H.piece.ape) H.piece.ape.heart = null; }
+  function clear() { hearts.length = 0; loose.length = 0; for (const e of pulls) if (e.h) e.h.eye = null; pulls.length = 0; }
   const probe = heartMaterial(D.organWet);   // (its shader is built with the others at load)
   // how your fingers close round what you hold
-  const grip = (h) => { const b = h.held; if (b?.kind !== 'organ') return null; const s = triggerOf(h) * 0.3; return { index: 0.32 + s, big: 0.4 + s, thumb: 0.35 }; };
-  return { hearts, loose, prepare, makeHeart, pick, pluck, grab, step, fromNet, clear, grip, pressed, mats: [probe], HEART, names: NAMES };
+  const grip = (h) => { if (h.eye) return { index: 0.55, big: 0.5, thumb: 0.6 }; const b = h.held; if (b?.kind !== 'organ') return null; const s = triggerOf(h) * 0.3; return { index: 0.32 + s, big: 0.4 + s, thumb: 0.35 }; };
+  return { hearts, loose, prepare, makeHeart, lose, dropEye, eyeAt, pulls, pick, pluck, grab, step, fromNet, clear, grip, pressed, mats: [probe], HEART, names: NAMES };
 }

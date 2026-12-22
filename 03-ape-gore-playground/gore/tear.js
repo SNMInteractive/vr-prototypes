@@ -4,6 +4,9 @@
 // while you keep pulling: the harder you pull, the faster it runs (T_ below). The two sides bow out where you
 // hold them, threads of flesh stretch across the gap and pop, and you see what is inside before the last bit
 // gives and the halves come apart. Let go half way and the body stays torn that far; take hold again to go on.
+// How far it is torn follows how far your hands have pulled outward, and how fast it gets there follows how fast
+// they move (Shady, Dec 22: "it tears depending on the speed and tears more as your hand pulls outward"): pull
+// slowly and it goes stitch by stitch, hold still and it stops, yank and it rips open at once.
 //
 // How: each side of the body has a row of points up its middle (Y0, one every H m) that say how far the cut
 // edge has moved out there. The skin follows them as bones (its shader already bends skin), the cut faces, ribs
@@ -15,10 +18,12 @@ import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js
 const Y0 = -0.04, N = 16, H = 0.062;       // the row of points: from under the seat to over the head
 export const T_ = {
   start: 0.09,          // m your hands move apart before the first stitch goes
-  reach: 0.34,          // m more by the time all of it is torn
-  slow: 0.07, fast: 0.3,   // m/s each end of the rip runs, just enough pull / a hard pull
-  give: 1.3,            // m/s more per m of pull past what it needs
-  stitch: [0.018, 0.042], hold: [0.05, 0.16],   // it runs this far (m), then a stitch holds it this long (s)
+  reach: 0.44,          // m more by the time all of it is torn
+  slow: 0.05, fast: 9,  // m/s each end of the rip runs: hands that barely move / at the very most
+  speed: 2.7,           // m/s more per m/s your hands move apart
+  give: 0.9,            // m/s more per m of pull past what it needs
+  yank: 0.11,           // m of pull a hand speed of 1 m/s counts as on top (a jerk tears further than a slow pull)
+  stitch: [0.018, 0.042], hold: [0.05, 0.16],   // it runs this far (m), then a stitch holds it this long (s; a fast pull rips straight through)
 };
 const SLOPE = 0.95;     // the edges lean out this much at most near an end of the rip
 const STIFF = { swing: 0.05, twist: 0.05 };
@@ -75,7 +80,7 @@ export function createTearing(D) {
     const k0 = clamp(Math.floor((lo - Y0) / H), 0, N - 2), k1 = clamp(Math.floor((hi - Y0) / H) + 1, k0 + 1, N - 1);
     const kids = [...p.node.children], bones = [];
     for (let k = k0; k <= k1; k++) { const g = new THREE.Group(); g.userData.k = k; p.node.add(g); bones.push(g); }
-    p.peel = { side, k0, bones, cpu: [], stain: [] };
+    p.peel = { side, k0, bones, cpu: [], stain: [], bent: new Map() };
     side.pieces.push(p);
     p.node.updateMatrixWorld(true);
     let i = 0;
@@ -95,6 +100,23 @@ export function createTearing(D) {
         boneAt(p, y).add(m);
       }
     }
+  }
+  // it has stopped moving: an ordinary part again, drawn with all the others (gore/batch.js), nothing left to bend
+  function straight(p) {
+    const P = p.peel;
+    if (!P) return;
+    p.peel = null;
+    P.side.pieces = P.side.pieces.filter((q) => q !== p);
+    for (const g of P.bones) { for (const m of [...g.children]) p.node.add(m); g.removeFromParent(); }
+    p.skins.forEach((m, i) => {
+      const from = p.kit.meshes[i].geo.attributes, old = m.skeleton, n = 1 + p.kit.slots.length;
+      m.geometry.setAttribute('skinIndex', from.skinIndex); m.geometry.setAttribute('skinWeight', from.skinWeight);
+      m.skeleton = new THREE.Skeleton(old.bones.slice(0, n), old.boneInverses.slice(0, n));
+      old.dispose();
+    });
+    for (const j of p.ape.joints) for (const o of [j.a, j.b]) if (o !== p) for (const m of o.skins) m.skeleton.bones.forEach((g, k) => { if (P.bones.includes(g)) m.skeleton.bones[k] = p.node; });
+    for (const [m, geo] of P.bent) if (m.parent) { m.geometry = geo; D.batches.add(m); }
+    p.node.updateMatrixWorld(true);
   }
   // skin blended across a joint follows the point it is next to on the other part
   function joinSeams(b, pieces) {
@@ -142,25 +164,31 @@ export function createTearing(D) {
     group.traverse((o) => { if (o.isMesh) meshes.push(o); });
     const made = (p.kit.peelFace ??= []);   // (cut up once per part: every ape's is the same)
     meshes.forEach((m, i) => {
-      if (!made[i]) {
+      const own = m.userData.shot;   // (a bullet's way through: only this ape has it)
+      if (own || !made[i]) {
         m.updateMatrix();
         let geo = m.geometry.clone().applyMatrix4(_m.multiplyMatrices(group.matrix, m.matrix)).translate(c.x, c.y, c.z);
         geo.computeBoundingBox();
         if (geo.boundingBox.max.y - geo.boundingBox.min.y >= 0.05) geo = cutter.modify(geo);
+        geo.userData.shared = true;
         made[i] = geo;
       }
-      m.geometry.dispose();
-      m.geometry = made[i].clone();
+      const at = made[i];
+      if (own) delete made[i];
+      D.batches.remove(m);   // (it bends every frame now: it draws itself)
+      p.peel.bent.set(m, at);
+      m.geometry = at.clone();
       m.geometry.userData = { ...m.geometry.userData, shared: false };
       m.position.copy(c).negate(); m.quaternion.identity(); m.scale.set(1, 1, 1);
       m.frustumCulled = false;
       p.node.add(m);
-      cpuMesh(p, m, made[i], true);
+      cpuMesh(p, m, at, true);
     });
     group.removeFromParent();
+    group.userData.flat = meshes;   // (they lie in the part itself now)
     for (const m of organs) {
       const own = m.geometry;
-      if (/bone|cartilage/i.test(m.userData.tissue ?? '')) { m.geometry = own.clone(); m.geometry.userData = { ...m.geometry.userData, shared: false }; m.frustumCulled = false; cpuMesh(p, m, own, false); }
+      if (/bone|cartilage/i.test(m.userData.tissue ?? '')) { D.batches.remove(m); p.peel.bent.set(m, own); m.geometry = own.clone(); m.geometry.userData = { ...m.geometry.userData, shared: false }; m.frustumCulled = false; cpuMesh(p, m, own, false); }
       else { own.computeBoundingBox(); boneAt(p, own.boundingBox.getCenter(_v).y).add(m); }
     }
   }
@@ -299,7 +327,7 @@ export function createTearing(D) {
     for (const p of pieces) readyPart(p, sides[p.side]);
     joinSeams(b, pieces);
     for (const j of mids) { D.openFace(j, true); readyFace(j.a); readyFace(j.b); }
-    const T = { pieces, mids, sides, lo: Infinity, hi: -Infinity, gy, yt: gy, yb: gy, pull: 0, force: 0, gape: 0, next: 0, autoT: 0, sent: '', hold: 0, run: 0, popped: 0, drip: 0, base: 0, sendT: 0, snd: 0, auto: 0, net: null, hands: null, age: 0, threads: null };
+    const T = { pieces, mids, sides, lo: Infinity, hi: -Infinity, gy, yt: gy, yb: gy, pull: 0, force: 0, far: 0, was: null, v: 0, gape: 0, next: 0, autoT: 0, sent: '', hold: 0, run: 0, popped: 0, drip: 0, base: 0, sendT: 0, snd: 0, auto: 0, net: null, hands: null, age: 0, threads: null };
     rangeOf(T, b);
     T.gy = T.yt = T.yb = clamp(gy, T.lo + 0.08, T.hi - 0.08);
     T.threads = makeThreads(T);
@@ -343,6 +371,7 @@ export function createTearing(D) {
       const y = (h) => (h.ragPt && h.ragLink ? h.ragPt.y + h.ragLink.cm.y : h.piece.kit.center.y);
       T = begin(b, (y(hA) + y(hB)) / 2);
       if (!T) return false;
+      T.v = b.pullV ?? 0;
     }
     if (!T.hands) {   // (taking hold again of a half torn body: part of the way is already done)
       T.base = need(T) * 0.6;
@@ -350,7 +379,7 @@ export function createTearing(D) {
       T.gape = T.sides.L.x[k] + T.sides.R.x[k];
     }
     T.pull = m + T.gape;
-    T.force = m + T.base;
+    T.far = m + T.base;
     T.hands = [hA, hB];
     T.net = null;
     return true;
@@ -369,8 +398,10 @@ export function createTearing(D) {
       let most = 0;
       for (let k = 0; k < N; k++) { spring(side, k, 0, 21, 0.22, dt); side.dy[k] *= Math.exp(-dt * 9); most = Math.max(most, Math.abs(side.x[k]), Math.abs(side.v[k]) * 0.05); }
       side.calm = most < 0.0012 ? side.calm + dt : 0;
-      if (side.calm > 0.2) { side.x.fill(0); side.v.fill(0); side.dy.fill(0); loose.splice(i, 1); }
+      const done = side.calm > 0.2;
+      if (done) { side.x.fill(0); side.v.fill(0); side.dy.fill(0); loose.splice(i, 1); }
       applySide(side, -9, 9);
+      if (done) for (const p of side.pieces) straight(p);
     }
   }
   function spring(side, k, to, w, z, dt) {
@@ -387,8 +418,14 @@ export function createTearing(D) {
       if (!T.neck.none) { T.neckLim = T.neck.lim; T.neck.lim = STIFF; }
     }
     const held = T.hands && T.hands.every((h) => h.held === b);
-    if (T.hands && !held) { T.hands = null; T.pull = T.force = 0; }   // let go: it stays torn this far
-    if (T.auto) { T.autoT += dt; T.pull = T.force = (T_.start + T_.reach + 0.12) * smooth(T.autoT, 0, T.auto); }
+    if (T.hands && !held) { T.hands = null; T.pull = T.force = T.v = 0; T.was = null; }   // let go: it stays torn this far
+    if (T.hands) {   // how fast the hands move apart
+      const v = T.was == null ? 0 : clamp((T.far - T.was) / dt, 0, 5);
+      T.v += (v - T.v) * (1 - Math.exp(-dt * (v > T.v ? 26 : 9)));
+      T.was = T.far;
+      T.force = T.far + T_.yank * T.v;
+    }
+    if (T.auto) { T.autoT += dt; T.pull = T.force = (T_.start + T_.reach + 0.12) * smooth(T.autoT, 0, T.auto); T.v = 0.3; }
     let moved = false;
     if (T.net) {   // another player is tearing it
       T.net.age += dt;
@@ -401,13 +438,13 @@ export function createTearing(D) {
       rangeOf(T, b);
       const last = T.hi - T.yt + T.yb - T.lo < 0.08;   // the last few stitches can't hold it by themselves
       const over = Math.max(T.force - need(T), last ? 0.04 : -9);
-      if (T.hold > 0) T.hold -= dt * (1 + Math.max(0, over) * 8);
+      if (T.hold > 0) T.hold -= dt * (1 + Math.max(0, over) * 8 + T.v * 16);
       else if (over > 0) {
-        const d = Math.min(T_.fast, T_.slow + T_.give * over) * dt;
+        const d = Math.min(T_.fast, T_.slow + T_.speed * T.v + T_.give * over) * dt;
         T.yt = Math.min(T.hi, T.yt + d); T.yb = Math.max(T.lo, T.yb - d * 0.8); T.run += d; moved = true;
-        if (T.run > T.next) { T.run = 0; T.next = rnd(...T_.stitch); T.hold = rnd(...T_.hold); stitch(T, clamp(0.35 + over * 3, 0, 1)); }
+        if (T.run > T.next) { T.run = 0; T.next = rnd(...T_.stitch); T.hold = rnd(...T_.hold); stitch(T, clamp(0.3 + over * 1.5 + T.v * 0.4, 0, 1)); }
       }
-      if (T.hands) for (const h of T.hands) D.pulse(h, T.hold > 0 ? 0.25 : 0.55, 18);
+      if (T.hands) for (const h of T.hands) D.pulse(h, clamp((T.hold > 0 ? 0.2 : 0.4) + T.v * 0.3, 0, 1), 18);
     }
     shape(T, held || !!T.auto || (T.net && T.net.age < 0.8), b, dt);
     if (moved) stainTo(T);
@@ -498,11 +535,16 @@ export function createTearing(D) {
     }
     b.obj.updateMatrixWorld(true);
   }
+  // it has to give now (a blade goes through a body that is half torn)
+  function finish(b) {
+    const T = tearOf(b), L = T?.pieces.find((p) => b.pieces.includes(p) && p.side === 'L'), R = L && T.pieces.find((p) => p.kind === L.kind && p.side === 'R');
+    if (R) D.ripApe(b, null, null, L, R, { cut: true });
+  }
   // another player's tear, as they send it (100 ms apart)
   function fromNet(b, y) {
     const T = begin(b, y[2] / 1000);
     if (T) { T.net = { yt: y[0] / 1000, yb: y[1] / 1000, pull: y[3] / 1000, age: 0 }; T.hands = null; T.auto = 0; }
   }
   function clear() { for (const T of tears) dropThreads(T); tears.length = 0; loose.length = 0; }
-  return { tears, loose, tearOf, begin, pull, auto, step, release, fromNet, clear, mats: [threadMat], T_ };
+  return { tears, loose, tearOf, begin, pull, auto, step, release, finish, straight, fromNet, clear, mats: [threadMat], T_ };
 }
