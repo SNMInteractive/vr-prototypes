@@ -7,7 +7,10 @@
 // just aren't drawn themselves (they sit on layer HIDDEN, which no camera looks at). Once a frame sync() copies where
 // they are into the batches. A mesh whose shape changes every frame (a face that bends as the body tears) draws itself:
 // remove(mesh) until it holds still again.
+//
+// What lies further off gets a simpler shape (gore/far.js), made when it is first needed, one a frame.
 import * as THREE from 'three';
+import { far, FAR, NEAR } from './far.js';
 
 export const HIDDEN = 30;     // the layer of meshes something else draws (rays that should hit them turn it on)
 
@@ -40,7 +43,7 @@ export function createBatches(scene) {
   // a geometry with just what its material reads (every geometry of a batch must have the same), always indexed
   const plain = new WeakMap();
   function plainOf(geo, mat) {
-    const want = (mat.map || mat.normalMap ? 1 : 0) + (mat.vertexColors ? 2 : 0);
+    const meat = mat.userData.meat, want = (mat.map || mat.normalMap || meat ? 1 : 0) + (mat.vertexColors ? 2 : 0) + (meat ? 4 : 0);
     let g = plain.get(geo)?.[want];
     if (g) return g;
     const n = geo.attributes.position.count;
@@ -49,6 +52,7 @@ export function createBatches(scene) {
     g.setAttribute('normal', geo.attributes.normal);
     if (want & 1) g.setAttribute('uv', geo.attributes.uv ?? new THREE.BufferAttribute(new Float32Array(n * 2), 2));
     if (want & 2) g.setAttribute('color', geo.attributes.color ?? new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+    if (want & 4) g.setAttribute('gk', geo.attributes.gk ?? new THREE.BufferAttribute(new Float32Array(n * 4).map((_, i) => (i % 4 === 3 ? 1 : 0)), 4));   // (gore/meat.js)
     if (geo.index) g.setIndex(geo.index); else g.setIndex([...Array(n).keys()]);
     if (!plain.has(geo)) plain.set(geo, {});
     plain.get(geo)[want] = g;
@@ -80,13 +84,25 @@ export function createBatches(scene) {
     S.geos.delete(geo);
   }
   // put a shape there before it is needed, so nothing has to be sent when a body opens
-  function preload(geo, mat) { geoId(setOf(mat), geo, true); }
+  function preload(geo, mat) {
+    const S = setOf(mat), low = far(plainOf(geo, mat));
+    geoId(S, geo, true);
+    if (low) geoId(S, low, true);
+  }
+  // and room for the shapes to come (making a batch bigger sends all of it again)
+  function room(mat, verts) {
+    const S = setOf(mat), V = S.bm._nextVertexStart + verts, I = S.bm._nextIndexStart + verts * 2;
+    if (V <= S.maxV && I <= S.maxI) return;
+    S.maxV = Math.max(S.maxV, V); S.maxI = Math.max(S.maxI, I);
+    if (S.bm._geometryInitialized) S.bm.setGeometrySize(S.maxV, S.maxI);
+    else { S.bm._maxVertexCount = S.maxV; S.bm._maxIndexCount = S.maxI; }
+  }
 
   function add(mesh) {
     if (items.has(mesh)) return mesh;
     const S = setOf(mesh.material), e = geoId(S, mesh.geometry, false);
     if (S.live >= S.count) S.bm.setInstanceCount(S.count = Math.ceil(S.count * 1.6));
-    const it = { mesh, S, geo: mesh.geometry, id: S.bm.addInstance(e.id), shown: true };
+    const it = { mesh, S, geo: mesh.geometry, id: S.bm.addInstance(e.id), near: e.id, low: null, off: false, shown: true };
     S.live++;
     items.set(mesh, it);
     mesh.layers.set(HIDDEN);
@@ -97,6 +113,7 @@ export function createBatches(scene) {
     it.S.bm.deleteInstance(it.id);
     it.S.live--;
     dropGeo(it.S, it.geo);
+    if (it.low) dropGeo(it.S, it.low);
     items.delete(it.mesh);
   }
   function remove(mesh) {   // from now on it draws itself
@@ -105,8 +122,26 @@ export function createBatches(scene) {
     mesh.layers.set(0);
   }
 
-  // where they all are now (once a frame, after everything has moved)
-  function sync() {
+  // full or simple, by how far it is from the eyes
+  let made = false;
+  function shape(it, eye) {
+    const e = it.mesh.matrixWorld.elements, d = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z);
+    if (it.off ? d > NEAR : d < FAR) return;
+    if (!it.off && it.low === null) {   // the first time: is there a simple one, or can it be made now?
+      const g = plainOf(it.geo, it.S.mat);
+      if (!far.known(g)) { if (made) return; made = true; }
+      it.low = far(g) ?? false;
+      if (it.low) it.lowId = geoId(it.S, it.low, false).id;
+    }
+    it.off = !it.off;
+    if (!it.low) return;
+    it.S.bm.setGeometryIdAt(it.id, it.off ? it.lowId : it.near);
+    it.S.bm._visibilityChanged = true;   // (three only looks at which shape again after a change of what is shown)
+  }
+
+  // where they all are now (once a frame, after everything has moved). eye: where it is seen from
+  function sync(eye) {
+    made = false;
     for (const S of sets.values()) if (S.version !== S.mat.version) {   // (reduced gore swaps the flesh's texture)
       const m = S.bm.material;
       S.version = S.mat.version;
@@ -121,6 +156,7 @@ export function createBatches(scene) {
       const bm = it.S.bm;
       if (seen !== it.shown) { bm.setVisibleAt(it.id, seen); it.shown = seen; }
       if (!seen) continue;
+      if (eye) shape(it, eye);
       const tex = bm._matricesTexture, to = tex.image.data, e = m.matrixWorld.elements, k = it.id * 16;
       let moved = false;
       for (let i = 0; i < 16; i++) { const v = Math.fround(e[i]); if (to[k + i] !== v) { to[k + i] = v; moved = true; } }
@@ -128,5 +164,5 @@ export function createBatches(scene) {
     }
     for (const S of sets.values()) S.bm.visible = S.live > 0;
   }
-  return { add, remove, preload, ready: (mat) => { setOf(mat); }, sync, has: (m) => items.has(m), sets, items, root };
+  return { add, remove, preload, room, ready: (mat) => { setOf(mat); }, sync, has: (m) => items.has(m), sets, items, root };
 }

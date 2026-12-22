@@ -29,6 +29,7 @@
   <b>Stab:</b> a torn-off part keeps a sharp broken bone sticking out of its cut. Hold the part and thrust the bone point first into a dummy (or throw it in): it goes in and sticks. Pull straight back to get it out, yank it sideways to tear it out, or let go and it stays stuck in the body. A torn hand or arm you stab comes along on the bone.<br>
   What you stab matters: the <b>heart</b>, the <b>throat</b> or the <b>brain</b> kills at once. Stab the belly a few times and it opens and the intestines pour out. Enough wounds anywhere and it bleeds to death. It works on other players too, in the playground and in an Arena match: you drop dead where you were and are back after 4 seconds.<br>
   <b>Weapons:</b> on the rack to the left of where you start in the playground hang a <b>katana</b>, a <b>sword</b>, an <b>axe</b>, a <b>dagger</b>, a <b>pistol</b> (6 shots) and a <b>shotgun</b> (4 shots), with <b>molotovs</b> standing beside them. Hold the grip to take one and keep it; let go while you swing your arm and you throw it. A quick swing cuts through whatever it hits, right where the blade passes: a finger, an ear, the jaw, an arm, the waist, the pieces that are already lying there. A slow one leaves a gash. Thrust the point in and it goes through: the blade then holds the whole body. Lift it, point the blade up and the body slides down it, point it at the floor and it slides off. Let go and the blade stays in. The trigger shoots: bullets go through skin, organs and all, and you see the holes from the inside when the body comes apart. A shotgun from close by sends the part it hits flying. A molotov breaks where it lands and burns there for a few seconds, and what stands in it catches fire. They work on other players too: 100 health, and you are back 4 seconds after you die. The rack is full again a few seconds after you take something, and Y clears the floor.<br>
+  <b>Bonegrin's fruit:</b> to the right of where you start in the playground a red fruit grows on a stand of bones. Take it with the grip and hold it to your mouth: you are Bonegrin for one minute, huge and hard to kill. Tear dummies and other players apart with both hands, or hold one and bring its head to your mouth to bite it off. An arm it tears off you grows back after a while; without both you bleed to death. When it wears off, another fruit grows.<br>
   <b>Organs:</b> in a body torn in half you can grab the heart, lungs, liver, stomach, kidneys, spleen or brain and pull them out. The <b>eyes</b> come out of any head: take hold of one and pull. The trigger squeezes what you hold. The <b>heart</b> goes on beating for a while: you feel each beat in your hand. Pull the trigger on the beat and it stays alive and pumps more blood with every beat you hit in a row. Miss, or stop, and it dies; four even squeezes start it again.<br>
   Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
   Watch on the back of your right wrist: poke - / + with your left index finger (keep the left trigger released) for volume, brightness and height (lower it if your hands can't reach the floor).<br>
@@ -50,13 +51,16 @@ import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
 import { buildLobby, uvWorld } from './lobby/lobby.js';
 import { createSurface, watchFrameRate } from './look/surface.js';
 import { TEX } from './look/textures.js';
 import { createAir, createBeams } from './look/fx.js';
 import { createBatches, HIDDEN } from './gore/batch.js';
+import { meat, paint, loadMeat, loadOrgans, reduceGore, MEAT, CUT, slices } from './gore/meat.js';
+import { faceShapes, stabHole, round } from './gore/face.js';
+import { createBlood } from './gore/blood.js';
 import { createSkins } from './gore/skins.js';
 import { createTearing } from './gore/tear.js';
 import { createOrgans } from './gore/organs.js';
@@ -66,7 +70,7 @@ import { createDuel } from './gore/duel.js';
 import { createCutting } from './gore/cut.js';
 import { createTunnels } from './gore/tunnels.js';
 import { createFlesh } from './weapons/flesh.js';
-import { buildRack } from './weapons/playground.js';
+import { buildRack, buildFruitStand } from './weapons/playground.js';
 
 // ---------- Tuning ----------
 // Presets are the starting points. Every value can be changed live (wrist panel or page sliders)
@@ -266,6 +270,7 @@ addBox(1.2, 1.75, -6, 0.6, 3.5, 0.6, matConcrete);
 addBox(0, 2.2, -9.5, 8, 0.4, 4, matMetal);
 addBox(6, 1.5, 4, 0.4, 3, 6, matTile);
 addBox(8, 1.5, 4, 0.4, 3, 6, matTile);
+buildFruitStand(world, playgroundColliders, worldLook, TEX);   // Bonegrin's fruit grows on it
 buildRack(world, playgroundColliders, worldLook, TEX);   // the weapons' rack, beside where you start (weapons/playground.js)
 // the lamp: an enamel shade on a long cable, its light hanging in the dusty air
 {
@@ -1191,149 +1196,35 @@ const DS = THREE.DoubleSide;
 // add shaders") ----------
 // goreShader(mat, o) adds to a standard/physical material:
 //  - sss: light soaks into meat and comes back out red: lit faces wrap a little past the shadow line in red,
-//    and grazing angles glow red (cheap stand-ins for subsurface scattering);
-//  - wet: glossier on the raised meat and pale tissue, duller in the dark pockets;
-//  - brain 1 (the brain's surface): folds (gyri) and grooves (sulci) from a meandering noise field, bumped
-//    in the shader, with blood in the grooves and small vessels over the top; 2 (its cut): grey matter
-//    round the outside following the folds, white matter inside reaching into each fold; 3 (the brain
-//    tissue under the skull opening): the same pattern on a flat bed.
-// The folds are worked out in the brain's own model space, so they stay put as the head swings.
-const BRAIN_U = { brainC: { value: new THREE.Vector3() }, brainS: { value: new THREE.Vector3(0.05, 0.05, 0.05) } };
-const GORE_GLSL = `
-vec3 gHash(vec3 p) {
-  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
-  return fract(sin(p) * 43758.5453) * 2.0 - 1.0;
-}
-float gNoise(vec3 p) {
-  vec3 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(dot(gHash(i), f), dot(gHash(i + vec3(1, 0, 0)), f - vec3(1, 0, 0)), u.x),
-                 mix(dot(gHash(i + vec3(0, 1, 0)), f - vec3(0, 1, 0)), dot(gHash(i + vec3(1, 1, 0)), f - vec3(1, 1, 0)), u.x), u.y),
-             mix(mix(dot(gHash(i + vec3(0, 0, 1)), f - vec3(0, 0, 1)), dot(gHash(i + vec3(1, 0, 1)), f - vec3(1, 0, 1)), u.x),
-                 mix(dot(gHash(i + vec3(0, 1, 1)), f - vec3(0, 1, 1)), dot(gHash(i + vec3(1, 1, 1)), f - vec3(1, 1, 1)), u.x), u.y), u.z);
-}
-// signed fold field: zero along the grooves
-float brainField(vec3 p) {
-  vec3 q = p + 1.7 * vec3(gNoise(p * 0.42), gNoise(p * 0.42 + 17.3), gNoise(p * 0.42 + 31.7));
-  return gNoise(q) + 0.22 * gNoise(q * 2.03 + 5.1);
-}
-`;
-const GORE_FRAG_GLSL = `
-vec3 gorePerturb(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDir) {
-  vec3 sx = normalize(dFdx(surf_pos)), sy = normalize(dFdy(surf_pos));
-  vec3 r1 = cross(sy, surf_norm), r2 = cross(surf_norm, sx);
-  float det = dot(sx, r1) * faceDir;
-  return normalize(abs(det) * surf_norm - sign(det) * (dHdxy.x * r1 + dHdxy.y * r2));
-}
-`;
-// the fold field of a brain material: 1 cerebrum, 2 its cut, 3 brain tissue under the skull opening,
-// 4 cerebellum (fine parallel folds), 5 its cut. Zero along the grooves.
-const BRAIN_GLSL = `
-uniform vec3 brainC;
-uniform vec3 brainS;
-varying vec3 vGP;
-float goreFold(vec3 vp) {
-  float k = 8.0 / max(brainS.z, 0.01);
-  #if GORE_BRAIN == 3
-    return brainField(vp * 52.0);
-  #elif GORE_BRAIN == 4
-    return 0.35 * sin((vp.y - brainC.y) * k * 9.0 + 2.5 * gNoise((vp - brainC) * k * 1.1));
-  #elif GORE_BRAIN == 5
-    return brainField((vp - brainC) * k * 2.2);
-  #else
-    return brainField((vp - brainC) * k);
-  #endif
-}
-`;
+//    and grazing angles glow red (cheap stand-ins for subsurface scattering).
+// (Meat, bone and organs have a richer one of their own: gore/meat.js. This one is the beating heart's.)
 function goreShader(mat, o = {}) {
-  const key = 'gore' + (o.sss ? 's' : '') + (o.wet ? 'w' : '') + (o.brain ?? '') + (o.glow ? 'g' : '');
+  const sss = (o.sss ?? [1.0, 0.28, 0.24]).map((x) => x.toFixed(3)).join(','), wrap = (o.wrap ?? 0.45).toFixed(2);
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, BRAIN_U);
-    const defs = (o.sss ? `#define GORE_SSS vec3(${o.sss.map((x) => x.toFixed(3)).join(',')})\n#define GORE_WRAP ${(o.wrap ?? 0.45).toFixed(2)}\n` : '')
-      + (o.wet ? '#define GORE_WET\n' : '') + (o.brain ? `#define GORE_BRAIN ${o.brain}\n` : '');
-    const surface = o.brain === 1 || o.brain === 4;
-    if (o.brain) sh.vertexShader = defs + sh.vertexShader
-      .replace('#include <common>', '#include <common>\n' + GORE_GLSL + BRAIN_GLSL)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vGP = position;
-        ${surface ? 'transformed += objectNormal * (smoothstep(0.02, 0.34, abs(goreFold(position))) - 0.6) * 0.006;   // the folds stand out' : ''}`);
-    sh.fragmentShader = defs + sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + GORE_GLSL + GORE_FRAG_GLSL + (o.brain ? BRAIN_GLSL : ''))
+    sh.fragmentShader = sh.fragmentShader
       .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
         'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
         `reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
-        #ifdef GORE_SSS
-          float gWrap = saturate( ( dot( geometryNormal, directLight.direction ) + GORE_WRAP ) / ( 1.0 + GORE_WRAP ) );
-          reflectedLight.directDiffuse += max( gWrap - dotNL, 0.0 ) * directLight.color * BRDF_Lambert( material.diffuseColor ) * GORE_SSS;
-        #endif`))
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        #ifdef GORE_BRAIN
-          float gBf = goreFold(vGP);
-          float gSul = 1.0 - smoothstep(0.0, 0.07, abs(gBf));   // 1 down in a groove
-          float gGyr = smoothstep(0.02, 0.34, abs(gBf));        // round fold tops
-          ${surface ? `
-            float gVes = (1.0 - smoothstep(0.0, 0.03, abs(gNoise(vGP * 20.0 + 11.0)))) * (1.0 - gSul);   // small vessels
-            diffuseColor.rgb = mix(vec3(0.56, 0.25, 0.26), vec3(0.78, 0.42, 0.41), gGyr);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.006, 0.01), gSul * 0.9);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.008, 0.016), gVes * 0.75);` : `
-            vec2 gQ = (vGP.yz - brainC.yz) / brainS.yz;
-            float gR = GORE_BRAIN == 2 ? length(gQ) : GORE_BRAIN == 6 ? length((vGP - brainC) / brainS) : 0.62 + 0.2 * gNoise(vGP * 12.0);   // (6: cut by a blade, any way across)
-            float gWhite = 1.0 - smoothstep(0.0, 0.05, gR - (0.42 + 0.36 * gGyr));   // white matter reaching into each fold
-            diffuseColor.rgb = mix(vec3(0.42, 0.21, 0.21), vec3(0.86, 0.73, 0.66), gWhite);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.01, 0.014), gSul * smoothstep(0.45, 0.7, gR) * 0.9);
-            #if GORE_BRAIN == 2
-              // the middle of a brain cut down the middle line: the white arch joining the halves, the dark
-              // ventricle under it and a grey lump under that
-              vec2 gA = (gQ - vec2(0.05, 0.02)) / vec2(0.36, 0.6);
-              float gE = length(gA);
-              float gArch = (1.0 - smoothstep(0.0, 0.04, abs(gE - 0.8) - 0.09)) * smoothstep(-0.45, -0.25, gA.x);
-              float gVent = (1.0 - smoothstep(0.0, 0.03, abs(gE - 0.62) - 0.05)) * smoothstep(-0.2, 0.0, gA.x);
-              float gThal = 1.0 - smoothstep(0.0, 0.06, length((gQ - vec2(-0.12, -0.02)) / vec2(0.2, 0.26)) - 0.8);
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.3, 0.3), gThal);
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.84, 0.78), gArch);
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1, 0.012, 0.02), gVent * 0.9);
-            #endif
-            diffuseColor.rgb *= 0.92 + 0.16 * gNoise(vGP * 160.0);   // a little mottled`}
-        #endif`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        #ifdef GORE_WET
-          roughnessFactor = clamp( roughnessFactor * ( 1.3 - 2.0 * dot( diffuseColor.rgb, vec3( 0.3, 0.59, 0.11 ) ) ), 0.1, 0.9 );
-        #endif
-        ${surface ? 'roughnessFactor = mix( 0.5, 0.2, gGyr );' : ''}`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        ${surface ? `float gH = gGyr - 0.7 * gSul;
-          normal = gorePerturb( -vViewPosition, normal, vec2( dFdx( gH ), dFdy( gH ) ) * 1.4, faceDirection );` : ''}`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>${o.glow ? `\n        totalEmissiveRadiance += vColor * ${o.glow.toFixed(3)};` : ''}`)
-      .replace('#include <opaque_fragment>', `#ifdef GORE_SSS
-          float gRim = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );
-          outgoingLight += diffuseColor.rgb * GORE_SSS * gRim * gRim * 0.3;
-        #endif
+        float gWrap = saturate( ( dot( geometryNormal, directLight.direction ) + ${wrap} ) / ( 1.0 + ${wrap} ) );
+        reflectedLight.directDiffuse += max( gWrap - dotNL, 0.0 ) * directLight.color * BRDF_Lambert( material.diffuseColor ) * vec3(${sss});`))
+      .replace('#include <opaque_fragment>', `float gRim = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );
+        outgoingLight += diffuseColor.rgb * vec3(${sss}) * gRim * gRim * 0.3;
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => key;
+  mat.customProgramCacheKey = () => 'gore' + sss + wrap;
   return mat;
 }
-// meat: red light under the surface, a wet film (clearcoat) over the bumpy fibres
-const FLESH_SSS = [1.0, 0.28, 0.24];
-const meatMat = (params) => goreShader(new THREE.MeshPhysicalMaterial({ ...params, clearcoat: 0.55, clearcoatRoughness: 0.14 }), { sss: FLESH_SSS, wet: true });
 const lam = (color) => new THREE.MeshLambertMaterial({ color, side: DS });
 const wet = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.32, metalness: 0, side: DS });   // shiny organs
 const M = {
   skin: lam(0xd9b38c), cloth: lam(0x34404e), boot: lam(0x1d1d1f),
-  // the one shared flesh material: dark red, wet (low roughness) with a strong normal map
-  flesh: meatMat({ color: 0xffffff, map: FLESH.map, normalMap: FLESH.normal, normalScale: new THREE.Vector2(1.4, 1.4),
-                   roughness: 0.3, metalness: 0, emissive: 0x1a0204, side: DS }),
+  flesh: meat(),   // (and everything else inside a body: gore/meat.js)
   bone: new THREE.MeshLambertMaterial({ color: 0xffffff, map: BONE_TEX, side: DS }),
   // skin/muscle edge band seen in cross-section, slightly wet
   fat: new THREE.MeshStandardMaterial({ color: 0xffffff, map: FAT_TEX, roughness: 0.35, metalness: 0, side: DS }),
   boneRim: new THREE.MeshLambertMaterial({ color: 0xf0e6d0, side: DS }),
-  // meat packed round the organs inside a cut body (a little darker than the cut face: it sits deeper)
-  cavity: meatMat({ color: 0xa88c8c, map: FLESH.map, normalMap: FLESH.normal, normalScale: new THREE.Vector2(1.4, 1.4),
-                    roughness: 0.28, metalness: 0, emissive: 0x140103, side: DS }),
   // wounds from weapons, merged into one mesh per part (weapons/flesh.js): the flesh, darkened by vertex colours
-  wound: meatMat({ color: 0xffffff, map: FLESH.map, normalMap: FLESH.normal, normalScale: new THREE.Vector2(1.4, 1.4), vertexColors: true,
-                   roughness: 0.3, metalness: 0, emissive: 0x0c0102, side: DS, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
-  meninges: goreShader(new THREE.MeshPhysicalMaterial({ color: 0x7a1820, roughness: 0.3, metalness: 0, emissive: 0x120103, side: DS, clearcoat: 0.6, clearcoatRoughness: 0.12 }), { sss: FLESH_SSS }),
-  whiteMatter: goreShader(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0, emissive: 0x100404, side: DS, clearcoat: 0.4, clearcoatRoughness: 0.2 }), { sss: [0.8, 0.35, 0.3], brain: 3 }),
+  wound: meat({ vertexColors: true, emissive: 0x060001, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
   boneCut: new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.55, side: DS }),        // pale bone / marrow
   boneEdge: new THREE.MeshStandardMaterial({ color: 0xfff7ea, roughness: 0.5, side: DS }),        // its lighter rim
   // blood soaked into skin around a wound: soft-edged, fades out
@@ -1345,14 +1236,13 @@ const M = {
   }), transparent: true, depthWrite: false, roughness: 0.3, side: DS, forceSinglePass: true }),   // (see-through + two-sided: one pass, or its shader key is rebuilt twice a draw)
   tissue: new THREE.MeshStandardMaterial({ color: 0xe8d6b0, roughness: 0.4, side: DS }),          // pale fibrous strands
   // strands pulled out of a tear (addStrand): creamy nerves, dark wet vessels, white tendons, the cord (vertex colours)
-  strand: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.27, emissive: 0x100504, side: DS }),
+  strand: meat({ vertexColors: true, emissive: 0x0c0303 }),
   brain: wet(0xd98c96),
   lung: wet(0xc86478), heart: wet(0x8c0a1a), liver: wet(0x4e1410),
   stomach: wet(0xc0807a), gut: wet(0xb86a5c),
   mouth: new THREE.MeshLambertMaterial({ color: 0x3a0608, side: DS }), tooth: lam(0xf2ead8),
 };
 const TOOTH_GEO = new THREE.BoxGeometry(0.014, 0.014, 0.008);
-const GIB_MATS = [M.flesh, M.flesh, M.gut, M.liver, M.bone, M.lung];
 
 // ---------- Reduced gore ----------
 // Bone, connective tissue and fibrous strands register here so the reduced-gore setting can hide them;
@@ -1363,15 +1253,9 @@ function goreDetail(obj) {
   obj.visible = !settings.goreLow;
   return obj;
 }
-const goreScale = () => (settings.goreLow ? 0.45 : 1);   // blood decal size and particle count
+loadMeat(renderer).then(() => loadOrgans(renderer)).catch((e) => console.warn('gore pictures', e));
 function applyGore() {
-  M.flesh.map = settings.goreLow ? FLESH.mapLow : FLESH.map;
-  M.flesh.color.setHex(settings.goreLow ? 0x6a6a6a : 0xffffff);
-  M.flesh.needsUpdate = true;
-  M.wound.map = M.cavity.map = M.flesh.map;
-  M.cavity.color.setHex(settings.goreLow ? 0x5a5050 : 0xa88c8c);
-  M.wound.color.copy(M.flesh.color);
-  M.wound.needsUpdate = M.cavity.needsUpdate = true;
+  reduceGore(settings.goreLow);
   for (const o of GORE_DETAIL) o.visible = !settings.goreLow;
 }
 
@@ -1655,8 +1539,7 @@ function addWound(parent, pos, normal, radius, R = 0.2) {
   const g = new THREE.Group();
   const stain = new THREE.Mesh(new THREE.PlaneGeometry(radius * 3.4, radius * 2.9, 6, 6), M.stain);
   g.add(stain);
-  const hole = crossSection(jagged(ellipseOutline(radius, radius * 0.8, 32), 0.18, 0.08), {
-    band: 0.22, bones: [[radius * 0.15, -radius * 0.05, radius * 0.3, radius * 0.17]] });
+  const hole = new THREE.Mesh(stabHole(Math.random() * 3 | 0, radius * 0.95), M.flesh);
   curvePatch(stain, R);   // the soft stain hugs the curved skin; the hole stays flat, just in front of it
   hole.position.z = 0.0015;
   g.add(hole);
@@ -1725,175 +1608,42 @@ function spawnTestScene() {
   }
 }
 
-// ---------- Blood particles + floor decals ----------
-// Each drop is a small glossy blob stretched along its velocity, so fast drops read as streaks and a
-// steady pour reads as a stream. One draw call: live drops are packed into instanced attributes each frame.
-const MAXP = 3000;
-const pPos = new Float32Array(MAXP * 3).fill(-100);
-const pVel = new Float32Array(MAXP * 3);
-const pLife = new Float32Array(MAXP);
-const pSize = new Float32Array(MAXP);
-let pNext = 0;
-const dPos = new Float32Array(MAXP * 3), dVel = new Float32Array(MAXP * 3), dSize = new Float32Array(MAXP);
-const pGeo = new THREE.InstancedBufferGeometry().copy(new THREE.SphereGeometry(1, 6, 4));
-pGeo.instanceCount = 0;
-pGeo.setAttribute('iPos', new THREE.InstancedBufferAttribute(dPos, 3).setUsage(THREE.DynamicDrawUsage));
-pGeo.setAttribute('iVel', new THREE.InstancedBufferAttribute(dVel, 3).setUsage(THREE.DynamicDrawUsage));
-pGeo.setAttribute('iSize', new THREE.InstancedBufferAttribute(dSize, 1).setUsage(THREE.DynamicDrawUsage));
-const dropMat = new THREE.MeshStandardMaterial({ color: 0x5c0007, roughness: 0.1, metalness: 0, emissive: 0x1a0003 });
-dropMat.onBeforeCompile = (sh) => {
-  sh.vertexShader = sh.vertexShader
-    .replace('#include <common>', `#include <common>
-attribute vec3 iPos; attribute vec3 iVel; attribute float iSize;
-mat3 dropBasis() {
-  float sp = length(iVel);
-  vec3 d = sp > 1e-4 ? iVel / sp : vec3(0.0, 1.0, 0.0);
-  vec3 a = abs(d.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-  vec3 x = normalize(cross(a, d));
-  return mat3(x, cross(d, x), d);
-}`)
-    .replace('#include <beginnormal_vertex>', 'mat3 dB = dropBasis();\nvec3 objectNormal = dB * normal;')
-    .replace('#include <begin_vertex>', 'float dSt = 1.0 + min(length(iVel) * 1.1, 5.0);\nvec3 transformed = iPos + dB * (position * vec3(iSize, iSize, iSize * dSt));');
-};
-dropMat.customProgramCacheKey = () => 'blood-drop';
-const blood = new THREE.Mesh(pGeo, dropMat);
-blood.frustumCulled = false;
-scene.add(blood);
-
-// Blood on surfaces: one instanced, textured decal mesh with a hard cap (MAXD); the oldest is recycled.
-// Pools spread outward over a second or two and then stop; dots stay small; streaks are stretched
-// along the direction the drop was moving.
-const MAXD = 400;
-const POOL_TEX = canvasTexture(128, (c, n) => {
-  const g = c.createRadialGradient(n / 2, n / 2, 2, n / 2, n / 2, n / 2);
-  g.addColorStop(0, 'rgba(36,0,3,1)'); g.addColorStop(0.55, 'rgba(70,2,6,1)');
-  g.addColorStop(0.85, 'rgba(120,10,14,0.95)'); g.addColorStop(1, 'rgba(120,10,14,0)');
-  // irregular edge: a lumpy blob clipped to the gradient
-  c.beginPath();
-  for (let k = 0; k <= 24; k++) { const a = k / 24 * Math.PI * 2, r = n / 2 * (0.82 + Math.random() * 0.16); c.lineTo(n / 2 + Math.cos(a) * r, n / 2 + Math.sin(a) * r); }
-  c.fillStyle = g; c.fill();
-  for (let k = 0; k < 6; k++) {   // satellite splatter dots baked around the edge
-    const a = Math.random() * Math.PI * 2, r = n * 0.44;
-    c.beginPath(); c.arc(n / 2 + Math.cos(a) * r, n / 2 + Math.sin(a) * r, 2 + Math.random() * 3, 0, Math.PI * 2); c.fillStyle = 'rgba(60,0,4,1)'; c.fill();
-  }
-});
-POOL_TEX.wrapS = POOL_TEX.wrapT = THREE.ClampToEdgeWrapping;
-const decalGeo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
-const decals = new THREE.InstancedMesh(decalGeo, new THREE.MeshStandardMaterial({
-  map: POOL_TEX, transparent: true, depthWrite: false, roughness: 0.12, metalness: 0,
-  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), MAXD);
-decals.frustumCulled = false;
-decals.renderOrder = 1;
-let dNext = 0;
-const decalP = new Float32Array(MAXD * 3), decalR = new Float32Array(MAXD);   // where the pools are (hands soak in them)
-const growing = new Map();   // decal index -> { p, q, sx, sz, t, dur }
-const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _dp = new THREE.Vector3(), _ds = new THREE.Vector3();
-function clearDecals() {
-  _dm.makeScale(0, 0, 0);
-  decalR.fill(0);
-  for (let i = 0; i < MAXD; i++) decals.setMatrixAt(i, _dm);
-  decals.instanceMatrix.needsUpdate = true;
-  growing.clear();
-}
-clearDecals();
-scene.add(decals);
-
-// r: final radius (m). opts.stretch/opts.angle make a streak, opts.grow (s) makes it spread over time.
-function addDecal(x, y, z, r, opts = {}) {
-  r *= goreScale();
-  const i = dNext;
-  dNext = (dNext + 1) % MAXD;
-  decalP[i * 3] = x; decalP[i * 3 + 1] = y; decalP[i * 3 + 2] = z; decalR[i] = r > 0.03 ? r * 0.8 : 0;   // (dots and streaks are too small to soak a hand)
-  growing.delete(i);
-  const p = new THREE.Vector3(x, y + 0.002 + (i % 50) * 0.00002, z);
-  const q = new THREE.Quaternion().setFromAxisAngle(_up, opts.angle ?? Math.random() * Math.PI * 2);
-  const sx = r * (opts.stretch ?? 1), sz = r * (opts.stretch ? 0.35 : 0.75 + Math.random() * 0.5);
-  if (opts.grow) { growing.set(i, { p, q, sx, sz, t: 0, dur: opts.grow }); _ds.set(0.001, 1, 0.001); }
-  else _ds.set(sx, 1, sz);
-  _dm.compose(p, q, _ds);
-  decals.setMatrixAt(i, _dm);
-  decals.instanceMatrix.needsUpdate = true;
-}
-function stepDecals(dt) {
-  for (const [i, d] of growing) {
-    d.t += dt;
-    const k = Math.min(1, d.t / d.dur), e = 1 - (1 - k) * (1 - k);   // ease out: spreads, then stops
-    _dm.compose(d.p, d.q, _ds.set(d.sx * e + 0.001, 1, d.sz * e + 0.001));
-    decals.setMatrixAt(i, _dm);
-    if (k >= 1) growing.delete(i);
-  }
-  if (growing.size) decals.instanceMatrix.needsUpdate = true;
-}
-
+// ---------- Blood in the air and on things (gore/blood.js) ----------
 const _up = new THREE.Vector3(0, 1, 0);
-function emitBlood(pos, dir, count, speed, spread) {
-  count = Math.max(1, Math.round(count * goreScale()));
-  for (let n = 0; n < count; n++) {
-    const i = pNext; pNext = (pNext + 1) % MAXP;
-    const sp = speed * (0.4 + Math.random() * 0.8);
-    pPos[i * 3] = pos.x; pPos[i * 3 + 1] = pos.y; pPos[i * 3 + 2] = pos.z;
-    pVel[i * 3] = dir.x * sp + (Math.random() - 0.5) * spread;
-    pVel[i * 3 + 1] = dir.y * sp + (Math.random() - 0.5) * spread;
-    pVel[i * 3 + 2] = dir.z * sp + (Math.random() - 0.5) * spread;
-    pLife[i] = 6 + Math.random() * 4;
-    pSize[i] = 0.0028 + Math.random() * Math.random() * 0.0065;
-  }
-}
-
-const _bp = new THREE.Vector3(), _bn = new THREE.Vector3();
 const bloodHands = [];
+const blood = createBlood({ scene, hit: pointInCollider, gravity: () => P.gravity, low: () => settings.goreLow, walls: () => currentMap === 'playground',
+  hand(p, size) {   // a drop that hits your hand soaks into it
+    for (const e of bloodHands) if (p.distanceToSquared(e.c) < 0.0064) { myHandSplat(e.S, p, 0.03 + size * 3, HAND_BLOOD.drop); return true; }
+    return false;
+  } });
+const { emit: emitBlood, addDecal, decalP, decalR, MAXD } = blood;
 function stepBlood(dt) {
-  const drag = Math.max(0, 1 - 0.3 * dt);
   bloodHands.length = 0;
   for (const S in handBlood) if (handBlood[S].on) bloodHands.push({ S, c: handBlood[S].c });
-  let live = 0;
-  for (let i = 0; i < MAXP; i++) {
-    if (pLife[i] <= 0) continue;
-    const k = i * 3;
-    pVel[k + 1] -= P.gravity * dt;
-    pVel[k] *= drag; pVel[k + 1] *= drag; pVel[k + 2] *= drag;
-    pPos[k] += pVel[k] * dt; pPos[k + 1] += pVel[k + 1] * dt; pPos[k + 2] += pVel[k + 2] * dt;
-    pLife[i] -= dt;
-    _bp.set(pPos[k], pPos[k + 1], pPos[k + 2]);
-    if (bloodHands.length) {   // a drop that hits your hand soaks into it
-      let hit = false;
-      for (const e of bloodHands) if (_bp.distanceToSquared(e.c) < 0.0064) { myHandSplat(e.S, _bp, 0.03 + pSize[i] * 3, HAND_BLOOD.drop); hit = true; break; }
-      if (hit) { pLife[i] = 0; pPos[k + 1] = -100; continue; }
-    }
-    const depth = pointInCollider(_bp, _bn);
-    if (depth) {
-      // landed on top of something: leave a pool on that surface; hit a wall or underside: just vanish
-      if (_bn.y > 0.5 && Math.random() < 0.4) {
-        const hs = Math.hypot(pVel[k], pVel[k + 2]), roll = Math.random();
-        if (roll < 0.07) addDecal(_bp.x, _bp.y + depth, _bp.z, 0.08 + Math.random() * 0.14, { grow: 1.2 + Math.random() * 2 });   // pool
-        else if (hs > 0.9 && roll < 0.3) addDecal(_bp.x, _bp.y + depth, _bp.z, 0.012 + Math.random() * 0.02, { stretch: 2.5 + hs, angle: Math.atan2(-pVel[k + 2], pVel[k]) });   // streak
-        else addDecal(_bp.x, _bp.y + depth, _bp.z, 0.006 + Math.random() * 0.02);   // dot
-      }
-      pLife[i] = 0;
-    }
-    if (pLife[i] <= 0) { pPos[k + 1] = -100; continue; }
-    const o = live * 3;
-    dPos[o] = pPos[k]; dPos[o + 1] = pPos[k + 1]; dPos[o + 2] = pPos[k + 2];
-    dVel[o] = pVel[k]; dVel[o + 1] = pVel[k + 1]; dVel[o + 2] = pVel[k + 2];
-    dSize[live] = pSize[i] * (settings.goreLow ? 0.8 : 1);
-    live++;
-  }
-  pGeo.instanceCount = live;
-  for (const a of ['iPos', 'iVel', 'iSize']) {
-    const at = pGeo.attributes[a];
-    at.clearUpdateRanges();
-    at.addUpdateRange(0, live * at.itemSize);
-    at.needsUpdate = true;
-  }
+  blood.step(dt);
 }
 
 // ---------- Gibs (meat chunks) ----------
-const GIB_GEO = new THREE.DodecahedronGeometry(1, 0);
+// Lumps torn out of the meat, a few shapes (radius about 1): muscle with a rind of fat, a bit of skin, a chip of bone in it.
+const GIB_GEOS = Array.from({ length: 7 }, (_, k) => {
+  const g = mergeVertices(new THREE.IcosahedronGeometry(1, 3).deleteAttribute('uv').deleteAttribute('normal')), P = g.attributes.position, n = P.count, uv = [], gk = [];
+  const wob = (v, f, s) => Math.sin(v.x * f + s) * Math.sin(v.y * f * 1.13 + s * 2.1) * Math.sin(v.z * f * 0.91 + s * 0.7), v = new THREE.Vector3(), rind = new THREE.Vector3().randomDirection();
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(P, i);
+    const a = v.dot(rind), torn = 1 + 0.5 * wob(v, 2.3, k * 1.7) + 0.2 * wob(v, 5.3, k + 4) + 0.05 * wob(v, 11, k * 3), dark = Math.min(0.6, Math.max(0, (0.93 - torn) * 1.6));
+    uv.push((Math.atan2(v.z, v.x) * 0.9 + k) * 0.03, (v.y * 1.2 + v.x * 0.4) * 0.03);
+    gk.push(k === 6 ? (a > -0.2 ? MEAT.bone : MEAT.marrow) : a > 0.62 ? MEAT.fat : k % 2 ? MEAT.along : MEAT.across, 0, dark, 0.45 + 0.4 * Math.random());
+    v.multiplyScalar(k === 6 ? 0.8 + 0.5 * wob(v, 3, 2) : torn); P.setXYZ(i, v.x, v.y * (k % 3 ? 1 : 0.7), v.z);
+  }
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('gk', new THREE.Float32BufferAttribute(gk, 4));
+  g.computeVertexNormals(); g.userData.shared = true;
+  return g;
+});
 const gibs = [];
 function spawnGib(pos, vel) {
   if (gibs.length > 40) removeBody(gibs.shift());
   const r = 0.015 + Math.random() * 0.025;
-  const mesh = new THREE.Mesh(GIB_GEO, GIB_MATS[(Math.random() * GIB_MATS.length) | 0]);
+  const mesh = new THREE.Mesh(GIB_GEOS[(Math.random() * GIB_GEOS.length) | 0], M.flesh);
   mesh.scale.set(r, r * (0.6 + Math.random()), r);
   mesh.position.copy(pos);
   batches.add(mesh);
@@ -1915,26 +1665,31 @@ function spawnGib(pos, vel) {
 // stay tied to it; guts and the spinal cord hold on longer.
 const STRAND_KINDS = {
   //            radius (m)       length (m) it pays out    how far past that it snaps   blood when it snaps   tears by itself after (s)
-  nerve:  { r: [0.0022, 0.0036], len: [0.06, 0.16], snap: [1.02, 1.1],  spurt: 6,  hold: [0.5, 1.8] },
-  vessel: { r: [0.003, 0.0045],  len: [0.05, 0.12], snap: [1.02, 1.08], spurt: 30, hold: [0.4, 1.4] },
-  tendon: { r: [0.0035, 0.0055], len: [0.03, 0.08], snap: [1.02, 1.06], spurt: 8,  hold: [0.3, 1.1] },
-  flesh:  { r: [0.004, 0.008],   len: [0.02, 0.06], snap: [1.02, 1.08], spurt: 14, hold: [0.2, 0.9] },
-  gut:    { r: [0.008, 0.016],   len: [0.4, 0.9],   snap: [1.1, 1.4],   spurt: 24, hold: [4, 9] },
+  nerve:  { r: [0.0011, 0.0021], len: [0.06, 0.16], snap: [1.02, 1.1],  spurt: 6,  hold: [0.5, 1.8] },
+  vessel: { r: [0.0018, 0.0034],  len: [0.05, 0.12], snap: [1.02, 1.08], spurt: 30, hold: [0.4, 1.4] },
+  tendon: { r: [0.0018, 0.0036], len: [0.03, 0.08], snap: [1.02, 1.06], spurt: 8,  hold: [0.3, 1.1] },
+  flesh:  { r: [0.003, 0.0065],   len: [0.02, 0.06], snap: [1.02, 1.08], spurt: 14, hold: [0.2, 0.9] },
+  gut:    { r: [0.008, 0.014],   len: [0.3, 0.6],   snap: [1.1, 1.4],   spurt: 24, hold: [4, 9] },
   spine:  { r: [0.0055, 0.007],  len: [0.15, 0.3],  snap: [1.05, 1.12], spurt: 18, hold: [1.5, 3.5] },
 };
-const STRAND_N = 10, STRAND_SIDES = 6, STRAND_MAX = 48;
+const STRAND_N = 10, STRAND_RINGS = STRAND_N * 2 - 1, STRAND_SIDES = 7, STRAND_MAX = 64;
 const strands = [];
 // all of them are one mesh, a slot of its corners each: one draw, whatever hangs out of the bodies
-const STRAND_COLS = { nerve: [0xe4d2a0], vessel: [0x5a0812], tendon: [0xf0e8dc], spine: [0xe8dcc0], gut: [0xb86a5c], flesh: [0x7a1a1c, 0xd8c4a0] };
-const strandAttr = (n) => new THREE.BufferAttribute(new Float32Array(STRAND_MAX * STRAND_N * STRAND_SIDES * n), n).setUsage(THREE.DynamicDrawUsage);
-const strandPos = strandAttr(3), strandNor = strandAttr(3), strandCol = strandAttr(3);
+// (what each is drawn as: a drawing of gore/meat.js, a colour over it, how flat, how much blood at its ends)
+const STRAND_LOOK = {
+  nerve: { tile: MEAT.bone, col: [[1.05, 0.92, 0.66]], flat: 0.8, blood: 0.55 }, vessel: { tile: MEAT.gut, col: [[0.62, 0.14, 0.16], [0.34, 0.12, 0.2]], flat: 0.9, blood: 0.3 },
+  tendon: { tile: MEAT.bone, col: [[1.2, 1.16, 1.1]], flat: 0.42, blood: 0.6 }, spine: { tile: MEAT.bone, col: [[1.1, 0.98, 0.78]], flat: 0.9, blood: 0.5 },
+  gut: { tile: MEAT.gut, col: [[1, 0.9, 0.86]], flat: 0.95, blood: 0.35 }, flesh: { tile: MEAT.along, col: [[1, 1, 1], [1.2, 0.95, 0.85]], flat: 0.5, blood: 0.7 },
+};
+const strandAttr = (n) => new THREE.BufferAttribute(new Float32Array(STRAND_MAX * STRAND_RINGS * STRAND_SIDES * n), n).setUsage(THREE.DynamicDrawUsage);
+const strandPos = strandAttr(3), strandNor = strandAttr(3), strandCol = strandAttr(3), strandUv = strandAttr(2), strandGk = strandAttr(4);
 const strandMesh = (() => {
-  const geo = new THREE.BufferGeometry(), idx = [], V = STRAND_N * STRAND_SIDES;
-  for (let s = 0; s < STRAND_MAX; s++) for (let i = 0; i < STRAND_N - 1; i++) for (let k = 0; k < STRAND_SIDES; k++) {
+  const geo = new THREE.BufferGeometry(), idx = [], V = STRAND_RINGS * STRAND_SIDES;
+  for (let s = 0; s < STRAND_MAX; s++) for (let i = 0; i < STRAND_RINGS - 1; i++) for (let k = 0; k < STRAND_SIDES; k++) {
     const a = s * V + i * STRAND_SIDES + k, b = s * V + i * STRAND_SIDES + (k + 1) % STRAND_SIDES;
     idx.push(a, b, a + STRAND_SIDES, b, b + STRAND_SIDES, a + STRAND_SIDES);   // wound so the outside faces out
   }
-  geo.setAttribute('position', strandPos); geo.setAttribute('normal', strandNor); geo.setAttribute('color', strandCol);
+  geo.setAttribute('position', strandPos); geo.setAttribute('normal', strandNor); geo.setAttribute('color', strandCol); geo.setAttribute('uv', strandUv); geo.setAttribute('gk', strandGk);
   geo.setIndex(idx);
   const m = new THREE.Mesh(geo, M.strand);
   m.frustumCulled = false; m.visible = false;
@@ -1942,10 +1697,13 @@ const strandMesh = (() => {
   scene.add(m);
   return m;
 })();
-function strandColor(slot, kind) {
-  const list = STRAND_COLS[kind] ?? STRAND_COLS.gut, c = new THREE.Color(list[(Math.random() * list.length) | 0]), n = STRAND_N * STRAND_SIDES;
-  for (let i = 0; i < n; i++) c.toArray(strandCol.array, (slot * n + i) * 3);
-  strandCol.needsUpdate = true;
+function strandLook(slot, kind, r, len, lies) {   // lies: how far apart its ends are now
+  const L = STRAND_LOOK[kind], c = L.col[(Math.random() * L.col.length) | 0], o = slot * STRAND_RINGS * STRAND_SIDES, s = Math.random() * 9;
+  for (let i = 0; i < STRAND_RINGS; i++) for (let k = 0; k < STRAND_SIDES; k++) {
+    const u = i / (STRAND_RINGS - 1), v = o + i * STRAND_SIDES + k, end = Math.max(0, 1 - Math.min(u, 1 - u) * 4), soak = Math.min(1, L.blood * (0.35 + end) + 0.35 * Math.sin(u * 17 + s) ** 2 * L.blood);
+    strandCol.setXYZ(v, c[0], c[1], c[2]); strandUv.setXY(v, s + u * (kind === 'gut' ? len : Math.min(len, lies * 1.7 + 0.03)), s + round(k / STRAND_SIDES) * 6.28 * r); strandGk.setXYZW(v, L.tile, 0, 0, 1 - soak);
+  }
+  strandCol.needsUpdate = strandUv.needsUpdate = strandGk.needsUpdate = true;
   strandMesh.visible = true;
 }
 // a, b: the bodies; pa, pb: points in the frames of na, nb (the part nodes the ends ride on)
@@ -1953,19 +1711,20 @@ function addStrand(a, pa, b, pb, opts = {}) {
   const kind = opts.kind ?? 'gut', K = STRAND_KINDS[kind];
   while (strands.length >= STRAND_MAX) dropStrand(0);
   const slot = strandMesh.userData.free.pop();
-  strandColor(slot, kind);
   const na = opts.na ?? a.obj, nb = opts.nb ?? b.obj;
   na.updateMatrixWorld(); nb.updateMatrixWorld();
   const A = pa.clone().applyMatrix4(na.matrixWorld), B = pb.clone().applyMatrix4(nb.matrixWorld);
   const pts = [], prev = [];
   for (let i = 0; i < STRAND_N; i++) { const p = A.clone().lerp(B, i / (STRAND_N - 1)); pts.push(p); prev.push(p.clone()); }
   const len = A.distanceTo(B) + rnd(K.len[0], K.len[1]);   // it pays out this much more than the gap it starts across
-  strands.push({ slot, kind, pts, prev, na, nb, pa: pa.clone(), pb: pb.clone(),
-    r: opts.r ?? rnd(K.r[0], K.r[1]), rest: Math.max(0.01, A.distanceTo(B)), len, snap: len * rnd(K.snap[0], K.snap[1]),
+  const r = opts.r ?? rnd(K.r[0], K.r[1]);
+  strandLook(slot, kind, r, len, A.distanceTo(B));
+  strands.push({ slot, kind, flat: STRAND_LOOK[kind].flat, pts, prev, na, nb, pa: pa.clone(), pb: pb.clone(),
+    r, rest: Math.max(0.01, A.distanceTo(B)), len, snap: len * rnd(K.snap[0], K.snap[1]),
     cut: -1, life: 0, hold: rnd(K.hold[0], K.hold[1]), drip: rnd(0.2, 0.6), side: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize() });
 }
 function dropStrand(i) {
-  const st = strands[i], n = STRAND_N * STRAND_SIDES * 3;
+  const st = strands[i], n = STRAND_RINGS * STRAND_SIDES * 3;
   strandPos.array.fill(0, st.slot * n, (st.slot + 1) * n);
   strandPos.needsUpdate = true;
   strandMesh.userData.free.push(st.slot);
@@ -1979,6 +1738,13 @@ function inPlay(node) {
   return o.parent === scene && bodies.some((b) => b.obj === o);
 }
 const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sd = new THREE.Vector3(), _sn = new THREE.Vector3(), _sbn = new THREE.Vector3(), _sv = new THREE.Vector3();
+// the loose ends of a snapped one drip for a while
+function strandDrip(st, dt) {
+  st.drip -= dt;
+  if (st.drip > 0 || st.life > 14) return;
+  st.drip = rnd(0.25, 0.9) * (1 + st.life * 0.2);
+  emitBlood(st.pts[Math.random() < 0.5 ? st.cut : st.cut + 1], _sv.set(0, -1, 0), 1, 0.1, 0.05);
+}
 function stepStrands(dt) {
   const g = P.gravity * dt * dt, damp = Math.pow(0.12, dt);
   for (let i = strands.length - 1; i >= 0; i--) {
@@ -2005,6 +1771,12 @@ function stepStrands(dt) {
         st.rest *= 1.05;   // the halves spring back a little
       }
     }
+    // snapped and lying still: left as it is until one of its parts moves
+    if (st.still > 0.4) {
+      if (_sa.distanceToSquared(st.sa) < 1e-6 && _sb.distanceToSquared(st.sb) < 1e-6 && st.low === settings.goreLow) { strandDrip(st, dt); continue; }
+      st.still = 0;
+    }
+    st.low = settings.goreLow;
     // verlet: gravity and damping on the free points
     for (let k = 0; k < n; k++) {
       const p = pts[k], q = st.prev[k];
@@ -2013,7 +1785,7 @@ function stepStrands(dt) {
       p.add(_sv);
       p.y -= g;
     }
-    const seg = st.rest / (n - 1), pin0 = st.cut < 0 || liveA, pinN = st.cut < 0 || liveB;
+    const seg = st.rest / (n - 1), pin0 = st.cut < 0 || liveA, pinN = st.cut < 0 || liveB, thick = st.kind === 'gut' || st.kind === 'spine';
     for (let it = 0; it < 8; it++) {
       if (pin0) pts[0].copy(_sa);
       if (pinN) pts[n - 1].copy(_sb);
@@ -2031,45 +1803,69 @@ function stepStrands(dt) {
         p.addScaledVector(_sd, diff * wp);
         q.addScaledVector(_sd, -diff * wq);
       }
-    }
-    for (let k = 0; k < n; k++) if (pts[k].y < 0.003) pts[k].y = 0.003;   // lies on the floor
-    if (st.cut >= 0) {   // the loose ends drip for a while
-      st.drip -= dt;
-      if (st.drip <= 0 && st.life < 14) {
-        st.drip = rnd(0.25, 0.9) * (1 + st.life * 0.2);
-        emitBlood(pts[Math.random() < 0.5 ? st.cut : st.cut + 1], _sv.set(0, -1, 0), 1, 0.1, 0.05);
+      if (thick) for (let k = 0; k < n - 2; k++) {   // (it bends, it doesn't kink)
+        if (k === st.cut || k + 1 === st.cut) continue;
+        const p = pts[k], q = pts[k + 2];
+        _sd.subVectors(q, p);
+        const d = _sd.length(), want = seg * 1.7;
+        if (d < 1e-6 || d > want) continue;
+        const diff = (want - d) / d * 0.25;
+        if (k > 0 || !pin0) p.addScaledVector(_sd, -diff);
+        if (k + 2 < n - 1 || !pinN) q.addScaledVector(_sd, diff);
       }
-    } else if (span > st.len * 0.9 && Math.random() < dt * 3) emitBlood(pts[(n / 2) | 0], _sv.set(0, -1, 0), 1, 0.1, 0.05);
+    }
+    let most = Math.max(_sa.distanceToSquared(st.sa ??= _sa.clone()), _sb.distanceToSquared(st.sb ??= _sb.clone()));
+    st.sa.copy(_sa); st.sb.copy(_sb);
+    for (let k = 0; k < n; k++) {
+      if (pts[k].y < (thick ? st.r : 0.003)) pts[k].y = thick ? st.r : 0.003;   // lies on the floor
+      if ((k > 0 || !pin0) && (k < n - 1 || !pinN)) most = Math.max(most, pts[k].distanceToSquared(st.prev[k]));
+    }
+    st.still = most < 4e-8 && st.cut >= 0 ? (st.still ?? 0) + dt : 0;   // (0.2 mm a frame)
+    if (st.cut >= 0) strandDrip(st, dt);
+    else if (span > st.len * 0.9 && Math.random() < dt * 3) emitBlood(pts[(n / 2) | 0], _sv.set(0, -1, 0), 1, 0.1, 0.05);
     drawStrand(st, span);
   }
 }
-// the tube: rings along the points (parallel-transported so it doesn't twist), thinner when taut, pointed
-// where it snapped
+// the tube: rings along a smooth curve through the points (parallel-transported so it doesn't twist), uneven, wider where
+// it grows out of the flesh, thinner when taut, running out to a point where it snapped
+const _sq = new THREE.Vector3();
 function drawStrand(st, span) {
   const n = STRAND_N, S = STRAND_SIDES, pts = st.pts;
-  const pos = strandPos.array, nor = strandNor.array, o0 = st.slot * n * S * 3, thin = settings.goreLow && st.kind !== 'gut' ? 0 : 1;   // (reduced gore: only the guts)
+  const pos = strandPos.array, nor = strandNor.array, o0 = st.slot * STRAND_RINGS * S * 3, thin = settings.goreLow && st.kind !== 'gut' ? 0 : 1;   // (reduced gore: only the guts)
   const taut = st.cut < 0 ? Math.max(0.45, Math.min(1, st.len / Math.max(span, 1e-3))) : 1;
   _sn.copy(st.side);
-  for (let k = 0; k < n; k++) {
-    _sd.subVectors(pts[Math.min(n - 1, k + 1)], pts[Math.max(0, k - 1)]);
-    if (st.cut >= 0 && (k === st.cut || k === st.cut + 1)) _sd.subVectors(k === st.cut ? pts[k] : pts[k + 1], k === st.cut ? pts[k - 1] : pts[k]);
+  for (let q = 0; q < STRAND_RINGS; q++) {
+    const k = q >> 1, half = q & 1, cut = st.cut >= 0 && (k === st.cut || (!half && k === st.cut + 1));
+    const a0 = pts[Math.max(0, k - 1)], a1 = pts[k], a2 = pts[Math.min(n - 1, k + 1)], a3 = pts[Math.min(n - 1, k + 2)];
+    if (half && !cut) {
+      _sq.copy(a1).add(a2).multiplyScalar(0.5625);
+      if (st.cut < 0 || (k !== st.cut + 1 && k !== st.cut - 1)) _sq.addScaledVector(a0, -0.0625).addScaledVector(a3, -0.0625); else _sq.copy(a1).lerp(a2, 0.5);
+      _sd.subVectors(a2, a1);
+    } else {
+      _sq.copy(a1);
+      _sd.subVectors(cut && k === st.cut ? a1 : a2, cut && k === st.cut + 1 ? a1 : a0);
+    }
+    if (_sd.lengthSq() < 1e-12) _sd.set(0, 1, 0);
     _sd.normalize();
     _sn.addScaledVector(_sd, -_sn.dot(_sd));
     if (_sn.lengthSq() < 1e-8) _sn.set(_sd.y, -_sd.x, 0.3);
     _sn.normalize();
     _sbn.crossVectors(_sd, _sn);
-    let r = st.r * taut * (0.85 + 0.15 * Math.sin(k * 2.1 + st.r * 900));   // a little lumpy
+    const u = q / (STRAND_RINGS - 1), root = Math.max(0, 1 - Math.min(u, 1 - u) * 9);
+    let r = st.r * (taut + 0.35 * root) * (0.86 + 0.14 * Math.sin(q * 1.3 + st.r * 9000) + 0.1 * Math.sin(q * 2.9 + st.len * 70));
+    if (st.cut >= 0) { const off = q <= st.cut * 2 ? st.cut * 2 - q : q - st.cut * 2 - 2; r *= Math.min(1, 0.3 + off * 0.22); }
     // torn end: a point. (Shady, Dec 13: "when you rip the dummies the little veins don't cut". They did
     // snap, but the tube still joined the two torn ends with a 1 mm thread, so a part carried or thrown away
-    // trailed thin red lines metres long back to the body. With both torn rings shrunk to a point, the stretch
+    // trailed thin red lines metres long back to the body. With the torn rings shrunk to a point, the stretch
     // of tube between them has no width and doesn't draw.)
-    if (st.cut >= 0 && (k === st.cut || k === st.cut + 1)) r = 0;
+    if (cut) r = 0;
     r *= thin;
+    const f = st.flat + (1 - st.flat) * root;
     for (let j = 0; j < S; j++) {
-      const a = (j / S) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), o = o0 + (k * S + j) * 3;
-      const nx = _sn.x * c + _sbn.x * s, ny = _sn.y * c + _sbn.y * s, nz = _sn.z * c + _sbn.z * s;
-      pos[o] = pts[k].x + nx * r; pos[o + 1] = pts[k].y + ny * r; pos[o + 2] = pts[k].z + nz * r;
-      nor[o] = nx; nor[o + 1] = ny; nor[o + 2] = nz;
+      const a = (j / S) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), o = o0 + (q * S + j) * 3;
+      const px = _sn.x * c + _sbn.x * s * f, py = _sn.y * c + _sbn.y * s * f, pz = _sn.z * c + _sbn.z * s * f;
+      pos[o] = _sq.x + px * r; pos[o + 1] = _sq.y + py * r; pos[o + 2] = _sq.z + pz * r;
+      nor[o] = _sn.x * c * f + _sbn.x * s; nor[o + 1] = _sn.y * c * f + _sbn.y * s; nor[o + 2] = _sn.z * c * f + _sbn.z * s;
     }
   }
   strandPos.needsUpdate = strandNor.needsUpdate = true;
@@ -2298,7 +2094,7 @@ function pointInCollider(p, out) {
     if (isGround(c)) {   // the ground pushes straight up, however deep (even from under it)
       if (!overGround(c, p) || p.y >= c.max.y) continue;
       const d = c.max.y - p.y;
-      if (d > best) { best = d; out.set(0, 1, 0); }
+      if (d > best) { best = d; out.set(0, 1, 0); pointInCollider.last = null; }
       continue;
     }
     if (p.x < c.min.x || p.x > c.max.x || p.y < c.min.y || p.y > c.max.y || p.z < c.min.z || p.z > c.max.z) continue;
@@ -2308,7 +2104,7 @@ function pointInCollider(p, out) {
     if (c.max.y - p.y < d) { d = c.max.y - p.y; _pn.set(0, 1, 0); }
     if (p.z - c.min.z < d) { d = p.z - c.min.z; _pn.set(0, 0, -1); }
     if (c.max.z - p.z < d) { d = c.max.z - p.z; _pn.set(0, 0, 1); }
-    if (d > best) { best = d; out.copy(_pn); }
+    if (d > best) { best = d; out.copy(_pn); pointInCollider.last = c; }
   }
   return best;
 }
@@ -2372,6 +2168,7 @@ function stepBody(b, dt) {
   b.obj.updateMatrixWorld();
 }
 
+const _n0 = new THREE.Vector3();
 function stepBleeding(b, dt) {
   if (b.bleed <= 0) return;
   b.bleed -= dt;
@@ -2382,6 +2179,16 @@ function stepBleeding(b, dt) {
   const strength = b.bleed / BLEED_TIME;
   if (b.wounds) {
     if (!b.wounds.length) return;
+    // dragged over the floor it leaves a smear
+    for (const w of b.wounds) {
+      w.piece.node.localToWorld(_v.copy(w.pts[0]));
+      w.last ??= _v.clone();
+      const dx = _v.x - w.last.x, dz = _v.z - w.last.z, d = Math.hypot(dx, dz);
+      if (d < 0.07 && Math.abs(_v.y - w.last.y) < 0.07) continue;
+      _v2.copy(w.last).lerp(_v, 0.5); const y = _v2.y; _v2.y -= 0.075;
+      if (d < 0.6 && strength > 0.05) { const deep = pointInCollider(_v2, _n0); if (deep && _n0.y > 0.5 && y - _v2.y - deep > -0.03) blood.smear(_v2.x, _v2.y + deep, _v2.z, dx, dz, (w.big ? 0.11 : 0.065) * (0.6 + 0.4 * strength)); }
+      w.last.copy(_v);
+    }
     const beat = 0.35 + 0.65 * Math.max(0, Math.sin(clock.elapsedTime * 7 + b.phase)) ** 2;
     // a cut artery spurts with the heartbeat: a jet arcing out of the wound, weaker with every beat
     const heart = clock.elapsedTime * (1.5 + 0.5 * strength) + b.phase;
@@ -2670,7 +2477,7 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;' + (stain ? '\nvStain = stain;' : ''));
     if (stain) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stain;\nvarying float vStain;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' : '') + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
+      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <map_fragment>', `
         vec3 tw = pow(abs(normalize(vTriN)), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
         vec3 furT = (texture2D(furMap, vTriP.zy * 7.0) * tw.x + texture2D(furMap, vTriP.xz * 7.0) * tw.y + texture2D(furMap, vTriP.xy * 7.0) * tw.z).rgb;
@@ -2687,12 +2494,31 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
         float bn = bNoise(vTriP * 55.0) * 0.65 + bNoise(vTriP * 160.0) * 0.35;
         float bm = smoothstep(0.18, 0.5, vStain * (0.45 + 1.1 * bn) + (furT.r - 0.78) * 0.5);
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(BLOOD_DRY, BLOOD_WET, smoothstep(0.35, 0.9, vStain)) * (0.75 + 0.35 * furT.g), bm * 0.94);
-        sk *= 1.0 - bm;` : ''}
+        sk *= 1.0 - bm;
+        aWet = bm * smoothstep(0.25, 0.7, vStain); aBump = furT - 0.78 + 0.5 * vec3(bn - 0.5, 0.0, 0.5 - bn);` : ''}
         if (!gl_FrontFacing) diffuseColor.rgb = ${furInside ? 'diffuseColor.rgb * 0.4' : 'vec3(0.16, 0.012, 0.018)'};`)
+      // Blood in the fur is kept in the corners' colours (stainNear). How much there is comes back out of them here, and
+      // is drawn as fine as the fur: soaked through near the wound, then running down the strands, dark where it is thin
+      .replace('#include <color_fragment>', `
+        vec3 bTint = min(vec3(1.0), vec3(${BLOOD_STAIN.r.toFixed(4)}, ${BLOOD_STAIN.g.toFixed(4)}, ${BLOOD_STAIN.b.toFixed(4)}) / max(diffuse, vec3(0.001)));
+        float bQ = vColor.g / max(vColor.r, 0.0001), bK = gl_FrontFacing ? clamp((1.0 - bQ) / max(0.02, (1.0 - bTint.g) - bQ * (1.0 - bTint.r)), 0.0, 1.0) : 0.0;
+        if (bK > 0.02) {
+          diffuseColor.rgb *= min(1.0, vColor.r / max(0.02, 1.0 + (bTint.r - 1.0) * bK));
+          float bN = bNoise(vTriP * 38.0) * 0.45 + bNoise(vTriP * vec3(150.0, 17.0, 150.0)) * 0.55;
+          float bS = smoothstep(0.34, 0.5, bK * (0.5 + 0.95 * bN) + (furT.g - 0.78) * 0.35), bIn = smoothstep(0.5, 1.0, bK * (0.7 + 0.5 * bN));
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(BLOOD_DRY, vec3(0.105, 0.0025, 0.005), bIn) * (0.7 + 0.4 * furT.g), bS * 0.96);
+          sk *= 1.0 - bS;
+          aWet = max(aWet, bS * (0.35 + 0.65 * bIn)); aBump = furT - 0.78 + 0.7 * vec3(bN - 0.5, 0.0, 0.5 - bN);
+        } else diffuseColor.rgb *= vColor;`)
+      .replace('#include <lights_lambert_pars_fragment>', THREE.ShaderChunk.lights_lambert_pars_fragment.replace('reflectedLight.directDiffuse +=', `if (aWet > 0.0) {
+            vec3 aN = normalize(geometryNormal + aBump * 0.7);
+            aGlint += directLight.color * (saturate(dot(aN, directLight.direction)) * pow(saturate(dot(aN, normalize(directLight.direction + geometryViewDir))), 60.0));
+          }
+          reflectedLight.directDiffuse +=`))
       // soft fur: a pale sheen where the fur turns away from you, so the coat reads velvety and fuzzy
       .replace('#include <opaque_fragment>', `
         float furRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.5) * (1.0 - sk) * (1.0 - mo) * (1.0 - dk);
-        if (gl_FrontFacing) outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.3) * furRim * 0.2;${stain ? `
+        if (gl_FrontFacing) outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.3) * furRim * 0.2 * (1.0 - aWet) + aGlint * aWet * vec3(0.22, 0.17, 0.17);${stain ? `
         // wet blood catches a little light at grazing angles
         float wetRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.0) * smoothstep(0.3, 0.8, vStain);
         if (gl_FrontFacing) outgoingLight += vec3(0.32, 0.04, 0.05) * wetRim * 0.35;` : ''}
@@ -2716,81 +2542,16 @@ function apeLook(color) {
 }
 const EYE_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0 });
 
-// Organs: wet, a little glossy; their own cut faces use the shared marbled flesh, tinted per organ.
-const organWet = (color, rough = 0.3, brain) => goreShader(new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0, side: DS,
-  emissive: new THREE.Color(color).multiplyScalar(0.06), clearcoat: 0.6, clearcoatRoughness: 0.12 }), { sss: [0.9, 0.3, 0.28], wrap: 0.5, brain });
-const organCut = (color) => triplanar(new THREE.MeshStandardMaterial({ color, roughness: 0.25, metalness: 0, side: DS, emissive: 0x120102 }), FLESH.map, 4);
-// (the soft ones are one material, the colour in the corners of each: all the organs lying about are one draw)
-const ORGAN_WET = goreShader(new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.3, metalness: 0, side: DS, clearcoat: 0.6, clearcoatRoughness: 0.12 }), { sss: [0.9, 0.3, 0.28], wrap: 0.5, glow: 0.06 });
-const ORGAN_MATS = {
-  Heart: organWet(0x8c1a22, 0.28), Lung: organWet(0xd27a88, 0.4), Liver: organWet(0x5a1a12, 0.22), Gall: organWet(0x3d6b2a, 0.2),
-  Stomach: organWet(0xd08a7e), Spleen: organWet(0x5a1530), Pancreas: organWet(0xe0b08a, 0.45), Kidney: organWet(0x7a2418, 0.25),
-  Gut: organWet(0xd89a88), SmallIntestine: organWet(0xe0a090), Colon: organWet(0xc88a78), Bladder: organWet(0xe0b0a0),
-  Trachea: organWet(0xe8d0c0, 0.45), Bone: new THREE.MeshLambertMaterial({ color: 0xe2d4b6, side: DS }), Cartilage: organWet(0xd8dcd8, 0.35),
-  Brain: organWet(0xffffff, 0.35, 1),
-};
-const ORGAN_CUT = { Bone: M.boneCut, Brain: organWet(0xffffff, 0.4, 2), default: organCut(0xffffff) };
-ORGAN_MATS.Brain.emissive.setHex(0x120304); ORGAN_CUT.Brain.emissive.setHex(0x120606);
-const BRAIN_CEREBELLUM = organWet(0xffffff, 0.35, 4), BRAIN_CEREBELLUM_CUT = organWet(0xffffff, 0.4, 5);
-BRAIN_CEREBELLUM.emissive.setHex(0x120304); BRAIN_CEREBELLUM_CUT.emissive.setHex(0x120606);
-// One half of the brain (or cerebellum) in the box the anatomy model gave it: a half egg whose flat side is
-// the middle line (the split), rounder in front, flatter underneath. The folds are the shader's (goreShader):
-// it bumps this smooth shape along them. Returns [surface, flat cut face], model space, dummy facing.
-function halfBrain(box, lobe) {
-  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
-  const mx = Math.abs(box.min.x) < Math.abs(box.max.x) ? box.min.x : box.max.x;   // the middle line side
-  const lat = Math.sign(c.x - mx) || 1, rx = size.x, ry = size.y / 2, rz = size.z / 2;
-  const NT = lobe === 'cerebrum' ? 22 : 12, NP = lobe === 'cerebrum' ? 72 : 40;
-  const shape = (y, z) => {   // flatter underneath, a little pointed at the back
-    const yy = y < 0 ? y * 0.78 : y;
-    return [yy, z * (1 - 0.08 * Math.max(0, -y))];
-  };
-  const pos = [], idx = [];
-  for (let i = 0; i <= NT; i++) {
-    const t = (i / NT) * Math.PI / 2;   // 0 at the outer pole, pi/2 at the middle line
-    for (let j = 0; j < NP; j++) {
-      const ph = (j / NP) * Math.PI * 2;
-      const [y, z] = shape(Math.sin(t) * Math.cos(ph), Math.sin(t) * Math.sin(ph));
-      pos.push(mx + lat * rx * Math.cos(t) * 0.999, c.y + ry * y, c.z + rz * z);
-    }
-  }
-  for (let i = 0; i < NT; i++) for (let j = 0; j < NP; j++) {
-    const a = i * NP + j, b = i * NP + (j + 1) % NP, a2 = a + NP, b2 = b + NP;
-    if (lat > 0) idx.push(a, a2, b, b, a2, b2); else idx.push(a, b, a2, b, b2, a2);
-  }
-  pos.push(mx + lat * rx, c.y, c.z);   // the outer pole (ring 0 is a point: fine)
-  const skin = new THREE.BufferGeometry();
-  skin.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  skin.setIndex(idx);
-  skin.computeVertexNormals();
-  // the cut face: rings in the middle plane, just inside the rim
-  const cp = [mx + lat * 0.0006, c.y, c.z], ci = [], NR = 8;
-  for (let r = 1; r <= NR; r++) for (let j = 0; j < NP; j++) {
-    const ph = (j / NP) * Math.PI * 2, k = r / NR;
-    const [y, z] = shape(k * Math.cos(ph), k * Math.sin(ph));
-    cp.push(mx + lat * 0.0006, c.y + ry * y, c.z + rz * z);
-  }
-  for (let j = 0; j < NP; j++) { const b = (j + 1) % NP; if (lat > 0) ci.push(0, 1 + b, 1 + j); else ci.push(0, 1 + j, 1 + b); }
-  for (let r = 0; r < NR - 1; r++) for (let j = 0; j < NP; j++) {
-    const a = 1 + r * NP + j, b = 1 + r * NP + (j + 1) % NP;
-    if (lat > 0) ci.push(a, b, a + NP, b, b + NP, a + NP); else ci.push(a, a + NP, b, b, a + NP, b + NP);
-  }
-  const cut = new THREE.BufferGeometry();
-  cut.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3));
-  cut.setIndex(ci);
-  cut.computeVertexNormals();
-  for (const g of [skin, cut]) g.userData.shared = true;
-  return [skin, cut];
+const organWet = (color, rough = 0.3) => goreShader(new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0, side: DS,
+  emissive: new THREE.Color(color).multiplyScalar(0.06), clearcoat: 0.6, clearcoatRoughness: 0.12 }), { sss: [0.9, 0.3, 0.28], wrap: 0.5 });
+// The painted ones share the meat material with everything else inside a body: all of it is one draw. The heart that is cut
+// or lies in pieces is plain muscle (the whole one is made in gore/heart.js).
+function organMaterial(tissue, geo) {
+  const { position: P_, uv } = geo.attributes;
+  if (/Heart/.test(tissue)) { for (let i = 0; i < P_.count; i++) uv.setXY(i, P_.getX(i) + P_.getZ(i), P_.getY(i)); return paint(geo, MEAT.along), M.flesh; }
+  for (let i = 0; i < P_.count; i++) uv.setXY(i, uv.getX(i) * 0.16, uv.getY(i) * 0.16);   // (the shader reads metres, 16 cm to a picture)
+  return paint(geo, MEAT.organ), M.flesh;
 }
-const organMaterial = (name, geo) => {
-  const key = name.replace('MAT_Organ_', '');
-  if (key.endsWith('_Cut')) return ORGAN_CUT[key.slice(0, -4)] ?? ORGAN_CUT.default;
-  if (key === 'Bone' || key === 'Brain' || key === 'Heart') return ORGAN_MATS[key];
-  const c = (ORGAN_MATS[key] ?? ORGAN_MATS.Gut).color, n = geo.attributes.position.count, col = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) c.toArray(col, i * 3);
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return ORGAN_WET;
-};
 
 // Model space (glTF, ape faces -z) -> dummy space (faces +z, like the rest of the game): turn half a circle.
 const _flip = new THREE.Matrix4().makeRotationY(Math.PI);
@@ -2944,13 +2705,14 @@ function prepareApeKit(bodyScene, organScene, info) {
     if (!side) return;
     const head = /brain|cerebellum/.test(o.name);
     const geo = bake(m);
-    // the cerebrum and cerebellum are drawn as our own half brains (halfBrain), fitted to where these sit
-    const lobe = /brain_[lr]/i.test(o.name) ? 'cerebrum' : /cerebellum/i.test(o.name) ? 'cerebellum' : null;
-    if (lobe) {
-      geo.computeBoundingBox();
-      const P_ = pieces[`head_${side}`];
-      P_.lobes = P_.lobes ?? {};
-      P_.lobes[lobe] = (P_.lobes[lobe] ?? new THREE.Box3()).union(geo.boundingBox);
+    if (/^slice_/.test(organ)) {   // no organ, a picture: what a blade leaves of a brain (gore/meat.js slices)
+      const uv = geo.attributes.uv, p = geo.attributes.position, b = new THREE.Box3().setFromBufferAttribute(p), s = b.getSize(new THREE.Vector3()), at = (i) => [Math.abs(p.getX(i)) / s.x, (p.getZ(i) - (b.min.z + b.max.z) / 2) / (s.z / 2)];
+      // it was laid out flat in one piece, so three of its corners tell where any point is
+      let o_ = 0, x = 0, z = 0;
+      for (let i = 0; i < p.count; i++) { const [a, c] = at(i); if (a + Math.abs(c) < at(o_)[0] + Math.abs(at(o_)[1])) o_ = i; if (a > at(x)[0]) x = i; if (c > at(z)[1]) z = i; }
+      const A = at(o_), X = at(x), Z = at(z), d = (X[0] - A[0]) * (Z[1] - A[1]) - (Z[0] - A[0]) * (X[1] - A[1]);
+      const U_ = ['getX', 'getY'].map((k) => { const u0 = uv[k](o_), e = uv[k](x) - u0, f = uv[k](z) - u0; const gx = (e * (Z[1] - A[1]) - f * (X[1] - A[1])) / d, gz = (f * (X[0] - A[0]) - e * (Z[0] - A[0])) / d; return (a, c) => (u0 + (a - A[0]) * gx + (c - A[1]) * gz) * 0.16; });
+      slices[CUT.brain] = (a, c) => U_.map((g) => g(a * 0.985, c * 0.985));
       return;
     }
     if (organ === 'heart') {   // it stays whole, in the left half (gore/organs.js)
@@ -2959,17 +2721,6 @@ function prepareApeKit(bodyScene, organScene, info) {
     }
     pieces[`${head ? 'head' : 'torso'}_${side}`].organs.push({ geo, mat: organMaterial(tissue, geo), organ: head ? 'brain' : organ, tissue });
   });
-  for (const s_ of ['L', 'R']) {
-    const P_ = pieces[`head_${s_}`];
-    for (const [lobe, box] of Object.entries(P_?.lobes ?? {})) {
-      const [skin, cut] = halfBrain(box, lobe);
-      P_.organs.push({ geo: skin, organ: 'brain', mat: lobe === 'cerebrum' ? ORGAN_MATS.Brain : BRAIN_CEREBELLUM }, { geo: cut, organ: 'brain', mat: lobe === 'cerebrum' ? ORGAN_CUT.Brain : BRAIN_CEREBELLUM_CUT });
-    }
-  }
-  // the brain's middle and half-size, for the folds and the grey/white matter (goreShader)
-  const brainBox = new THREE.Box3();
-  for (const s of ['L', 'R']) for (const o of pieces[`head_${s}`]?.organs ?? []) { o.geo.computeBoundingBox(); brainBox.union(o.geo.boundingBox); }
-  if (!brainBox.isEmpty()) { brainBox.getCenter(BRAIN_U.brainC.value); brainBox.getSize(BRAIN_U.brainS.value).multiplyScalar(0.5); }
   // the skull opening hugs the brain (an ellipse just outside the brain's outline in the cut plane)
   for (const s of ['L', 'R']) {
     const p = pieces[`head_${s}`], cap = p.caps.find((c) => c.joint === 'mid');
@@ -3589,105 +3340,13 @@ function chooseTears(b, pA, pB) {
   return torn;
 }
 
-// Offset a closed 2D outline along its normals by d (positive: outward), with some random raggedness.
-function offsetOutline(pts, d, jitter = 0) {
-  let area = 0;
-  for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += a.x * b.y - b.x * a.y; }
-  const sgn = area > 0 ? 1 : -1;
-  return pts.map((p, i) => {
-    const a = pts[(i + pts.length - 1) % pts.length], b = pts[(i + 1) % pts.length];
-    const nx = (b.y - a.y) * sgn, ny = -(b.x - a.x) * sgn, l = Math.hypot(nx, ny) || 1;
-    const k = d * (1 + (Math.random() * 2 - 1) * jitter);
-    return new THREE.Vector2(p.x + nx / l * k, p.y + ny / l * k);
-  });
-}
-// The side wall of the opening in a cut face, from the cut (z = 0) down to the meat bed at z = -depth.
-const CAVITY_DEPTH = 0.03;   // m
-function cavityWall(pts, depth, skip = null) {
-  const n = pts.length, pos = new Float32Array(n * 6), uv = new Float32Array(n * 4), idx = [];
-  let run = 0;
-  for (let i = 0; i < n; i++) {
-    const p = pts[i];
-    if (i) run += p.distanceTo(pts[i - 1]);
-    pos.set([p.x, p.y, 0, p.x, p.y, -depth], i * 6);
-    uv.set([run, 0, run, depth], i * 4);
-    const j = (i + 1) % n;
-    if (!skip?.(i, j)) idx.push(i * 2, j * 2, i * 2 + 1, j * 2, j * 2 + 1, i * 2 + 1);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return geo;
-}
-// A cut face of the Blender ape: marbled meat, a ragged skin/fat band at the edge, pale bone (skull ring
-// around the brain, spine and arm bones), a fat edge around the body cavity and a few fibrous strands.
-// Built once for each cut there can be, one shape per material (drawn with all the others of it: gore/batch.js).
-const CAP_DETAIL = new Set();   // materials reduced gore leaves out
-function capBand(a, b, skip = null) {   // the strip between two outlines, point by point (skip(i): not there)
-  const n = a.length, pos = [], uv = [], nor = [], idx = [];
-  let area = 0;
-  for (let i = 0; i < n; i++) { const p = a[i], q = a[(i + 1) % n]; area += p.x * q.y - q.x * p.y; }
-  for (const l of [a, b]) for (const p of l) { pos.push(p.x, p.y, 0); uv.push(p.x, p.y); nor.push(0, 0, 1); }
-  for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (skip?.(i, j)) continue; if (area > 0) idx.push(i, j, n + i, j, n + j, n + i); else idx.push(i, n + i, j, j, n + i, n + j); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  return g;
-}
-function capShapes(cap) {
-  if (cap.shapes) return cap.shapes;
-  const by = new Map(), _x = new THREE.Matrix4();
-  const put = (geo, mat, x = 0, y = 0, z = 0, sx = 1, sy = 1) => {
-    geo.applyMatrix4(_x.makeScale(sx, sy, 1).setPosition(x, y, z));
-    if (sx * sy !== 1) geo.computeVertexNormals();
-    if (!by.has(mat)) by.set(mat, []);
-    by.get(mat).push(geo);
-  };
-  const big = cap.outline.length > 30 || cap.big;
-  const shape = new THREE.Shape(cap.outline);
-  for (const h of cap.holes) shape.holes.push(new THREE.Path(h));
-  put(new THREE.ShapeGeometry(shape, 1), M.flesh);
-  put(capBand(offsetOutline(cap.outline, 0.0015, 0.8), offsetOutline(cap.outline, big ? -0.006 : -0.004, 0.45), cap.seam && ((i, j) => cap.seam[i] && cap.seam[j])), M.fat, 0, 0, LIP);
-  for (const h of cap.holes) {   // skull ring, or the fatty edge of the body cavity
-    const mid = cap.mid && ((i, j) => cap.mid(h[i]) && cap.mid(h[j]));   // (a cut across: not along the middle, the other half goes on there)
-    put(capBand(offsetOutline(h, cap.ring ? 0.007 : 0.004, 0.25), h, mid), cap.ring ? M.boneEdge : M.fat, 0, 0, LIP * 1.5);
-    // no hollow inside: the organs sit packed in meat. A bed a little below the cut closes the opening
-    // (in the skull: brain tissue under the folds, inside a dark membrane), with a wall down to it, so
-    // the organs near the cut stand out of the flesh and you never look into an empty body.
-    const depth = cap.ring ? 0.02 : CAVITY_DEPTH;
-    put(new THREE.ShapeGeometry(new THREE.Shape(h), 1), cap.ring ? M.whiteMatter : M.cavity, 0, 0, -depth);
-    put(cavityWall(h, depth, mid), cap.ring ? M.meninges : M.cavity);
-  }
-  for (const [x, y, rx, ry] of cap.bones) {
-    put(new THREE.CircleGeometry(1, 16), M.boneCut, x, y, LIP * 2, rx * 0.8, ry * 0.8);
-    put(new THREE.RingGeometry(0.78, 1, 20), M.boneEdge, x, y, LIP * 2, rx, ry);
-  }
-  if (big && !cap.ring) {
-    const c = cap.outline.reduce((a, p) => a.add(p), new THREE.Vector2()).divideScalar(cap.outline.length);
-    for (let i = 0; i < 3; i++) {
-      const a = cap.outline[(Math.random() * cap.outline.length) | 0].clone().lerp(c, 0.85), b = a.clone().add(new THREE.Vector2(rnd(-0.05, 0.05), rnd(-0.05, 0.05)));
-      put(new THREE.CylinderGeometry(0.002, 0.002, a.distanceTo(b), 5).rotateZ(Math.atan2(b.y - a.y, b.x - a.x) - Math.PI / 2), M.tissue, (a.x + b.x) / 2, (a.y + b.y) / 2, LIP * 2);
-    }
-  }
-  cap.shapes = [...by].map(([mat, list]) => {
-    const geo = mergeGeometries(list.map((x) => (x.index ? x : x.setIndex([...Array(x.attributes.position.count).keys()]))));
-    geo.userData.shared = true;
-    return { geo, mat };
-  });
-  return cap.shapes;
-}
-function apeCap(cap) {
+// The open flesh of the Blender ape where it was torn or cut (gore/face.js makes the shapes, once for each place).
+function apeCap(cap, clean = false) {
   const g = new THREE.Group();
-  for (const m of [M.boneEdge, M.boneCut, M.tissue]) CAP_DETAIL.add(m);
-  for (const { geo, mat } of capShapes(cap)) {
-    const m = new THREE.Mesh(geo, mat);
-    if (CAP_DETAIL.has(mat)) goreDetail(m);
-    g.add(m);
-  }
+  for (const { geo } of ((cap.shapes ??= {})[clean ? 'clean' : 'torn'] ??= faceShapes(cap, clean))) g.add(new THREE.Mesh(geo, M.flesh));
   g.matrix.makeBasis(cap.u, cap.v, cap.n).setPosition(cap.origin);
   g.matrix.decompose(g.position, g.quaternion, g.scale);
+  g.userData.clean = clean;
   return g;
 }
 
@@ -3813,30 +3472,36 @@ function stepHandBlood(dt) {
   if (outSplats.length) { NET.onHandBlood?.(outSplats.slice()); outSplats.length = 0; }
 }
 
-// A broken bone end sticking out of a cut face (in the cap's frame: z out of the cut): a tube a little
-// thinner than the bone's section, its top snapped off jagged with one sharp splinter, bloody at the base.
-const STUB_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.42, side: DS });
-const _stubC = new THREE.Color(), _stubBlood = new THREE.Color(0x5a080c), _stubBone = new THREE.Color(0xeee2c8);
+// A broken bone end sticking out of a cut face (in the cap's frame: z out of the cut): a thick wall round its marrow, the
+// top snapped off jagged with one sharp splinter, bloody at the base and where it broke.
 function boneStub([x, y, rx, ry], long) {
   const len = long ? rnd(0.05, 0.075) : rnd(0.008, 0.016);   // the long one is a blade: its tip 7-10 cm out (stepStabs)
-  const geo = new THREE.CylinderGeometry(0.78, 0.86, 1, 10, 4, true);
-  geo.translate(0, 0.5, 0);
-  const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
-  const tip = (Math.random() * 10) | 0;   // the splinter's top vertex
-  for (let i = 0; i < pos.count; i++) {
-    let h = pos.getY(i);
-    const a = Math.atan2(pos.getZ(i), pos.getX(i)), k = Math.round((a / (Math.PI * 2)) * 10 + 10) % 10;
-    if (h > 0.99) h = k === tip ? 1.35 : 0.45 + 0.55 * Math.abs(Math.sin(k * 2.7 + len * 300));   // jagged break
-    else if (h > 0.7) h *= 0.9 + 0.1 * Math.sin(k * 1.9);
-    const thin = h > 1 ? 0.35 : 1 - 0.15 * h;   // the splinter narrows
-    pos.setXYZ(i, pos.getX(i) * thin, h, pos.getZ(i) * thin);
-    _stubC.copy(_stubBone).lerp(_stubBlood, Math.max(0, 1 - h * (1.6 + Math.sin(a * 3) * 0.6)) ** 0.7);
-    col.set([_stubC.r, _stubC.g, _stubC.b], i * 3);
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  geo.computeVertexNormals();
-  geo.rotateX(Math.PI / 2);   // y up -> z out of the cut
-  const m = new THREE.Mesh(geo, STUB_MAT);
+  const n = 16, tip = (Math.random() * n) | 0, seed = Math.random(), pos = [], uv = [], gk = [], idx = [], jag = Array.from({ length: n }, () => Math.random());
+  const top = jag.map((j, k) => {   // how high it broke off all the way round, 0..1 of len; the splinter rises to 1.35
+    const d = Math.min((k - tip + n) % n, (tip - k + n) % n), low = 0.42 + 0.34 * (0.6 * j + 0.4 * jag[(k + 1) % n]);
+    return long ? low * (1 - Math.max(0, 1 - d / 4.2)) + 1.35 * Math.max(0, 1 - d / 4.2) ** 1.25 : low + 0.35 * j + (d ? 0 : 0.25);
+  });
+  const inner = 0.62, px = Math.cos(tip / n * Math.PI * 2), py = Math.sin(tip / n * Math.PI * 2), per = Math.PI * (rx + ry);
+  const row = (k, h, tile, dark, blood) => { const o = pos.length / 3; for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2, z = h(i), over = Math.max(0, z - 0.75) / 0.6, r = k * (0.86 - 0.08 * z + 0.04 * Math.sin(a * 3 + seed * 9)) * (1 - 0.5 * over);   // the splinter narrows to its side
+    pos.push(Math.cos(a) * r + px * over * 0.3, Math.sin(a) * r + py * over * 0.3, z); if (tile === MEAT.marrow) uv.push(seed + Math.cos(a) * rx * k * 1.5, Math.sin(a) * ry * k * 1.5 + z * len * 0.7); else uv.push(seed + z * len, round(i / n) * per);
+    gk.push(tile, 0, dark(z), 1 - blood(z));
+  } return o; };
+  const join = (a, b) => { for (let i = 0; i < n; i++) { const j = (i + 1) % n; idx.push(a + i, a + j, b + i, a + j, b + j, b + i); } };
+  const soak = (z) => Math.min(1, 0.95 * Math.max(0, 1 - z * len / 0.03) ** 0.8 + 0.08), none = () => 0;
+  const rows = [0, 0.18, 0.42, 0.72, 0.94].map((f) => row(1, (i) => top[i] * f, MEAT.bone, (z) => 0.5 * Math.max(0, 1 - z * len / 0.006), soak));
+  rows.push(row(0.96, (i) => top[i], MEAT.bone, none, () => 0.12));
+  for (let i = 1; i < rows.length; i++) join(rows[i - 1], rows[i]);
+  // broken across: the hard wall, then down inside to the marrow
+  const e0 = row(0.96, (i) => top[i], MEAT.marrow, none, () => 0.15), e1 = row(inner + 0.1, (i) => top[i] * 0.93, MEAT.marrow, () => 0.05, () => 0.3), e2 = row(inner, (i) => top[i] * 0.78, MEAT.marrow, () => 0.45, () => 0.6), low = Math.min(...top) * 0.6, e3 = row(inner * 0.96, () => low, MEAT.marrow, () => 0.6, () => 0.8);
+  join(e0, e1); join(e1, e2); join(e2, e3);
+  const mid = pos.length / 3; pos.push(0, 0, low * 1.1); uv.push(seed, 0); gk.push(MEAT.marrow, 0, 0.35, 0.3);
+  for (let i = 0; i < n; i++) idx.push(e3 + i, e3 + (i + 1) % n, mid);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('gk', new THREE.Float32BufferAttribute(gk, 4));
+  geo.setIndex(idx);
+  geo.scale(rx, ry, len); geo.computeVertexNormals(); geo.scale(1 / rx, 1 / ry, 1 / len);   // (as it will stand)
+  const m = new THREE.Mesh(geo, M.flesh);
   m.scale.set(rx, ry, len);
   m.position.set(x, y, -0.006);
   m.userData.noStab = true;   // (a stab ray goes through bones, see stabRay)
@@ -3881,7 +3546,7 @@ function openFaces(j, slow) {
   for (const p of [j.a, j.b]) {
     cutSeam(p, j.kind);
     for (const cap of p.kit.caps.filter((c) => c.joint === j.kind)) {
-      const g = apeCap(cap);
+      const g = apeCap(cap, j.clean);
       g.position.sub(p.kit.center);
       g.userData.cap = cap;
       p.node.add(g);
@@ -3990,10 +3655,10 @@ function splitApe(b) {
 // start on the same spot of the body (one on each part), so they pay out from where they were joined.
 const TEAR_STRANDS = {
   mid: [['gut', 1], ['vessel', 3], ['flesh', 2]],   // (most of the guts pour out of the two halves: gore/guts.js)
-  neck: [['spine', 1], ['vessel', 2], ['nerve', 2], ['tendon', 1], ['flesh', 2]],
-  shoulder: [['nerve', 3], ['vessel', 2], ['tendon', 2], ['flesh', 2]],
-  elbow: [['nerve', 3], ['vessel', 2], ['tendon', 2], ['flesh', 1]],
-  wrist: [['nerve', 3], ['vessel', 1], ['tendon', 3], ['flesh', 1]],
+  neck: [['spine', 1], ['vessel', 3], ['nerve', 3], ['tendon', 2], ['flesh', 4]],
+  shoulder: [['nerve', 4], ['vessel', 3], ['tendon', 3], ['flesh', 4]],
+  elbow: [['nerve', 3], ['vessel', 3], ['tendon', 3], ['flesh', 3]],
+  wrist: [['nerve', 3], ['vessel', 2], ['tendon', 4], ['flesh', 2]],
 };
 // a blade leaves little to hang on by
 const CUT_STRANDS = { mid: [['gut', 1], ['vessel', 2]], neck: [['vessel', 2]], shoulder: [['tendon', 1], ['vessel', 1]], elbow: [['vessel', 1]], wrist: [['tendon', 1]] };
@@ -4386,17 +4051,15 @@ const findPiece = (id, name) => { for (const b of bodies) if (b.ape?.id === id) 
 const sendGore = (msg) => NET.onGore?.(msg);
 const goreNow = () => stabs.time;
 const tearing = createTearing({ scene, M, emitBlood, playSound, pulse, spawnGib, bodyOfPiece, openFace, ripApe, BLOOD_STAIN, goreDetail, batches, forget: (o) => GORE_DETAIL.delete(o), send: sendGore });
-const guts = createGuts({ scene, emitBlood, playSound, pointInCollider, gravity: () => P.gravity, inPlay, organWet, goreDetail, forget: (o) => GORE_DETAIL.delete(o) });
+const guts = createGuts({ scene, emitBlood, playSound, pointInCollider, gravity: () => P.gravity, inPlay, goreDetail, forget: (o) => GORE_DETAIL.delete(o) });
 const organs = createOrgans({ scene, bodies, tunnels, batches, indexTip, canRip: () => HOOKS.canRip(), flesh: () => flesh, startRock: (...a) => wounds.startRock(...a), makeBody, removeBody, attachHand, addStrand, spreadPoints, emitBlood, playSound, pulse, bodyOfPiece, findPiece, organWet, now: goreNow, send: sendGore,
   closed: (p) => { const T = tearing.tears.find((x) => x.pieces.includes(p)); return T ? T.yt - T.yb < 0.25 : !p.organsShown; } });
 organs.prepare((APE_KIT?.pieces.find((p) => p.name === 'torso_L').organs ?? []).filter((o) => o.organ === 'heart').map((o) => o.geo));
 const wounds = createWounds({ bodies, kit: () => APE_KIT, NET, emitBlood, playSound, pulse, spawnGib, addDecal, stabWound, ragFromNodes, bodyOfPiece, findPiece, bladeWorld, guts, now: goreNow, send: sendGore, mm, BLEED_TIME, gravity: () => P.gravity });
 
 // cutting a body anywhere (gore/cut.js)
-const BRAIN_ANY = organWet(0xffffff, 0.4, 6);   // the brain cut some other way than down the middle
-BRAIN_ANY.emissive.setHex(0x120606);
 const cutting = createCutting({ scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, buildRag, ragFromNodes, unstretch, spreadPoints, addStrand, emitBlood, spawnGib, playSound, cutSeam, bodyOfPiece, findPiece,
-  organCut: (o) => (o.organ === 'brain' ? BRAIN_ANY : /Bone/.test(o.tissue ?? '') ? ORGAN_CUT.Bone : ORGAN_CUT.default), EYE_MAT, BLEED_TIME, crater: tunnels.crater });
+  flesh: M.flesh, EYE_MAT, BLEED_TIME, crater: tunnels.crater });
 
 // what weapons do to bodies (weapons/): on every map that has weapons
 const flesh = createFlesh({ bodies, NET, wounds, cutting, tunnels, ragFromNodes, ripApe, bodyOfPiece, findPiece, emitBlood, playSound, pulse, spawnGib, BLOOD_STAIN, BLEED_TIME, woundMat: M.wound, send: sendGore, tell: (msg) => NET.onStab?.(msg) });
@@ -4428,8 +4091,7 @@ function clearBodies() {
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
   tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
-  pLife.fill(0); pPos.fill(-100); pGeo.instanceCount = 0;
-  clearDecals();
+  blood.clear();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
 }
@@ -4441,8 +4103,7 @@ function resetDummies() {
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
   tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
-  pLife.fill(0); pPos.fill(-100); pGeo.instanceCount = 0;
-  clearDecals();
+  blood.clear();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
   armoryReset?.();
@@ -4474,7 +4135,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB?.kind === 'torso' && pA.kind === 'torso' && tearing.auto(b, 0.34)) return;   // (it tears by itself)
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { blood, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -6170,17 +5831,19 @@ function prewarmShaders(root, extra = []) {
   return renderer.compileAsync(root, camera, scene).catch((e) => console.warn('shader prewarm', e));   // (hidden objects too)
 }
 {
-  const gore = new Set([...Object.values(M), ...GIB_MATS, ...Object.values(ORGAN_MATS), ...Object.values(ORGAN_CUT), BRAIN_CEREBELLUM, BRAIN_CEREBELLUM_CUT, dropMat, STUB_MAT, ...tearing.mats, ...organs.mats, ...guts.mats]);
+  const gore = new Set([...Object.values(M), ...tearing.mats, ...organs.mats, ...guts.mats]);
   for (const p of APE_KIT?.pieces ?? []) for (const o of p.organs ?? []) gore.add(o.mat);
   // (what draws them all together, gore/batch.js and skins.js, are shaders of their own; warmGore() has filled the batches by then)
-  for (const m of [M.bone, M.boneRim, BRAIN_ANY]) batches.ready(m);
+  for (const m of [M.bone, M.boneRim]) batches.ready(m);
   const together = () => { const g = new THREE.Group(), s = new THREE.SkinnedMesh(PREWARM_GEO, M.wound); g.add(s); return prewarmShaders(batches.root).then(() => prewarmShaders(g)); };
-  prewarmShaders(null, [...gore]).then(together).then(() => prewarmShaders(world)).then(() => prewarmShaders(lobby.group));
+  prewarmShaders(null, [...gore]).then(() => prewarmShaders(blood.root)).then(together).then(() => prewarmShaders(world)).then(() => prewarmShaders(lobby.group));
 }
 
 // ---------- Loop ----------
 const clock = new THREE.Clock();
 warmGore();
+batches.room(M.flesh, 110000);   // (several bodies' cut faces)
+const _goreEye = new THREE.Vector3();
 const _apePos = new THREE.Vector3(), _apeQuat = new THREE.Quaternion();
 camera.layers.enable(HEAD_LAYER);   // desktop preview shows the ape's head; in VR your own head is hidden
 let frames = 0, fpsTime = 0, fps = 0, hudTimer = 0, lastSpeed = 0;
@@ -6256,7 +5919,6 @@ renderer.setAnimationLoop(() => {
   guts.step(dt);
   stepHandBlood(dt);
   stepBlood(dt);
-  stepDecals(dt);
   stepMapButtons(dt);
   stepModePickers(dt);
   if (currentMap === 'lobby') lobby.step(dt);
@@ -6275,7 +5937,7 @@ renderer.setAnimationLoop(() => {
   SKIN_TICK++;   // (bones are posed for this frame now)
   scene.updateMatrixWorld();
   skins.sync();
-  batches.sync();
+  batches.sync(camera.getWorldPosition(_goreEye));
   scene.matrixWorldAutoUpdate = false;   // (done, for the mirrors and both eyes)
   renderMirrors();
   scene.matrixWorldAutoUpdate = false;

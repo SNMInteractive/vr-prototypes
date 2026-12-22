@@ -19,7 +19,7 @@ import { BABOON_EYE_HEIGHT } from '../baboon/monster.js';
 
 const HEADSHOT = 2, REACH = 0.32;
 // what a hand holds, with your pose (net.js 'aw'): the left hand's kind + 16 x the right's, then these
-export const AW = { dead: 256, safe: 512, burn: 1024 };
+export const AW = { dead: 256, safe: 512, burn: 1024, bone: 2048 };   // bone: Bonegrin (the playground's fruit)
 export const heldKind = (aw, S) => KINDS[S === 'L' ? aw & 15 : (aw >> 4) & 15] ?? '';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -481,7 +481,7 @@ export function createArms(G, W, sound, X) {
   const code = () => KINDS.indexOf(hands.L?.kind ?? '') + 16 * KINDS.indexOf(hands.R?.kind ?? '');
 
   // ---------- messages ----------
-  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0), items: [...items.values()].filter((it) => !it.broke).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p), it.in ?? 0]) });
+  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0 && x[1] < 1e6), items: [...items.values()].filter((it) => !it.broke).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p), it.in ?? 0]) });
   function setList(d) {   // you came in while they were at it: what lies where
     (d.pads ?? []).forEach(([i, t]) => { const p = X.pads()[i]; if (p) p.t = t; });
     for (const [id, w, n, p, b] of d.items ?? []) if (W.has(KINDS[w])) { const it = addItem(id, KINDS[w], n, p, [0, 0, 0]); if (b) { it.in = b; it.wait = 6; } }   // (its body may still be on the way)

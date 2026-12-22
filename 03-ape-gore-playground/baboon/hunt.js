@@ -3,6 +3,7 @@
 // The mode (X) keeps the rules: { map (its groundAt, inSafe, group), roster(), myNr(), coatOf(nr), label(nr),
 // monsterNr() (who is Bonegrin now, 0: nobody), hunting() (it may grab and bite now), isDead(nr), iAmDead(),
 // say, sound, hurt() (an arm came off you), die(by) (you were torn apart), onKilled(nr, by), onBecome(on) }.
+// The playground has more than one at a time, and dummies to bite: monsters() (their numbers), dummies() (bodies).
 import * as THREE from 'three';
 import { createBaboon, BABOON_EYE_HEIGHT } from './monster.js';
 
@@ -130,9 +131,11 @@ export function createHunt(G, kit, X) {
   const _rh = new THREE.Vector3(), _rq = new THREE.Quaternion();
   function stepRemotes(dt) {
     const r = roster();
-    const pick = X.monsterNr(), want = pick && pick !== myNr() && r?.players.includes(pick) ? pick : 0;
-    for (const [nr, m] of remoteMonsters) if (nr !== want) { m.dispose(); remoteMonsters.delete(nr); }
-    if (!want) return;
+    const here = (X.monsters?.() ?? [X.monsterNr()]).filter((nr) => nr && nr !== myNr() && r?.players.includes(nr));
+    for (const [nr, m] of remoteMonsters) if (!here.includes(nr)) { m.dispose(); remoteMonsters.delete(nr); }
+    for (const nr of here) stepRemote(nr, dt);
+  }
+  function stepRemote(want, dt) {
     const p = G.NET.remote?.(want);
     if (!p || !p.group.visible) return;
     let m = remoteMonsters.get(want);
@@ -459,8 +462,8 @@ export function createHunt(G, kit, X) {
     stepMouthHead(dt, grip);
     let nr = myBite();
     if (nr && (!grip || X.isDead(nr) || !G.NET.remote?.(nr))) { releaseBite(nr); nr = 0; }
-    if (!nr && grip && !mouthHead && X.hunting()) nr = startBite();
-    if (!nr) return;
+    if (!nr && grip && !mouthHead && !chew && X.hunting()) nr = startBite();
+    if (!nr) { stepChew(grip); return; }
     // the mouth on the head and a hand on them: pull your head away from that hand and the head comes off.
     // How far: the mouth's move from the hand since both had them, along their neck (from the hand to the
     // mouth) plus any sideways (twisting it off); pushing it back into the body doesn't count.
@@ -473,6 +476,47 @@ export function createHunt(G, kit, X) {
     const along = _mA.dot(_mH), pull = Math.max(0, along) + _mA.addScaledVector(_mH, -along).length();
     if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); for (const o of G.hands) G.pulse(o, 0.15 + 0.5 * k, 20); }
     if (pull > TEAR_PULL) biteOff(nr, H, h);
+  }
+  // a dummy's head the same way: hold its body, put your face on its head, pull your head back
+  let chew = null;   // { b, h: the hand that has its body, rel: from that hand to the mouth when it began }
+  function stepChew(grip) {
+    if (!X.dummies || !X.hunting()) { chew = null; return; }
+    if (!chew) {
+      if (!grip || mouthHead) return;
+      _seg.set(mouthOf(myNr(), _mA, BROW), mouthOf(myNr(), _mH));
+      for (const h of G.hands) {
+        const b = h.held, hd = b?.pieces?.length > 1 && h.piece && h.piece.kind !== 'head' && piece(b, 'head_L');
+        if (!hd || !X.dummies().includes(b)) continue;
+        if (_seg.closestPointToPoint(hd.node.getWorldPosition(_v), true, _v2).distanceTo(_v) > BITE_R) continue;
+        chew = { b, h, rel: _mB.clone().sub(h.pos) };
+        sound('chomp', _mB, 1.2, 0.95 + Math.random() * 0.1, 3);
+        G.emitBlood(_mB, _v2.set(0, 0.3, 0), 10, 1.2, 0.6);
+        for (const o of G.hands) G.pulse(o, 0.8, 90);
+        say('YOU BIT ITS HEAD', 'PULL YOUR HEAD BACK', 2, '#ff8060');
+        break;
+      }
+      return;
+    }
+    const { b, h, rel } = chew;
+    if (!grip || h.held !== b || !G.bodies.includes(b)) { chew = null; return; }
+    _mA.subVectors(_mB, h.pos).sub(rel);
+    _mH.copy(rel).normalize();
+    const along = _mA.dot(_mH), pull = Math.max(0, along) + _mA.addScaledVector(_mH, -along).length();
+    if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); for (const o of G.hands) G.pulse(o, 0.15 + 0.5 * k, 20); }
+    if (pull < TEAR_PULL) return;
+    chew = null;
+    const pA = piece(b, 'head_L'), pB = b.pieces.find((q) => q.kind === 'torso'), on = G.hands.filter((o) => o.held === b).map((o) => [o, o.piece]);
+    if (!pA || !pB || !G.ripApe(b, null, null, pA, pB)) return;
+    const head = bodyOf(pA);
+    for (const [o, was] of on) {   // the hands keep the body
+      const rest = was && bodyOf(was);
+      o.held = null;
+      if (rest && rest !== head) { o.piece = was; if (rest.primary) { rest.secondary = o; o.held = rest; } else G.attachHand(rest, o); }
+    }
+    mouthHead = { b: head, piece: pA, t: 0 };
+    head.pinned = true;
+    for (const o of G.hands) G.pulse(o, 1, 200);
+    sound('chomp', _mB, 1.6, 0.8, 3);
   }
   // your face on a head (not one held in a hand, not in the safe zone): the jaws close on it
   function startBite() {
@@ -585,6 +629,9 @@ export function createHunt(G, kit, X) {
     if (H) { delete H.parts[d.hs]; if (!holdSide(H)) holds.delete(d.v); }
     if (d.v === myNr() && !holds.has(d.v)) dropMe(d.vel);
   }
+  function noLonger(nr) {   // that Bonegrin is an ape again, or gone: it holds nobody
+    for (const [v, H] of holds) if (H.by === nr) { holds.delete(v); if (v === myNr()) dropMe(null); }
+  }
   function applyLimb(d) {
     const H = holds.get(d.v);
     if (H) { delete H.parts[d.hs]; if (!holdSide(H)) holds.delete(d.v); }
@@ -677,7 +724,7 @@ export function createHunt(G, kit, X) {
   }
   function hideRemotes() { for (const m of remoteMonsters.values()) m.dispose(); remoteMonsters.clear(); }
   return {
-    makeMonster, prepare, drip, become: becomeBaboon, stepMine, stepRemotes, hideRemotes, stepStumps, onGrab, onRelease, onMessage, carryMe, placeHeld, dropAll, dropMe,
+    makeMonster, prepare, drip, become: becomeBaboon, stepMine, stepRemotes, hideRemotes, stepStumps, onGrab, onRelease, onMessage, carryMe, placeHeld, dropAll, dropMe, noLonger,
     clearLost, makeCorpse, pickPart, stepPull, stepBite, mouthOf, holds, lost, stumps, remoteMonsters, handSide, segDist, headYaw, GRAB,
     get on() { return iAmBaboon; }, get monster() { return myMonster; }, get mouthHead() { return mouthHead; },
   };

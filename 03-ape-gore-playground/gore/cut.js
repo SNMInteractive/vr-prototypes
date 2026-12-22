@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { cutSkin, cutSolid, cutShape, sectionOf, frameOf, flat, solid, areaOf, inside, thin, clipPoly, hollowOf } from './slice.js';
 import { HIDDEN } from './batch.js';
+import { insideOf } from './meat.js';
 
 const KIND = { torso: 'belly', head: 'skull' };      // what a piece cut off one of these is (it isn't the chest or the head any more)
 const HOLLOW = { torso: true, belly: true, head: true, skull: true };
@@ -16,10 +17,17 @@ const MAX_PIECES = 26;       // parts one ape can be in
 const rnd = (a, b) => a + Math.random() * (b - a), clamp = THREE.MathUtils.clamp;
 
 // D: scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, spreadPoints, addStrand, emitBlood,
-// spawnGib, playSound, cutSeam, bodyOfPiece, findPiece, nearestPiece, organCut(entry), EYE_MAT, BLEED_TIME, crater(p, cap, group)
+// spawnGib, playSound, cutSeam, bodyOfPiece, findPiece, nearestPiece, flesh (the meat material), EYE_MAT, BLEED_TIME, crater(p, cap, group)
+// an eye cut open: the white wall, the dark red lining, clear jelly with a little blood in it
+const EYE_IN = [[0, 0.78, 0.72, 0.66], [0.7, 0.7, 0.6, 0.54], [1.0, 0.2, 0.03, 0.03], [1.7, 0.16, 0.05, 0.05], [3.5, 0.3, 0.2, 0.18], [9, 0.38, 0.29, 0.26]];
+function eyeInside(mm) {
+  let i = 0; while (i < EYE_IN.length - 2 && mm > EYE_IN[i + 1][0]) i++;
+  const a = EYE_IN[i], b = EYE_IN[i + 1], t = Math.min(1, Math.max(0, (mm - a[0]) / (b[0] - a[0])));
+  return { color: [1, 2, 3].map((k) => a[k] + (b[k] - a[k]) * t) };
+}
 export function createCutting(D) {
   const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion();
-  let tags = 0;
+  let tags = 0, rough = false;   // rough: the cut being made is a shotgun's, not a blade's
 
   // ---------- what a cut face shows ----------
   // F: its frame; outline, holes: points in it. The caps of index.html apeCap
@@ -90,7 +98,7 @@ export function createCutting(D) {
     for (let i = 0; i < 8; i++) { const s = (i & 1 ? b.max.x : b.min.x) * n.x + (i & 2 ? b.max.y : b.min.y) * n.y + (i & 4 ? b.max.z : b.min.z) * n.z - d; if (s > 0) up = true; else dn = true; }
     if (up !== dn) return up ? 1 : -1;
     const a = geo.attributes.position.array; up = dn = false;
-    for (let i = 0; i < a.length; i += 3) if (a[i] * n.x + a[i + 1] * n.y + a[i + 2] * n.z > d) up = true; else dn = true;
+    for (let i = 0; i < a.length && !(up && dn); i += 3) if (a[i] * n.x + a[i + 1] * n.y + a[i + 2] * n.z > d) up = true; else dn = true;
     return up && dn ? 0 : up ? 1 : -1;
   };
 
@@ -113,19 +121,19 @@ export function createCutting(D) {
       if (!shown && o.organ === 'small_intestine' && p.ape.gutsOut) continue;
       const s = deep ? sideOf(o.geo, n, d) : root.side || 1;
       if (s) { on(s).organs.push({ ...o, loops: null }); continue; }
-      const C = cutSolid(o.geo, n, d);
+      const C = cutSolid(o.geo, n, d, { tile: insideOf(o.tissue ?? o.organ) });
       if (heart) p.ape.heartCut = true;
       for (const [q, up] of [[C.up, 1], [C.down, -1]]) {
         if (!q) continue;
         const to = on(up), name = heart ? 'heartbit' : o.organ;
         to.organs.push({ geo: q.geo, mat: o.mat, organ: name, tissue: o.tissue, loops: C.loops });
-        if (q.face) to.organs.push({ geo: q.face, mat: D.organCut(o), organ: name, tissue: (o.tissue ?? o.organ) + '_Cut' });
+        if (q.face) to.organs.push({ geo: q.face, mat: D.flesh, organ: name, tissue: (o.tissue ?? o.organ) + '_Cut' });
       }
     }
     if (kit.eyeGeo && p.eye?.parent) {
       const s = deep ? sideOf(kit.eyeGeo, n, d) : root.side || 1;
       if (s) on(s).eye = kit.eyeGeo;
-      else { const C = cutSolid(kit.eyeGeo, n, d, { extra: { color: [0.62, 0.42, 0.4] }, lift: 0 }); if (C.up) on(1).eye = C.up.geo; if (C.down) on(-1).eye = C.down.geo; }
+      else { const C = cutSolid(kit.eyeGeo, n, d, { extra: eyeInside, lift: 0 }); if (C.up) on(1).eye = C.up.geo; if (C.down) on(-1).eye = C.down.geo; }
     }
     // the faces: outlines inside another are holes in it (the mouth, say)
     for (const x of parts) {
@@ -228,7 +236,7 @@ export function createCutting(D) {
       if (touched) {
         g.removeFromParent();
         for (const m of g.userData.flat ?? []) m.removeFromParent();
-        for (const q of all) for (const f of q.kit.caps) if (f.joint === c.joint && !q.faces?.[kind]) face(q, f, kind, false);
+        for (const q of all) for (const f of q.kit.caps) if (f.joint === c.joint && !q.faces?.[kind]) face(q, f, kind, false, g.userData.clean);
         continue;
       }
       const q = (x && pieceOf(x)) ?? p;
@@ -255,7 +263,7 @@ export function createCutting(D) {
     for (const q of all) {
       let hollow = false, k = 0;
       for (const f of q.kit.caps) if (f.joint === 'cut' && !f.done) {
-        f.done = true;
+        f.done = true; f.clean = !rough;
         face(q, f, `cut${cutNo}_${k++}`, true);
         if (f.big || f.ring) hollow = true;
       }
@@ -277,8 +285,8 @@ export function createCutting(D) {
   }
 
   // a face of flesh over a cut. fresh: it was just made (blood in the fur round it, and it bleeds)
-  function face(q, cap, kind, fresh) {
-    const g = D.apeCap(cap);
+  function face(q, cap, kind, fresh, clean = cap.clean) {
+    const g = D.apeCap(cap, !!clean);
     g.position.sub(q.kit.center);
     g.userData.cap = cap;
     q.node.add(g);
@@ -335,6 +343,7 @@ export function createCutting(D) {
     D.unstretch(body);
     const held = [body.primary, body.secondary].filter((h) => h?.piece).map((h) => [h, h.piece]), done = [];
     let i = 0;
+    rough = op.k === 1;
     for (const p of parts) { if (D.bodyOfPiece(p) !== body) continue; const r = slicePart(body, p, op.n, d, i ? isMid : hit, op.t + (i ? 'x' : ''), done[0]); i++; if (r) done.push(r); }
     if (!done.length) return null;
     const ape = body.ape;

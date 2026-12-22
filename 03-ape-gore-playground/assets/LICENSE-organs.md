@@ -12,6 +12,11 @@ inside the ape dummy, remeshed and decimated for the Quest, split down the middl
 and given new materials. The small intestine is a procedural tube, not from the atlas. Since Dec 12 they are
 also warped to fit inside the dummy made from Shady's model (`tools/blender/build_dummy_shady.py`).
 
+Since Dec 22 (`tools/blender/detail_organs.py`, from `tools/blender/organs-plain.glb`): the organs are smoothed
+and finer, the spine (with its discs and cord) and the folds of the brain and cerebellum are rebuilt by code,
+and all of them are painted: `assets/gore/organs.webp` and `organs-n.webp` belong to the same work and carry
+the same license.
+
 As the source licenses require, `ape-organs.glb` is distributed under the same license:
 Creative Commons Attribution-ShareAlike 4.0 International (https://creativecommons.org/licenses/by-sa/4.0/),
 with the BodyParts3D part under CC BY-SA 2.1 Japan (https://creativecommons.org/licenses/by-sa/2.1/jp/deed.en).

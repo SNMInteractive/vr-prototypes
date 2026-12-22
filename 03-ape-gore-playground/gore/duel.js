@@ -22,7 +22,7 @@ const clamp = THREE.MathUtils.clamp;
 
 export function createDuel(G, D) {
   const { say, step: stepHud, hide, redOut } = createHud(G);
-  const me = { hp: HIT.hp, dead: false, t: 0, safe: 0, hurt: 99, n: 0 };
+  const me = { hp: HIT.hp, max: HIT.hp, dead: false, t: 0, safe: 0, hurt: 99, n: 0 };
   const gone = new Map();      // nr -> s until they are back (their body lies there meanwhile)
   const cool = new Map();      // `${part}` -> time it may stab again
   const _t = new THREE.Vector3(), _a = new THREE.Vector3(), _h = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3(), _v = new THREE.Vector3(), _o = new THREE.Vector3(), _e = new THREE.Vector3(), _hq = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
@@ -45,7 +45,7 @@ export function createDuel(G, D) {
       if (!p?.group.visible) continue;
       const eye = _e.copy(p.head.position).add(p.group.position);
       if (eye.distanceToSquared(b) > 3) continue;
-      const yaw = yawOf(p.head.quaternion), big = G.HOOKS.stabbing?.big(nr), SH = big ? BIG : SHAPE;
+      const yaw = yawOf(p.head.quaternion), big = (G.HOOKS.stabbing ?? api).big(nr), SH = big ? BIG : SHAPE;
       seg.set(a, b);
       let part = null, at = null;
       const hit = (name, c, rad) => { if (part) return; seg.closestPointToPoint(c, true, _q); if (_q.distanceTo(c) < rad && a.distanceTo(c) > rad * 0.8) { part = name; at = _q.clone(); } };
@@ -103,22 +103,29 @@ export function createDuel(G, D) {
     const burn = d.w === 'molotov';
     flash(d.s ? 0.85 : burn ? 0.28 : d.w ? Math.min(0.6, 0.2 + d.n / 150) : 0.5);
     if (!burn) for (const h of G.hands) G.pulse(h, 1, d.s ? 350 : 130);
-    G.velocity.addScaledVector(_v.fromArray(d.d), d.w ? SPEC[d.w].push : 1.3);
+    G.velocity.addScaledVector(_v.fromArray(d.d), (d.w ? SPEC[d.w].push : 1.3) * (me.max > HIT.hp ? 0.4 : 1));
     if (me.hp <= 0) die(d, from);
     else if (!d.w) say('YOU WERE STABBED', d.p === 'head' ? 'THAT WAS CLOSE' : '', 1.6, '#ff6a4a');
   }
   const WHERE = { heart: 'IN THE HEART', throat: 'IN THE THROAT', brain: 'IN THE HEAD' };
   function die(d, from) {
-    me.dead = true; me.t = 0;
     const eye = G.camera.getWorldPosition(new THREE.Vector3()), yaw = yawOf(G.camera.getWorldQuaternion(_hq)), id = ID + (myNr() % 1000) * 100 + (me.n++ % 100);
     const msg = { k: 'd', w: d.w, id, a: arr(eye), y: Math.round(yaw * 100), at: d.a, d: d.d, s: d.s, p: d.p, c: G.myColor, by: from };
     for (const h of G.hands) G.release(h);
     corpse(msg);
     D.send(msg);
+    fall(from, how(d));
+  }
+  // the part of dying that is the same however it came (torn apart by Bonegrin: weapons/playground.js)
+  function fall(from, sub) {
+    me.dead = true; me.t = 0; me.hp = 0;
+    api.onFall?.();
     G.setPlayerLook({ visible: false });
     G.HOOKS.stun = HIT.dead;
-    say(from === myNr() || from < 0 ? 'YOU DIED' : `APE ${from} KILLED YOU`, how(d), HIT.dead, '#ff4a30');
+    flash(0.85);
+    say(from === myNr() || from < 0 ? 'YOU DIED' : `APE ${from} KILLED YOU`, sub, HIT.dead, '#ff4a30');
   }
+  function vanish(nr) { gone.set(nr, HIT.dead); G.NET.setRemoteLook?.(nr, { hidden: true }); }   // (their body lies there meanwhile)
   function how(d) {
     if (!d.w) return d.s ? `STABBED ${WHERE[d.s]}` : 'STABBED TO DEATH';
     if (d.w === 'molotov') return 'BURNED TO DEATH';
@@ -126,7 +133,7 @@ export function createDuel(G, D) {
     return d.p === 'head' ? 'LOST THE HEAD' : d.p === 'body' ? 'CUT IN HALF' : 'LOST AN ARM AND ALL THE BLOOD';
   }
   function comeBack() {
-    Object.assign(me, { dead: false, hp: HIT.hp, safe: HIT.safe, hurt: 99 });
+    Object.assign(me, { dead: false, hp: HIT.hp, max: HIT.hp, safe: HIT.safe, hurt: 99 });
     G.HOOKS.stun = 0;
     redOut.visible = false;
     G.setPlayerLook({ visible: true });
@@ -134,14 +141,18 @@ export function createDuel(G, D) {
   }
   // the body of a player who died: a dummy in their coat where they were, limp, with the wound in it
   function corpse(d) {
-    const ids = [...new Set(G.bodies.filter((b) => b.ape?.id >= ID).map((b) => b.ape.id))];
-    while (ids.length >= MAX_CORPSES) { const id = ids.shift(); for (const b of G.bodies.slice()) if (b.ape?.id === id && !b.primary && !b.netHeld) { G.disposeApe(b); G.removeBody(b); } }
+    prune();
     const eye = V(d.a), b = G.spawnApe(eye.x, eye.y - 0.7, eye.z, d.id, { yaw: d.y / 100 + Math.PI, color: d.c });
     b.obj.updateMatrixWorld(true);
     const hp = b.pieces.find((p) => p.name === 'head_L'), y = hp.node.getWorldPosition(_v).y;
     b.obj.position.y += eye.y - 0.02 - y;
     if (d.w) G.flesh.finish(b, d.w, d.p, V(d.at), V(d.d).lengthSq() > 0.01 ? V(d.d).normalize() : new THREE.Vector3(0, 0, 1));
     else woundIt(b, { a: d.at, d: d.d, p: d.p, s: d.s });
+  }
+  // the newest few players' bodies stay (their ids start at 100000: baboon/hunt.js), one more is about to lie there
+  function prune(max = MAX_CORPSES - 1) {
+    const ids = [...new Set(G.bodies.filter((b) => b.ape?.id >= 100000).map((b) => b.ape.id))];
+    while (ids.length > max) { const id = ids.shift(); for (const b of G.bodies.slice()) if (b.ape?.id === id && !b.primary && !b.netHeld) { G.disposeApe(b); G.removeBody(b); } }
   }
   // the wound that killed them, in the nearest skin of the part they were stabbed in; it bleeds, and the body goes limp
   function woundIt(b, { a, d, p, s }) {
@@ -161,8 +172,7 @@ export function createDuel(G, D) {
       if (d.v === myNr()) takeHit(d, from);
     } else if (d.k === 'd') {
       if (G.currentMap !== 'playground') return;
-      gone.set(from, HIT.dead);
-      G.NET.setRemoteLook?.(from, { hidden: true });
+      vanish(from);
       corpse(d);
       if (d.by === myNr()) say(`YOU KILLED APE ${from}`, d.w || d.s ? how(d) : '', 2.2, '#ffd070');
     }
@@ -178,14 +188,16 @@ export function createDuel(G, D) {
     if (redOut.visible) { redOut.material.opacity -= dt * (me.dead ? 0.2 : 0.9); if (redOut.material.opacity <= 0) { redOut.material.opacity = 0; redOut.visible = false; } }
     if (me.dead) { me.t += dt; if (me.t > HIT.dead) comeBack(); return; }
     me.hurt += dt;
-    if (me.hurt > HIT.regenWait) me.hp = Math.min(HIT.hp, me.hp + HIT.regen * dt);
+    if (me.hurt > HIT.regenWait) me.hp = Math.min(me.max, me.hp + HIT.regen * dt);
   }
   function reset() {   // another map: alive and well
     if (me.dead) { G.HOOKS.stun = 0; G.setPlayerLook({ visible: true }); }
-    Object.assign(me, { hp: HIT.hp, dead: false, t: 0, safe: 0, hurt: 99 });
+    Object.assign(me, { hp: HIT.hp, max: HIT.hp, dead: false, t: 0, safe: 0, hurt: 99 });
     for (const nr of gone.keys()) G.NET.setRemoteLook?.(nr, {});
     gone.clear();
     hide();
   }
-  return { me, gone, say, step, fromNet, find, takeHit, corpse, woundIt, WHERE, HIT };
+  // (big: who is Bonegrin; onFall: you died. weapons/playground.js fills them in)
+  const api = { me, gone, say, step, fromNet, find, takeHit, corpse, woundIt, fall, vanish, prune, flash, WHERE, HIT, big: () => false, onFall: null };
+  return api;
 }

@@ -12,7 +12,7 @@
 // triggers are the real path: npm pack iwer@2.9.2, unpack it, and give IWER_JS=<that folder>/package/build/iwer.min.js
 // (without it they are skipped). ARENA_ONLY=1 runs only those. GORE_ONLY=1 runs only the checks of gore/ (slow tears,
 // organs, the heart, guts, deadly stabs, stabbed players). CUTS_ONLY=1: cuts through any part, eyes, a shotgun's blast.
-// WEAPONS_ONLY=1: only the playground's weapons (IWER too).
+// WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const ROOT = process.env.APP_ROOT || path.join(__dirname, '../../03-ape-gore-playground');
@@ -380,6 +380,61 @@ async function weaponChecks(browser) {
   for (const q of [A, B]) { leave(q); await q.close(); }
 }
 
+// the fruit on its stand in the playground: B eats it, A sees Bonegrin and is torn apart by it, it is killed, it wears off
+async function fruitChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the checks of the playground\'s fruit are skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
+  const [A, B] = [await openClient(browser, 'A', undefined, iwer), await openClient(browser, 'B', undefined, iwer)];
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory?.debug.hunt, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP); }
+  const until = (p, fn, arg = null, ms = 8000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  const nr = (p) => p.evaluate(() => window.__net.net.myNr), nA = await nr(A), nB = await nr(B);
+  await A.evaluate(() => X.head(-0.4, 0, 3.2, [1, 0]));
+  const eat = () => B.evaluate(async () => {
+    const i = X.w.pads.findIndex((p) => p.kind === 'fruit'), p = X.w.pads[i].pos, me = window.__proto.G.camera;
+    if (X.w.pads[i].t > 0) return 'none there';
+    await X.head(p.x - 0.55, 0, p.z, [1, 0]); await X.hand('right', [p.x - 0.35, p.y + 0.6, p.z]); await X.hand('right', [p.x, p.y + 0.42, p.z]); await X.press('right', 'squeeze', 1);
+    const got = X.w.hands.R?.kind, e = me.getWorldPosition(X.V([0, 0, 0]));
+    await X.hand('right', [e.x, e.y - 0.1, e.z]); await X.press('right', 'squeeze', 0);
+    return got;
+  });
+  const got = await eat();
+  const big = await until(B, () => X.w.hunt.on && window.__proto.duel.me.hp === X.w.BONE.hp && window.__proto.playerBody.scale.x > 1.5, null, 5000), sees = await until(A, (n) => X.w.hunt.remoteMonsters.has(n) && X.w.pads.find((p) => p.kind === 'fruit').t > 0, nB, 6000);
+  ok(got === 'fruit' && big && sees, `B eats the fruit off its stand and is Bonegrin (${got}); A sees the monster and an empty stand`);
+  // it takes A in both hands and pulls
+  await B.evaluate(() => X.head(0.6, 0, 3.2, [-1, 0]));
+  await A.evaluate(() => { window.__proto.duel.me.safe = 0; });
+  await sleep(1200);
+  const rip = await B.evaluate(async (n) => {
+    const p = window.__net.remotes.players.get(n), hd = p.head.position.clone(), out = {};
+    await X.hand('right', [hd.x, hd.y + 0.02, hd.z]); await X.press('right', 'squeeze', 1);
+    out.R = X.w.hunt.holds.get(n)?.parts.R;
+    await X.frames(6);
+    const b = p.head.position.clone().add(p.group.position);
+    await X.hand('left', [b.x, b.y - 0.42, b.z]); await X.press('left', 'squeeze', 1);
+    out.L = X.w.hunt.holds.get(n)?.parts.L;
+    const c = window.__xr.controllers.right;
+    for (let i = 0; i < 14; i++) { c.position.y += 0.03; await X.frames(1); }
+    return out;
+  }, nA);
+  const ripped = await until(A, () => window.__proto.duel.me.dead, null, 4000);
+  for (const side of ['left', 'right']) await B.evaluate((s) => X.press(s, 'squeeze', 0), side);
+  ok(rip.R && rip.L && ripped && await until(A, () => !window.__proto.duel.me.dead, null, 8000), `Bonegrin tears A apart by hand (${JSON.stringify(rip)}); A is back a few seconds later`);
+  // the end of its minute: an ape again, for both
+  await B.evaluate(() => { X.w.boneT = 0.3; });
+  const ape = await until(B, () => !X.w.hunt.on && window.__proto.playerBody.scale.x === 1 && window.__proto.duel.me.hp === 100, null, 4000), seen = await until(A, (n) => !X.w.hunt.remoteMonsters.has(n), nB, 6000);
+  ok(ape && seen, 'the fruit wears off: B is an ape with its own health, and A sees the ape again');
+  // the next one grows; as Bonegrin again B can be killed
+  for (const p of [A, B]) await p.evaluate(() => { X.w.pads.find((q) => q.kind === 'fruit').t = 0; });
+  await sleep(300);
+  const again = await eat();
+  await until(B, () => X.w.hunt.on, null, 5000);
+  await sleep(400);
+  await B.evaluate((n) => { const me = window.__proto.duel.me; for (let i = 0; i < 2; i++) { me.safe = 0; window.__proto.duel.takeHit({ n: 249, p: 'body', s: 0, w: 'sword', a: [0, 0.8, 2], d: [0, 0, 1] }, n); } }, nA);
+  const fell = await until(B, () => window.__proto.duel.me.dead && !X.w.hunt.on, null, 3000), gone = await until(A, (n) => !X.w.hunt.remoteMonsters.has(n), nB, 6000);
+  ok(again === 'fruit' && fell && gone && await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100, null, 8000), 'a new fruit makes it Bonegrin again; killed, it comes back as an ape');
+  for (const q of [A, B]) { leave(q); await q.close(); }
+}
+
 async function arenaChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the Arena checks are skipped)'); return; }
   const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
@@ -464,14 +519,14 @@ async function arenaChecks(browser) {
     X.d.hold(h, 'sword', 0, 'test');
     const s = X.d.shapesOf(n).find((x) => x.part === 'body'), t = s.a.clone().lerp(s.b, 0.5), sent = [];
     const real = window.__net.G.NET.sendGame; window.__net.G.NET.sendGame = (m, to) => { if (m.k === 'hit') sent.push(m); return real(m, to); };
-    // hand beside them, the blade up; then swept through them in a third of a second
+    // hand beside them, the blade up; then swept through them in a bit over a quarter of a second (at a third the damage sat right at the 30 asked for below, and the timing of the frames decided)
     const c = window.__xr.controllers.left, at = t.clone().addScaledVector(dir, -0.12).addScaledVector(side, -0.55).setY(t.y - 0.25);
     await X.hand('left', at.toArray(), dir.toArray());
     await X.frames(10);
     sent.length = 0;
     await X.frames(6);
     const still = sent.length, p0 = { x: c.position.x, y: c.position.y, z: c.position.z }, body = window.__proto.playerBody, l = side.clone().transformDirection(body.matrixWorld.clone().invert()), t0 = performance.now();
-    while (performance.now() - t0 < 330) { const k = (performance.now() - t0) / 330 * 1.1; c.position.set(p0.x + l.x * k, p0.y + l.y * k, p0.z + l.z * k); await X.frames(1); }
+    while (performance.now() - t0 < 280) { const k = (performance.now() - t0) / 280 * 1.1; c.position.set(p0.x + l.x * k, p0.y + l.y * k, p0.z + l.z * k); await X.frames(1); }
     await X.frames(2);
     window.__net.G.NET.sendGame = real;
     X.d.drop('L');
@@ -488,9 +543,13 @@ async function arenaChecks(browser) {
   const fA = await A.evaluate(fruit), fB = await B.evaluate(fruit);
   ok(fA && fB && Math.hypot(fA[0] - fB[0], fA[2] - fB[2]) < 0.05, `the bone fruit grows in the same spot for both (${fB?.map((v) => v.toFixed(1))})`);
   const ate = await B.evaluate(async (f) => {
-    const [ox, oz] = [[0, 1], [1, 0], [0, -1], [-1, 0]].find(([x, z]) => X.d.rayWorld(X.V([f[0], f[1] + 0.4, f[2]]), X.V([x, 0, z]), 2) > 0.9) ?? [0, 1];   // from its open side
-    await X.head(f[0] + ox * 0.45, f[1], f[2] + oz * 0.45, [-ox, -oz]);
-    await X.hand('right', [f[0], f[1] + 0.15, f[2]], [0, 0, -1]);
+    // from an open side. (Two of the hiding places are under a table: a hand that jumps there from far off hits the table
+    // on its way and pushes you back out, so then step in again, with the hand already in front of you)
+    const open = [[0, 1], [1, 0], [0, -1], [-1, 0]].filter(([x, z]) => X.d.rayWorld(X.V([f[0], f[1] + 0.4, f[2]]), X.V([x, 0, z]), 2) > 0.9);
+    for (const [ox, oz] of [0, 1, 2].flatMap(() => (open.length ? open : [[0, 1]]))) {
+      await X.head(f[0] + ox * 0.45, f[1], f[2] + oz * 0.45, [-ox, -oz]);
+      if (await X.hand('right', [f[0], f[1] + 0.15, f[2]], [0, 0, -1]) < 0.15) break;
+    }
     await X.press('right', 'squeeze', 1);
     const got = X.d.hands.R?.kind, e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0]));
     const before = X.d.game.bg;
@@ -553,6 +612,7 @@ async function arenaChecks(browser) {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
+  if (process.env.FRUIT_ONLY) { await fruitChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');
   const B = await openClient(browser, 'B');
   await sleep(500);
