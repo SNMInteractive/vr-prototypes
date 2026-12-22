@@ -96,9 +96,37 @@ async function loadKit(url, envMap) {
     o.material.metalness = 0.05;
     if (envMap) { o.material.envMap = envMap; o.material.envMapIntensity = 0.75; }
     if (o.material.normalMap) o.material.normalScale.set(1.25, 1.25);
-    if (o.isSkinnedMesh) thickenWrists(o);
+    if (o.isSkinnedMesh) { thickenWrists(o); markHead(o); }
   });
   return { scene: gltf.scene };
+}
+
+// You are Bonegrin: his head must not hang in front of your eyes, but the mirror still shows it. aHead: how much
+// each point belongs to the head; seen from inside it (closer than HEAD_NEAR to the neck joint), those points fold
+// up into the neck. Only on your own (uOwn): an ape he bites keeps seeing the teeth.
+const HEAD_NEAR = 0.95;
+function markHead(mesh) {
+  const bones = mesh.skeleton.bones, g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  const head = bones.findIndex((b) => b.name === 'Head'), mine = new Set();
+  bones.forEach((b, i) => { for (let o = b; o; o = o.parent) if (o === bones[head]) { mine.add(i); break; } });
+  const w = new Float32Array(si.count);
+  for (let i = 0; i < w.length; i++) for (let k = 0; k < 4; k++) if (mine.has(si.getComponent(i, k))) w[i] += sw.getComponent(i, k);
+  g.setAttribute('aHead', new THREE.BufferAttribute(w, 1));
+  const at = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(mesh.skeleton.boneInverses[head]).invert());
+  mesh.material.userData.head = { bone: head, at };
+}
+function ownHead(mat, own) {
+  const { bone, at } = mat.userData.head;
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.uOwn = own;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aHead;\nuniform float uOwn;')
+      .replace('#include <skinning_vertex>', `#include <skinning_vertex>
+	if ( uOwn > 0.5 && aHead > 0.0 ) {
+		vec3 neck = ( bindMatrixInverse * ( getBoneMatrix( ${bone}.0 ) * vec4( ${at.x.toFixed(5)}, ${at.y.toFixed(5)}, ${at.z.toFixed(5)}, 1.0 ) ) ).xyz;
+		if ( distance( ( modelMatrix * vec4( neck, 1.0 ) ).xyz, cameraPosition ) < ${HEAD_NEAR} ) transformed = mix( transformed, neck, min( 1.0, aHead ) * 0.98 );
+	}`);
+  };
+  mat.customProgramCacheKey = () => 'bonegrin';
 }
 
 // Moves the arm skin between WRIST.from and WRIST.to (in the model, once: every Bonegrin shares the geometry)
@@ -175,8 +203,11 @@ export function createBaboon(kit, opts = {}) {
   root.add(body);
   body.add(model);
   root.updateMatrixWorld(true);
-  const nodes = {};
-  model.traverse((o) => { if (o.name) nodes[o.name] = o; });
+  const nodes = {}, own = { value: 0 };
+  model.traverse((o) => {
+    if (o.name) nodes[o.name] = o;
+    if (o.isSkinnedMesh && o.material.userData.head) { const h = o.material.userData.head; o.material = o.material.clone(); o.material.userData = { head: h }; ownHead(o.material, own); }
+  });
   const B = (n) => nodes[n];
   // rest pose, in the model frame (body local)
   const rest = new Map();
@@ -386,7 +417,7 @@ export function createBaboon(kit, opts = {}) {
   // ---------- posing ----------
   let firstPerson = false, breathT = Math.random() * 10, lean = 0.2, bob = 0, galOn = false, galK = 0, jumpTuck = 0;
   const headNode = B('Head');
-  function setFirstPerson(on) { firstPerson = on; headNode.scale.setScalar(on ? 0.02 : 1); }
+  function setFirstPerson(on) { firstPerson = on; own.value = on ? 1 : 0; }
   const RY_PI = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
   const _hq = new THREE.Quaternion(), _rq = new THREE.Quaternion(), _look = new THREE.Vector3(), _tm = new THREE.Vector3();
   const _poleL = V(1, -0.5, -0.9), _poleR = V(-1, -0.5, -0.9), _handDown = V(0, -0.55, 0.8), _handFwd = V(0, -0.35, 1);

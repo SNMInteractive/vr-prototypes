@@ -3,33 +3,36 @@
 // fall, pile up on each other, lie over the body and the floor and swing when the body is carried. When nothing
 // moves they are left alone (no work per frame).
 import * as THREE from 'three';
+import { meat, MEAT } from './meat.js';
+import { round } from './face.js';
 
-const N = 26, SUB = 3, SIDES = 8, RINGS = (N - 1) * SUB + 1, R = 0.015;
+const N = 40, SUB = 3, SIDES = 12, RINGS = (N - 1) * SUB + 1, R = 0.015;
+const CURL = 7;            // a gut is gathered along its own skin: points this far apart come no further from each other than 60% of the way
 const MAX_ROPES = 10;
 const rnd = (a, b) => a + Math.random() * (b - a), clamp = THREE.MathUtils.clamp;
 
-// D: scene, emitBlood, playSound, pointInCollider(p, out), gravity(), inPlay(node), organWet, goreDetail(mesh), forget(mesh)
+// D: scene, emitBlood, playSound, pointInCollider(p, out), gravity(), inPlay(node), goreDetail(mesh), forget(mesh)
 export function createGuts(D) {
   const spills = [];     // one per wound: { ropes, node, at, n, box, mesh ... }
   const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3(), _bn = new THREE.Vector3(), _t = new THREE.Vector3(), _c = new THREE.Vector3(), _inv = new THREE.Matrix4(), _p = new THREE.Vector3();
-  const mat = D.organWet(0xffffff, 0.22);
-  mat.vertexColors = true;
-  const PINK = new THREE.Color(0xe09a88), RED = new THREE.Color(0x9a3a34), DARK = new THREE.Color(0x5a1216), PALE = new THREE.Color(0xf0c0a8);
+  const mat = meat({ vertexColors: true, emissive: 0x100304 });   // (colours over the drawing of a gut with its vessels)
+  const PINK = new THREE.Color(1.1, 0.92, 0.88), RED = new THREE.Color(0.85, 0.34, 0.32), DARK = new THREE.Color(0.4, 0.12, 0.14), PALE = new THREE.Color(1.35, 1.2, 1.05);
 
   function makeMesh(count) {
-    const nv = count * RINGS * SIDES, geo = new THREE.BufferGeometry(), col = new Float32Array(nv * 3), idx = [], c = new THREE.Color();
+    const nv = count * RINGS * SIDES, geo = new THREE.BufferGeometry(), col = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), gk = new Float32Array(nv * 4), idx = [], c = new THREE.Color();
     for (let r = 0; r < count; r++) {
       const s0 = Math.random() * 50, base = r * RINGS * SIDES;
       for (let i = 0; i < RINGS; i++) for (let k = 0; k < SIDES; k++) {
         const a = k / SIDES * 6.283, m = 0.5 + 0.5 * Math.sin(s0 + i * 0.31 + Math.sin(a + i * 0.12)), v = Math.max(0, Math.sin(s0 * 3 + i * 0.9 + 2.2 * Math.sin(a * 2)) - 0.78) * 4;
         c.copy(PINK).lerp(RED, m * 0.45).lerp(PALE, Math.max(0, Math.cos(a)) * 0.25).lerp(DARK, Math.min(0.8, v));
         c.toArray(col, (base + i * SIDES + k) * 3);
+        uv.set([s0 + i * 0.0095, round(k / SIDES) * 0.085], (base + i * SIDES + k) * 2); gk.set([MEAT.gut, 0, 0, 1 - 0.5 * m * m], (base + i * SIDES + k) * 4);
         if (i < RINGS - 1) { const p = base + i * SIDES + k, q = base + i * SIDES + (k + 1) % SIDES; idx.push(p, q, p + SIDES, q, q + SIDES, p + SIDES); }
       }
     }
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(nv * 3), 3).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nv * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setAttribute('gk', new THREE.BufferAttribute(gk, 4));
     geo.setIndex(idx);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
@@ -50,7 +53,7 @@ export function createGuts(D) {
     for (let r = 0; r < count; r++) {
       const off = () => at.clone().addScaledVector(side, rnd(-wide, wide)).addScaledVector(up, rnd(-wide, wide) * 0.7).addScaledVector(n, -0.012), p = [], q = [], tw = rnd(0, 6.28);
       for (let i = 0; i < N; i++) {
-        const a = tw + i * 1.9, x = A.clone().addScaledVector(out, 0.004 + 0.004 * Math.random());
+        const a = tw + i * 1.2, x = A.clone().addScaledVector(out, 0.004 + 0.004 * Math.random());
         x.x += Math.cos(a) * 0.006; x.y += Math.sin(a) * 0.006;
         p.push(x);
         // shoved out: the middle of the rope the fastest
@@ -78,7 +81,7 @@ export function createGuts(D) {
     // it comes out bit by bit: the length outside grows, a little in pushes
     const u = Math.min(1, S.t / S.secs), out = clamp(u + 0.05 * Math.sin(u * 19) * (1 - u), 0.04, 1);
     for (const r of S.ropes) {
-      const { p, q } = r, seg = r.len * out / (N - 1);
+      const { p, q } = r, seg = r.len * out / (N - 1), far = seg * CURL * 0.6;
       for (let i = 0; i < N; i++) {
         _v.subVectors(p[i], q[i]).multiplyScalar(0.985).clampLength(0, 0.05);
         q[i].copy(p[i]);
@@ -96,8 +99,13 @@ export function createGuts(D) {
         // it doesn't fold flat: points two apart keep some distance
         for (let i = 0; i < N - 2; i++) {
           _d.subVectors(p[i + 2], p[i]);
-          const d = _d.length() || 1e-6, want = Math.min(seg * 1.15, r.r * 2.4);
+          const d = _d.length() || 1e-6, want = Math.min(seg * 1.78, r.r * 3.3);
           if (d < want) { const k = (d - want) / d * 0.3; p[i].addScaledVector(_d, k); p[i + 2].addScaledVector(_d, -k); }
+        }
+        if (it & 1) for (let i = 0; i < N - CURL; i++) {
+          _d.subVectors(p[i + CURL], p[i]);
+          const d = _d.length();
+          if (d > far) { const k = (d - far) / d * 0.22; p[i].addScaledVector(_d, k); p[i + CURL].addScaledVector(_d, -k); }
         }
       }
       p[0].copy(r.A); p[N - 1].copy(r.B);
@@ -105,7 +113,7 @@ export function createGuts(D) {
     // they lie on each other
     for (let a = 0; a < S.ropes.length; a++) for (let b = a; b < S.ropes.length; b++) {
       const A = S.ropes[a], B = S.ropes[b], dd = (A.r + B.r) * 0.94;
-      for (let i = 1; i < N - 1; i++) for (let j = a === b ? i + 3 : 1; j < N - 1; j++) {
+      for (let i = 1; i < N - 1; i++) for (let j = a === b ? i + 4 : 1; j < N - 1; j++) {
         const x = A.p[i], y = B.p[j], dx = y.x - x.x, dy = y.y - x.y, dz = y.z - x.z, l2 = dx * dx + dy * dy + dz * dz;
         if (l2 >= dd * dd || l2 < 1e-10) continue;
         const l = Math.sqrt(l2), k = (dd - l) / l * 0.35;
@@ -114,7 +122,7 @@ export function createGuts(D) {
     }
     for (const r of S.ropes) for (let i = 1; i < N - 1; i++) {
       const x = r.p[i], pr = r.q[i];
-      if (i > 2 && i < N - 3) {   // off the body they came out of
+      if (i > 3 && i < N - 4) {   // off the body they came out of
         _v.copy(x).applyMatrix4(inv).sub(c);
         const e = Math.hypot(_v.x / rx, _v.y / ry, _v.z / rz);
         if (e < 1 && e > 0.05) { _v.multiplyScalar(1 / e).add(c).applyMatrix4(W); x.lerp(_v, 0.35); pr.lerp(x, 0.4); }

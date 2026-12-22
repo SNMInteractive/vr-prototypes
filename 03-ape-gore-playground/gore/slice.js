@@ -7,6 +7,8 @@
 // Only where the blade really went: a plane through a hand meets the palm and each finger as separate outlines, and only
 // the ones that were hit are cut, so a finger or an ear can come off by itself.
 import * as THREE from 'three';
+import { cutFace, ontoHalf } from './face.js';
+import { EDGE, MEAT, slices } from './meat.js';
 
 const { triangulateShape } = THREE.ShapeUtils;
 const _v = new THREE.Vector3();
@@ -35,14 +37,15 @@ function outlines(geo, n, d) {
   const pos = geo.attributes.position.array, ix = cornersOf(geo), { ids } = weldOf(geo), nv = geo.attributes.position.count, s = new Float32Array(nv);
   for (let i = 0; i < nv; i++) { const v = pos[i * 3] * n.x + pos[i * 3 + 1] * n.y + pos[i * 3 + 2] * n.z - d; s[i] = Math.abs(v) < 2e-5 ? 2e-5 : v; }
   // a corner shared by several copies must be on one side for all of them
-  const side = new Map();
-  for (let i = 0; i < nv; i++) { const k = side.get(ids[i]); if (k === undefined) side.set(ids[i], s[i]); else s[i] = k; }
+  const side = new Float32Array(weldOf(geo).count);   // (never 0, see above)
+  for (let i = 0; i < nv; i++) { const k = side[ids[i]]; if (!k) side[ids[i]] = s[i]; else s[i] = k; }
   const from = new Map(), to = new Map(), segs = [];
   const key = (a, b) => { const p = ids[a], q = ids[b]; return p < q ? p * 1048576 + q : q * 1048576 + p; };
   const point = (a, b) => { const t = s[a] / (s[a] - s[b]); return new THREE.Vector3(pos[a * 3] + (pos[b * 3] - pos[a * 3]) * t, pos[a * 3 + 1] + (pos[b * 3 + 1] - pos[a * 3 + 1]) * t, pos[a * 3 + 2] + (pos[b * 3 + 2] - pos[a * 3 + 2]) * t); };
   for (let t = 0; t < ix.length; t += 3) {
-    const v = [ix[t], ix[t + 1], ix[t + 2]], up = v.map((i) => s[i] > 0);
-    if (up[0] === up[1] && up[1] === up[2]) continue;
+    const u0 = s[ix[t]] > 0, u1 = s[ix[t + 1]] > 0, u2 = s[ix[t + 2]] > 0;
+    if (u0 === u1 && u1 === u2) continue;
+    const v = [ix[t], ix[t + 1], ix[t + 2]], up = [u0, u1, u2];
     let A = null, B = null;
     for (let e = 0; e < 3; e++) { const a = v[e], b = v[(e + 1) % 3]; if (up[e] === up[(e + 1) % 3]) continue; if (up[e]) A = [a, b]; else B = [a, b]; }
     const g = { t, a: key(...A), b: key(...B), A, B, used: false };
@@ -164,57 +167,65 @@ export function cutSkin(geo, n, d, caps, pick, ref, side = 0) {
   for (let t = 0; t < ix.length; t += 3) {
     const v = [ix[t], ix[t + 1], ix[t + 2]];
     if (!cut.has(t)) { outs.get(owner.get(find(par, ids[v[0]]))).tri(...v); continue; }
-    for (const up of [true, false]) {
-      const poly = [];
-      let at = -1;
-      for (let e = 0; e < 3; e++) {
-        const a = v[e], b = v[(e + 1) % 3];
-        if (s[a] > 0 === up) { poly.push([a]); at = a; }
-        if (s[a] > 0 !== s[b] > 0) poly.push(a < b ? [a, b, s[a] / (s[a] - s[b])] : [b, a, s[b] / (s[b] - s[a])]);
-      }
-      const M = outs.get(owner.get(find(par, ids[at]))), q = poly.map((e) => (e.length === 1 ? M.old(e[0]) : M.mid(...e)));
-      M.raw(q[0], q[1], q[2]);
-      if (q.length === 4) M.raw(q[0], q[2], q[3]);
-    }
+    for (const up of [1, -1]) outs.get(owner.get(find(par, ids[v.find((i) => s[i] > 0 === up > 0)]))).piece(v, s, up);
   }
   return { loops, parts: main.map((C) => ({ geo: outs.get(C).done(), side: Math.sign(C.loops.reduce((a, l) => a + l[1], 0)), loops: C.loops, root: C === root })) };
 }
 // builds one side's shape out of corners of the old one and new ones between two of them
 function maker(geo) {
-  const names = Object.keys(geo.attributes).filter((k) => k !== 'uv' || !geo.attributes.toneUv), A = names.map((k) => { const a = geo.attributes[k]; return { k, n: a.itemSize, from: a.array, out: [], T: a.array.constructor }; });
-  const map = new Map(), mids = new Map(), idx = [], bones = A.find((a) => a.k === 'skinIndex'), weights = A.find((a) => a.k === 'skinWeight');
-  let count = 0;
+  const names = Object.keys(geo.attributes).filter((k) => k !== 'uv' || !geo.attributes.toneUv), A = names.map((k) => { const a = geo.attributes[k]; return { k, n: a.itemSize, from: a.array, made: [], T: a.array.constructor }; });
+  const map = new Int32Array(geo.attributes.position.count).fill(-1), mids = new Map(), idx = [], bones = A.find((a) => a.k === 'skinIndex'), weights = A.find((a) => a.k === 'skinWeight');
+  const src = [];   // of every corner: the old one it is, or -1: a new one, the next in `made`
   const old = (i) => {
-    let j = map.get(i);
-    if (j === undefined) { map.set(i, (j = count++)); for (const a of A) for (let c = 0; c < a.n; c++) a.out.push(a.from[i * a.n + c]); }
+    let j = map[i];
+    if (j < 0) { map[i] = j = src.length; src.push(i); }
     return j;
   };
   const mid = (i, k, t) => {
     const key = i * 1048576 + k;
     let j = mids.get(key);
     if (j !== undefined) return j;
-    mids.set(key, (j = count++));
+    mids.set(key, (j = src.length));
+    src.push(-1);
     for (const a of A) {
       if (a === bones || a === weights) continue;
-      const o = a.out.length;
-      for (let c = 0; c < a.n; c++) a.out.push(a.from[i * a.n + c] * (1 - t) + a.from[k * a.n + c] * t);
-      if (a.k === 'normal') { const l = Math.hypot(a.out[o], a.out[o + 1], a.out[o + 2]) || 1; for (let c = 0; c < 3; c++) a.out[o + c] /= l; }
+      const o = a.made.length;
+      for (let c = 0; c < a.n; c++) a.made.push(a.from[i * a.n + c] * (1 - t) + a.from[k * a.n + c] * t);
+      if (a.k === 'normal') { const l = Math.hypot(a.made[o], a.made[o + 1], a.made[o + 2]) || 1; for (let c = 0; c < 3; c++) a.made[o + c] /= l; }
     }
     if (bones) {   // it follows the bones of both, the four that count most
       const w = new Map();
       for (const [v, f] of [[i, 1 - t], [k, t]]) for (let c = 0; c < 4; c++) { const x = weights.from[v * 4 + c] * f; if (x > 0) w.set(bones.from[v * 4 + c], (w.get(bones.from[v * 4 + c]) ?? 0) + x); }
       const top = [...w].sort((p, q) => q[1] - p[1]).slice(0, 4), all = top.reduce((p, q) => p + q[1], 0) || 1;
-      for (let c = 0; c < 4; c++) { bones.out.push(top[c]?.[0] ?? 0); weights.out.push(top[c] ? top[c][1] / all : 0); }
+      for (let c = 0; c < 4; c++) { bones.made.push(top[c]?.[0] ?? 0); weights.made.push(top[c] ? top[c][1] / all : 0); }
     }
     return j;
   };
   const raw = (a, b, c) => { if (a !== b && b !== c && a !== c) idx.push(a, b, c); };
-  return { old, mid, raw, tri: (a, b, c) => raw(old(a), old(b), old(c)),
-    add(pts, nor, extra) { const o = count; for (const p of pts) { for (const a of A) { if (a.k === 'position') a.out.push(p.x, p.y, p.z); else if (a.k === 'normal') a.out.push(nor.x, nor.y, nor.z); else for (let c = 0; c < a.n; c++) a.out.push(extra?.[a.k]?.[c] ?? 0); } count++; } return o; },
+  // the part of a triangle (corners v; s: how far each corner of the shape is from the plane) on the side `up`
+  const piece = (v, s, up) => {
+    const x = s[v[0]] > 0 === up > 0, y = s[v[1]] > 0 === up > 0, z = s[v[2]] > 0 === up > 0;
+    if (x && y && z) return raw(old(v[0]), old(v[1]), old(v[2]));
+    if (!x && !y && !z) return;
+    const q = [];
+    for (let e = 0; e < 3; e++) {
+      const a = v[e], b = v[(e + 1) % 3];
+      if (s[a] > 0 === up > 0) q.push(old(a));
+      if (s[a] > 0 !== s[b] > 0) q.push(a < b ? mid(a, b, s[a] / (s[a] - s[b])) : mid(b, a, s[b] / (s[b] - s[a])));
+    }
+    raw(q[0], q[1], q[2]);
+    if (q.length === 4) raw(q[0], q[2], q[3]);
+  };
+  return { piece, raw, tri: (a, b, c) => raw(old(a), old(b), old(c)),
+    add(pts, nor, extra) { const o = src.length; for (const p of pts) { src.push(-1); for (const a of A) { if (a.k === 'position') a.made.push(p.x, p.y, p.z); else if (a.k === 'normal') a.made.push(nor.x, nor.y, nor.z); else for (let c = 0; c < a.n; c++) a.made.push(extra?.[a.k]?.[c] ?? 0); } } return o; },
     done() {
-      const g = new THREE.BufferGeometry();
-      for (const a of A) g.setAttribute(a.k, new THREE.BufferAttribute(new a.T(a.out), a.n));
-      g.setIndex(count > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
+      const g = new THREE.BufferGeometry(), n = src.length;
+      for (const { k, n: w, from, made, T } of A) {
+        const to = new T(n * w);
+        for (let v = 0, m = 0, o = 0; v < n; v++) { const i = src[v] * w; if (i < 0) for (let c = 0; c < w; c++) to[o++] = made[m++]; else for (let c = 0; c < w; c++) to[o++] = from[i + c]; }
+        g.setAttribute(k, new THREE.BufferAttribute(to, w));
+      }
+      g.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
       return g;
     },
     get empty() { return !idx.length; } };
@@ -300,33 +311,37 @@ export function hollowOf(outline, open, wall, step, core = null, grow = 0) {
 
 // Cut something solid (an organ, an eye): { up, down }, each { geo, face } or null; face: the cut's own shape (or, with
 // extra, part of geo: extra = its corners' colours). lift: how far the faces stand out of the cut.
-export function cutSolid(geo, n, d, { extra = null, lift = 0.0018 } = {}) {
+export function cutSolid(geo, n, d, { extra = null, lift = 0.0018, tile = null } = {}) {
   const O = outlines(geo, n, d), { s, ix } = O;
   const M = { 1: maker(geo), [-1]: maker(geo) };
   for (let t = 0; t < ix.length; t += 3) {
     const v = [ix[t], ix[t + 1], ix[t + 2]];
-    for (const up of [1, -1]) {
-      const poly = [];
-      for (let e = 0; e < 3; e++) {
-        const a = v[e], b = v[(e + 1) % 3];
-        if (s[a] > 0 === up > 0) poly.push([a]);
-        if (s[a] > 0 !== s[b] > 0) poly.push(a < b ? [a, b, s[a] / (s[a] - s[b])] : [b, a, s[b] / (s[b] - s[a])]);
-      }
-      if (poly.length < 3) continue;
-      const q = poly.map((e) => (e.length === 1 ? M[up].old(e[0]) : M[up].mid(...e)));
-      M[up].raw(q[0], q[1], q[2]);
-      if (q.length === 4) M[up].raw(q[0], q[2], q[3]);
-    }
+    M[1].piece(v, s, 1); M[-1].piece(v, s, -1);
   }
   const loops = joinOpen(O.loops, [], n, d).map((L) => thin(L.pts, 0.0006)).filter((p) => p.length > 2), out = {};
   for (const up of [1, -1]) {
     if (M[up].empty) { out[up] = null; continue; }
-    const N = n.clone().multiplyScalar(-up), face = { pos: [], idx: [] };
-    for (const pts of loops) {
-      const F = frameOf(N, pts[0]), q = pts.map((p) => flat(F, p)), area = areaOf(q);
+    const N = n.clone().multiplyScalar(-up), face = { pos: [], idx: [], uv: [], gk: [] };
+    const lift0 = lift;
+    for (const [li, pts] of loops.entries()) {
+      const lift = lift0 + (li % 4) * 0.00025;   // (where two of them overlap, one lies in front)
+      let ring = pts;
+      const F = frameOf(N, pts[0]); let q = pts.map((p) => flat(F, p));
+      const area = areaOf(q);
       if (Math.abs(area) < 1e-6) continue;
-      if (area < 0) { q.reverse(); }
+      if (area < 0) { q.reverse(); ring = [...pts].reverse(); }
+      if (tile !== null) {   // an organ's own inside (gore/meat.js CUT)
+        const o = face.pos.length / 3, c = cutFace(q, tile, (i, j) => Math.abs(ring[i].x) < 2e-4 && Math.abs(ring[j].x) < 2e-4);
+        const pic = slices[tile], on = pic && ontoHalf(c);   // (a brain's is painted)
+        c.P.forEach((e, i) => {
+          const p = solid(F, e, lift); face.pos.push(p.x, p.y, p.z);
+          if (pic) { face.uv.push(...pic(...on[i])); face.gk.push(MEAT.organ, 0, 0, 1); } else { face.uv.push(e.x, e.y); face.gk.push(tile, EDGE - Math.min(EDGE, c.in[i]), 0, 1); }
+        });
+        for (const [a, b, e] of c.T) face.idx.push(o + a, o + b, o + e);
+        continue;
+      }
       const P = q.map((e) => solid(F, e, lift)), tri = triangulateShape(q, []);
+      if (typeof extra === 'function') { const c = cutFace(q, 0, () => false); for (const [a, b, e] of c.T) { const t = [a, b, e].map((i) => M[up].add([solid(F, c.P[i], lift)], N, extra(c.in[i], c.P[i]))); M[up].raw(...t); } continue; }
       if (extra) { const o = M[up].add(P, N, extra); for (const [a, b, c] of tri) M[up].raw(o + a, o + b, o + c); continue; }
       const o = face.pos.length / 3;
       for (const p of P) face.pos.push(p.x, p.y, p.z);
@@ -339,6 +354,7 @@ export function cutSolid(geo, n, d, { extra = null, lift = 0.0018 } = {}) {
       const nor = new Float32Array(face.pos.length);
       for (let i = 0; i < nor.length; i += 3) N.toArray(nor, i);
       fg.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      if (tile !== null) { fg.setAttribute('uv', new THREE.Float32BufferAttribute(face.uv, 2)); fg.setAttribute('gk', new THREE.Float32BufferAttribute(face.gk, 4)); }
       fg.setIndex(face.idx);
     }
     out[up] = { geo: M[up].done(), face: fg };
@@ -358,15 +374,9 @@ export function cutShape(sh, n, d, c) {
   const out = {};
   for (const up of [1, -1]) {
     const M = maker(g), ix = sh.idx;
-    for (let t = 0; t < ix.length; t += 3) {
-      const v = [ix[t], ix[t + 1], ix[t + 2]], poly = [];
-      for (let e = 0; e < 3; e++) { const a = v[e], b = v[(e + 1) % 3]; if (s[a] > 0 === up > 0) poly.push([a]); if (s[a] > 0 !== s[b] > 0) poly.push(a < b ? [a, b, s[a] / (s[a] - s[b])] : [b, a, s[b] / (s[b] - s[a])]); }
-      if (poly.length < 3) continue;
-      const q = poly.map((e) => (e.length === 1 ? M.old(e[0]) : M.mid(...e)));
-      M.raw(q[0], q[1], q[2]); if (q.length === 4) M.raw(q[0], q[2], q[3]);
-    }
-    const h = M.empty ? null : M.done().attributes, i2 = M.empty ? null : M.done().index.array;
-    out[up] = h && { pos: h.position.array, nor: h.normal.array, col: h.color.array, uv: h.uv.array, idx: i2 };
+    for (let t = 0; t < ix.length; t += 3) M.piece([ix[t], ix[t + 1], ix[t + 2]], s, up);
+    const G = M.empty ? null : M.done(), h = G?.attributes, i2 = G?.index.array;
+    out[up] = G && { pos: h.position.array, nor: h.normal.array, col: h.color.array, uv: h.uv.array, idx: i2 };
   }
   return { up: out[1], down: out[-1] };
 }

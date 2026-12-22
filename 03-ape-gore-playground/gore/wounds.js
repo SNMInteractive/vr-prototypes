@@ -164,10 +164,10 @@ export function createWounds(D) {
   function bloody(bl) {
     if (!bl.stub || bl.bloody > 2) return;
     bl.stub.geometry = bl.stub.geometry.clone();   // (a new shape, so the batch it is drawn in takes it over)
-    const col = bl.stub.geometry.attributes.color;
+    const gk = bl.stub.geometry.attributes.gk;   // (its last number: how clean, gore/meat.js)
     bl.bloody = (bl.bloody ?? 0) + 1;
-    for (let i = 0; i < col.count; i++) { const k = 0.45 + 0.35 * Math.sin(i * 2.3) ** 2; col.setXYZ(i, col.getX(i) * (1 - k) + 0.13 * k, col.getY(i) * (1 - k), col.getZ(i) * (1 - k) + 0.004 * k); }
-    col.needsUpdate = true;
+    for (let i = 0; i < gk.count; i++) gk.setW(i, gk.getW(i) * (0.35 + 0.35 * Math.sin(i * 2.3) ** 2));
+    gk.needsUpdate = true;
   }
 
   function step(dt) {

@@ -14,6 +14,8 @@
 // model's frame: x across (the cut is x = 0), y up.
 import * as THREE from 'three';
 import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
+import { MEAT } from './meat.js';
+import { round } from './face.js';
 
 const Y0 = -0.04, N = 16, H = 0.062;       // the row of points: from under the seat to over the head
 export const T_ = {
@@ -27,7 +29,7 @@ export const T_ = {
 };
 const SLOPE = 0.95;     // the edges lean out this much at most near an end of the rip
 const STIFF = { swing: 0.05, twist: 0.05 };
-const THREADS = 104, RINGS = 5, SIDES = 4;
+const THREADS = 130, RINGS = 5, SIDES = 5;
 const smooth = THREE.MathUtils.smoothstep, clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const yOf = (k) => Y0 + k * H;
@@ -169,7 +171,7 @@ export function createTearing(D) {
         m.updateMatrix();
         let geo = m.geometry.clone().applyMatrix4(_m.multiplyMatrices(group.matrix, m.matrix)).translate(c.x, c.y, c.z);
         geo.computeBoundingBox();
-        if (geo.boundingBox.max.y - geo.boundingBox.min.y >= 0.05) geo = cutter.modify(geo);
+        if (!geo.userData.fine && geo.boundingBox.max.y - geo.boundingBox.min.y >= 0.05) geo = cutter.modify(geo);
         geo.userData.shared = true;
         made[i] = geo;
       }
@@ -213,9 +215,9 @@ export function createTearing(D) {
     for (const m of p.peel.cpu) {
       const P = m.pos.array, Q = m.nor.array, a = m.p0, b = m.n0, at = m.at, F = m.f, clip = m.clip;
       for (let v = 0, i = 0, n = at.length; v < n; v++, i += 3) {
-        const x = a[i];
+        let x = a[i];
         let y = a[i + 1], k = at[v], f = F[v];
-        if (clip && (y < lo || y > hi)) { y = y < lo ? lo : hi; let u = (y - Y0) / H; u = u < 0 ? 0 : u > N - 1.001 ? N - 1.001 : u; k = u | 0; f = u - k; }
+        if (clip && (y < lo || y > hi)) { y = y < lo ? lo : hi; let u = (y - Y0) / H; u = u < 0 ? 0 : u > N - 1.001 ? N - 1.001 : u; k = u | 0; f = u - k; x = 0; }   // (what is still closed: folded into a line)
         const j = k + 1, c = C[k] + f * (C[j] - C[k]), s = S[k] + f * (S[j] - S[k]), nx = b[i], ny = b[i + 1];
         P[i] = bA[k] + f * (bA[j] - bA[k]) + c * x - s * y;
         P[i + 1] = bB[k] + f * (bB[j] - bB[k]) + s * x + c * y;
@@ -243,8 +245,8 @@ export function createTearing(D) {
   }
 
   // ---------- threads across the rip ----------
-  const threadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.24, emissive: 0x100204, side: THREE.DoubleSide });
-  const THREAD_COL = [0xe8d6b0, 0xd8b8a0, 0x8a1a1c, 0x6a0c12, 0xf0e6da].map((h) => new THREE.Color(h));
+  const threadMat = D.M.strand;
+  const THREAD_KIND = [MEAT.fat, MEAT.fat, MEAT.along, MEAT.along, MEAT.gut, MEAT.along];
   const threadIndex = (() => {
     const idx = [];
     for (let i = 0; i < RINGS - 1; i++) for (let k = 0; k < SIDES; k++) { const a = i * SIDES + k, b = i * SIDES + (k + 1) % SIDES; idx.push(a, b, a + SIDES, b, b + SIDES, a + SIDES); }
@@ -254,18 +256,26 @@ export function createTearing(D) {
     const list = [];
     for (const p of T.pieces) {
       if (p.side !== 'L') continue;   // (the same places on both sides)
-      const cap = p.kit.caps.find((c) => c.joint === 'mid'), at = (q, r) => list.push({ y: cap.origin.y + cap.u.y * q.x + cap.v.y * q.y, z: cap.origin.z + cap.u.z * q.x + cap.v.z * q.y, r, brk: 0.02 + 0.15 * Math.random() ** 2, t: -1, c: THREAD_COL[(Math.random() * THREAD_COL.length) | 0], sag: rnd(-0.4, 1) });
+      const cap = p.kit.caps.find((c) => c.joint === 'mid'), at = (q, r) => list.push({ y: cap.origin.y + cap.u.y * q.x + cap.v.y * q.y, z: cap.origin.z + cap.u.z * q.x + cap.v.z * q.y, r, brk: 0.02 + 0.15 * Math.random() ** 2, t: -1, k: THREAD_KIND[(Math.random() * THREAD_KIND.length) | 0], sag: rnd(-0.4, 1) });
       const n = Math.round(THREADS * (p.kind === 'torso' ? 0.6 : 0.4)), O = cap.outline, mid = O.reduce((a, q) => a.add(q), new THREE.Vector2()).divideScalar(O.length);
       for (let i = 0; i < n; i++) {
         const q = O[((i / n) * O.length + Math.random() * 2) % O.length | 0].clone();
-        at(q.lerp(mid, i % 3 ? rnd(0.01, 0.06) : rnd(0.15, 0.6)), rnd(0.001, 0.0031));
+        at(q.lerp(mid, i % 3 ? rnd(0.01, 0.06) : rnd(0.15, 0.6)), rnd(0.0007, 0.0026));
       }
     }
     const geo = new THREE.BufferGeometry(), nv = list.length * RINGS * SIDES, col = new Float32Array(nv * 3), idx = [];
-    list.forEach((f, i) => { for (let v = 0; v < RINGS * SIDES; v++) f.c.toArray(col, (i * RINGS * SIDES + v) * 3); for (const e of threadIndex) idx.push(e + i * RINGS * SIDES); });
+    const uv = new Float32Array(nv * 2), gk = new Float32Array(nv * 4);
+    list.forEach((f, i) => {
+      const shade = 0.75 + 0.5 * Math.random();
+      for (let v = 0; v < RINGS * SIDES; v++) {
+        const o = i * RINGS * SIDES + v, r = (v / SIDES) | 0;
+        col.set([shade, shade * 0.95, shade * 0.92], o * 3); uv.set([i * 0.37 + r * 0.014, i * 0.21 + round(v / SIDES) * 6.28 * f.r], o * 2); gk.set([f.k, 0, 0, r === 2 ? 0.7 : 0.35], o * 4);
+      }
+      for (const e of threadIndex) idx.push(e + i * RINGS * SIDES);
+    });
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(nv * 3), 3).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nv * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setAttribute('gk', new THREE.BufferAttribute(gk, 4));
     geo.setIndex(idx);
     const mesh = new THREE.Mesh(geo, threadMat);
     mesh.frustumCulled = false;

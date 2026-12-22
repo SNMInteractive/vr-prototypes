@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { flat, solid, inside, cutShape } from './slice.js';
 import { HIDDEN } from './batch.js';
+import { heightAt } from './face.js';
 
 const MAX = 14;              // kept in one part
 const WIDE = 1.35;           // the way through is wider than the hole in the skin
@@ -36,9 +37,9 @@ export function createTunnels(D) {
   }
 
   // how high the open surface is at (x, y) in the face's frame, and what is there: flesh, an organ or the bed under them
-  function surface(p, cap, x, y) {
+  function surface(p, cap, clean, x, y) {
     const q = _q.set(x, y), hole = cap.holes.find((h) => inside(h, q));
-    if (!hole) return { z: 0, on: null };
+    if (!hole) return { z: heightAt(cap, clean, x, y), on: null };
     const m = p.node.matrixWorld;
     _v.copy(solid(cap, q, 0.05)).sub(p.kit.center).applyMatrix4(m);
     ray.set(_v, _d.copy(cap.n).negate().transformDirection(m));
@@ -87,7 +88,7 @@ export function createTunnels(D) {
         // longer the more slanted it comes through
         const ax = new THREE.Vector2(dir.dot(cap.u), dir.dot(cap.v)), slant = Math.min(2, 1 / Math.abs(dn));
         if (ax.lengthSq() > 1e-6) ax.normalize(); else ax.set(1, 0);
-        const S = surface(p, cap, c.x, c.y), pos = [], col = [], idx = [], jag = Array.from({ length: SEG }, (_, i) => 0.76 + 0.5 * Math.abs(Math.sin(i * 2.4 + t.seed * 77)));
+        const S = surface(p, cap, g.userData.clean, c.x, c.y), pos = [], col = [], idx = [], jag = Array.from({ length: SEG }, (_, i) => 0.76 + 0.5 * Math.abs(Math.sin(i * 2.4 + t.seed * 77)));
         RINGS.forEach(([k, h, b], j) => {
           for (let i = 0; i < SEG; i++) {
             const a = i / SEG * 6.2832, w = r * k * (j < 4 ? jag[i] : 1), x = Math.cos(a) * w * slant, y = Math.sin(a) * w;
@@ -109,7 +110,7 @@ export function createTunnels(D) {
         if (h > r || h < -NEAR) { if (line.length > 2) break; line.length = 0; continue; }
         const c = flat(cap, _v2);
         if (!inside(cap.outline, c)) { if (line.length > 2) break; line.length = 0; continue; }
-        line.push({ c, z: surface(p, cap, c.x, c.y).z, k: clamp(1.15 + h / NEAR * 0.5, 0.55, 1.15) });
+        line.push({ c, z: surface(p, cap, g.userData.clean, c.x, c.y).z, k: clamp(1.15 + h / NEAR * 0.5, 0.55, 1.15) });
       }
       if (line.length < 3) continue;
       const ax = line.at(-1).c.clone().sub(line[0].c).normalize(), pos = [], col = [], idx = [], A = [[-1.65, 0.0004, 0.35], [-1.15, 0.0048, 1.1], [-0.75, 0.0024, 0.16], [0, 0.001, 0.02], [0.75, 0.0024, 0.16], [1.15, 0.0048, 1.1], [1.65, 0.0004, 0.35]];
