@@ -11,7 +11,8 @@
 // The Arena's checks put two clients in a pretend headset (IWER, Meta's WebXR emulator), so their hands, grips and
 // triggers are the real path: npm pack iwer@2.9.2, unpack it, and give IWER_JS=<that folder>/package/build/iwer.min.js
 // (without it they are skipped). ARENA_ONLY=1 runs only those. GORE_ONLY=1 runs only the checks of gore/ (slow tears,
-// organs, the heart, guts, deadly stabs, stabbed players). WEAPONS_ONLY=1: only the playground's weapons (IWER too).
+// organs, the heart, guts, deadly stabs, stabbed players). CUTS_ONLY=1: cuts through any part, eyes, a shotgun's blast.
+// WEAPONS_ONLY=1: only the playground's weapons (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const ROOT = process.env.APP_ROOT || path.join(__dirname, '../../03-ape-gore-playground');
@@ -173,6 +174,40 @@ async function goreChecks(A, B) {
   ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100), 'B is back a few seconds later');
 }
 
+// gore/cut.js, the eyes and a shotgun's blast: what A does, B sees, and so does someone who comes later
+const CUTS = `(() => { const P = window.__proto; return [0, 1, 2, 3].map((id) => P.bodies.filter((b) => b.ape?.id === id).map((b) => b.pieces.map((q) => q.name + ':' + q.skins[0].geometry.attributes.position.count + (q.eye ? 'e' : '')).sort().join('+')).sort()); })()`;
+async function cutChecks(A, B) {
+  for (const P of [A, B]) await P.evaluate(() => { window.__net.G.scene.traverse((o) => { if (o.isMesh) o.frustumCulled = true; }); window.__net.G.renderer.setPixelRatio(0.25); window.__net.G.world.visible = false; });
+  const same = async (ms = 8000) => { const t0 = Date.now(); for (;;) { const [a, b] = await Promise.all([A, B].map((p) => p.evaluate(CUTS))); if (JSON.stringify(a) === JSON.stringify(b)) return a; if (Date.now() - t0 > ms) { console.log('  A', JSON.stringify(a), '\n  B', JSON.stringify(b)); return null; } await sleep(150); } };
+  console.log('  settled', JSON.stringify(await Promise.all([A, B].map(settled))));
+  const cut = (d, p, n, q, a) => A.evaluate(([d, p, n, q, a]) => { const P = window.__proto, V = P.G.camera.position.constructor; return !!P.cutting.cut({ d, p, n: new V(...n).normalize(), q: new V(...q), a: new V(...a), lo: -1, hi: 1, v: new V(0, 1, 0), k: 0 }); }, [d, p, n, q, a]);
+  // dummy 0: across the waist, then the top of the head, then through a hand (each of its three fingers falls by itself)
+  await cut(0, ['torso_L', 'torso_R'], [0.1, 1, 0], [0, 0.2, 0], [1, 0, 0]);
+  await cut(0, ['head_L', 'head_R'], [0, 1, 0.2], [0, 0.78, 0], [1, 0, 0]);
+  await cut(0, ['hand_L'], [0, 0.3, 1], [0.38, 0.08, 0.45], [1, 0, 0]);
+  let s = await same();
+  ok(s && s[0].length === 6 && s[0].filter((x) => x.includes('~')).length === 5, `a body cut through the waist, the head and a hand lies in the same 6 pieces on both screens`);
+  // one of the pieces again, and the arm of what is left torn off at the joint
+  await A.evaluate(() => { const P = window.__proto, b = P.bodies.find((x) => x.ape?.id === 0 && x.pieces.some((q) => q.name === 'upperarm_R')), n = (k) => b.pieces.find((q) => q.name === k); P.ripApe(b, null, null, n('upperarm_R'), n('torso_R')); });
+  s = await same();
+  ok(s && s[0].length === 7, 'and what is left can still be torn apart, the same for both');
+  // A pulls an eye of dummy 2 out with the hand
+  const eye = await A.evaluate(async () => { const P = window.__proto, h = P.hands[1], q = P.bodies.find((x) => x.ape?.id === 2).pieces.find((p) => p.name === 'head_L'), e = P.organs.eyeAt(q), wait = (n) => new Promise((r) => { const f = () => (n-- > 0 ? requestAnimationFrame(f) : r()); f(); });
+    window.__net.G.scene.attach(h.grip); h.source = { handedness: 'right', gamepad: { buttons: [{ value: 0 }], axes: [0, 0, 0, 0] } }; h.grip.matrixAutoUpdate = true;
+    const n = e.n.clone().transformDirection(q.eye.matrixWorld), at = e.c.clone().applyMatrix4(q.eye.matrixWorld).addScaledVector(n, 0.03);
+    const put = (k) => { h.grip.position.copy(at).addScaledVector(n, k); h.grip.updateMatrixWorld(true); h.grip.getWorldPosition(h.pos); };
+    put(0); P.grab(h); const took = !!h.eye;
+    for (let i = 1; i <= 10; i++) { put(0.013 * i); await wait(1); }
+    put(0.3); return { took, name: h.held?.organ?.name, left: !!q.eye }; });
+  ok(eye.took && eye.name === 'eye@head_L' && !eye.left, `an eye is pulled out by hand (${JSON.stringify(eye)})`);
+  ok(await B.waitForFunction(() => { const P = window.__proto; return P.organs.loose.some((o) => o.organ.name === 'eye@head_L' && o.organ.id === 2 && o.netHeld) && !P.bodies.find((x) => x.ape?.id === 2).pieces.find((p) => p.name === 'head_L').eye; }, null, { timeout: 8000 }).then(() => true, () => false), 'B sees it in A\'s hand and the socket empty');
+  // someone who joins later gets it all (B asks for the room again)
+  await B.evaluate(() => { window.__before = window.__proto.bodies.find((x) => x.ape?.id === 2); window.__mockSend(JSON.stringify({ op: 'event', code: 4, data: 1, targets: [1] })); });
+  await B.waitForFunction(() => window.__proto.bodies.find((x) => x.ape?.id === 2) !== window.__before, null, { timeout: 8000 }).catch(() => {});
+  s = await same();
+  ok(s && s[0].length === 7 && s[2][0].includes('head_L:') && !/head_L:\d+e/.test(s[2][0]) && /head_R:\d+e/.test(s[2][0]), 'someone joining later gets the same pieces and the empty socket');
+}
+
 // A's head goes round a 1 m circle at 2 m/s; B records where it sees A's head every frame. A smooth
 // copy moves about 2 m/s every frame; a frame where it stands still or leaps (under half or over 1.6x
 // the speed) is a visible stutter.
@@ -268,7 +303,7 @@ const WEAPON_HELP = `Object.assign(X, (() => {
   const take = async (kind, side = 'right') => {   // off the rack, with the grip
     const i = X.w.pads.findIndex((p) => p.kind === kind && p.t <= 0), p = X.w.pads[i]?.pos;
     if (!p) return null;
-    await X.head(p.x + 1, 0, p.z, [-1, 0]); await X.hand(side, [p.x + 0.06, p.y, p.z]); await X.press(side, 'squeeze', 1);
+    await X.head(p.x + 1, 0, p.z, [-1, 0]); await X.hand(side, [p.x + 0.7, 1.1, p.z]); await X.hand(side, [p.x + 0.06, p.y, p.z]); await X.press(side, 'squeeze', 1);
     return { i, kind: hold(side)?.kind, ammo: hold(side)?.ammo };
   };
   const at = (id, part) => P.bodies.filter((b) => b.ape?.id === id).flatMap((b) => b.pieces).find((q) => q.name === part).node.getWorldPosition(V([0, 0, 0]));
@@ -291,16 +326,21 @@ async function weaponChecks(browser) {
   const seen = await until(B, ([n, i]) => X.w.theirs.get(n)?.R?.kind === 'katana' && X.w.pads[i].t > 0, [nA, took?.i]);
   const at = await B.evaluate((n) => { const m = X.w.theirs.get(n)?.R?.mesh; return m ? m.position.distanceTo(window.__net.remotes.players.get(n).hands.R) : 9; }, nA);
   ok(took?.kind === 'katana' && seen && at < 0.06, 'A takes the katana off the rack: B sees it in A\'s hand and its hooks empty');
-  // down on dummy 0's left arm: the forearm comes off, the dummy stays on its feet
+  // down on dummy 0's left arm: it comes off where the blade goes through, the dummy stays on its feet
   await A.evaluate(async () => { const e = X.at(0, 'forearm_L'); await X.head(e.x, 0, e.z + 1.1, [0, -1]); await X.sweep('right', [e.x, 0.95, e.z + 0.45], [e.x, 0.08, e.z + 0.45], 280, [X.turn('right', [0, 0.6, -1], [0, -1, 0]), X.turn('right', [0, -0.4, -1], [0, -1, 0])]); });
-  const cut = await both(() => { const d = X.dummy(0), rest = d.find((b) => b.parts.includes('torso_L')); return d.length === 2 && rest.stands && !rest.dead && !rest.parts.includes('hand_L') && rest.parts.includes('hand_R'); });
+  const cut = await both(() => { const d = X.dummy(0), rest = d.find((b) => b.parts.includes('torso_L')); return d.length >= 2 && rest.stands && !rest.dead && !rest.parts.includes('hand_L') && rest.parts.includes('hand_R'); });
   ok(cut, `a cut through the arm takes the hand off, on both screens, and the dummy stays standing (${JSON.stringify(await B.evaluate(() => X.dummy(0).map((b) => b.parts.length)))} parts)`);
   // across dummy 1's neck: its head falls
-  await A.evaluate(async () => { const t = X.at(1, 'head_L'); await X.head(0, 0, t.z + 1.3, [0, -1]); await X.sweep('right', [0.45, 0.62, t.z + 0.65], [-0.45, 0.62, t.z + 0.65], 240, [X.turn('right', [0.2, 0, -1], [-1, 0, 0]), X.turn('right', [-0.4, 0, -1], [-1, 0, 0])]); });
+  await A.evaluate(async () => { const t = X.at(1, 'head_L'); await X.head(0, 0, t.z + 1.3, [0, -1]); await X.sweep('right', [0.45, 0.55, t.z + 0.65], [-0.45, 0.55, t.z + 0.65], 240, [X.turn('right', [0.2, 0, -1], [-1, 0, 0]), X.turn('right', [-0.4, 0, -1], [-1, 0, 0])]); });
   const head = await both(() => { const d = X.dummy(1), h = d.find((b) => b.parts.includes('head_L')); return d.length === 2 && !h.parts.includes('torso_L') && d.every((b) => b.dead || b === h) && d.find((b) => b.parts.includes('torso_L')).dead; });
   ok(head, 'a cut through the neck takes the head off, and it is dead on both screens');
-  // the katana dropped; a pistol shot in dummy 2's belly leaves a hole for both
+  // the katana dropped; the dagger goes into dummy 2 and stays there when A lets go: B sees it sticking in it
   await A.evaluate(() => X.press('right', 'squeeze', 0));
+  const dagger = await A.evaluate(() => X.take('dagger'));
+  await A.evaluate(async () => { const t = X.at(2, 'torso_R'); await X.head(t.x, 0, t.z + 1.2, [0, -1]); const up = X.turn('right', [0, 0, -1], [0, -1, 0]); await X.sweep('right', [t.x, 0.26, t.z + 0.75], [t.x, 0.26, t.z + 0.3], 200, [up, up]); await X.press('right', 'squeeze', 0); });
+  const stuck = await both(() => { const it = [...X.w.items.values()].find((i) => i.kind === 'dagger'); return it?.in?.d === 2 && it.mesh.position.distanceTo(X.at(2, 'torso_R')) < 0.45; });
+  ok(dagger?.kind === 'dagger' && stuck, 'a dagger left in a dummy stays in it, on both screens');
+  // a pistol shot in dummy 2's belly leaves a hole for both
   const gun = await A.evaluate(() => X.take('pistol'));
   const n0 = await B.evaluate(() => X.dummy(2)[0].wounds);
   await A.evaluate(async () => { const t = X.at(2, 'torso_L'); await X.head(t.x, 0, t.z + 1.7, [0, -1]); await X.aim('right', [t.x + 0.03, 0.6, t.z + 1.3], [t.x + 0.03, 0.36, t.z]); await X.shoot(); });
@@ -520,6 +560,7 @@ async function arenaChecks(browser) {
   console.log('A', await st(A), 'B', await st(B));
   ok((await st(A)).players === 2 && (await st(B)).players === 2, 'both in the public room');
   if (process.env.GORE_ONLY) { await goreChecks(A, B); await browser.close(); return; }
+  if (process.env.CUTS_ONLY) { await cutChecks(A, B); await browser.close(); return; }
   if (process.env.SMOOTH_ONLY) { await smoothness(A, B); await browser.close(); return; }
   ok(await A.evaluate(() => window.__proto.bodies[0].ape.look) !== undefined, 'dummies are apes');
   ok(await A.evaluate(() => window.__net.G.NET.lookSeed) === await B.evaluate(() => window.__net.G.NET.lookSeed), 'B took A\'s coats (look seed)');

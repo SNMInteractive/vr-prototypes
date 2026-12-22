@@ -1,0 +1,218 @@
+// One draw for a whole ape (Shady, Dec 22: "optimise the game to prevent lag"). A dummy is ten parts, each with a skin
+// of its own bent by the bones round it, and each was a draw of its own, times two eyes: sixty skins stood in the
+// playground before anyone had touched them. The parts stay as they are for the game (they get torn, cut, stained,
+// charred one by one), but what is drawn is one skin per ape, put together from the parts' skins, wherever its parts
+// lie. Its wounds from weapons are a second one that follows the same bones, so a bullet hole stays on the skin it is
+// in while that bends and tears.
+//
+// All untouched apes share one shape on the graphics chip. The first drop of blood on one gives it a copy of its own,
+// and after that only the part that changed is sent again.
+import * as THREE from 'three';
+import { HIDDEN } from './batch.js';
+
+const ATTRS = { position: 3, normal: 3, color: 3, tone: 3, toneUv: 2, skinIndex: 4, skinWeight: 4 };
+const _m = new THREE.Matrix4(), _c = new THREE.Vector3(), _p = new THREE.Vector3();
+
+// D: scene, bodies, woundMat
+export function createSkins(D) {
+  const apes = new Map();      // ape -> { parts, bones, mesh, own, wounds }
+  const root = new THREE.Group();
+  root.name = 'skins';
+  D.scene.add(root);
+  const stub = new THREE.Bone();
+  let whole = null;            // the shape all untouched apes share: { key, geo }
+
+  // part skins are marked by index.html buildApePiece (p.skins); each mesh's bones are its own skeleton's
+  const keyOf = (parts) => parts.map((s) => s.geo.id + ':' + s.nb).join();
+  function build(parts) {      // one shape out of all the parts'
+    let nv = 0, ni = 0, base = 0;
+    for (const s of parts) { s.v0 = nv; s.i0 = ni; s.base = base; nv += s.nv; ni += s.ni; base += s.nb; }
+    const g = new THREE.BufferGeometry();
+    for (const k in ATTRS) g.setAttribute(k, new THREE.BufferAttribute(new (k === 'skinIndex' ? Uint16Array : Float32Array)(nv * ATTRS[k]), ATTRS[k]));
+    const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    for (const s of parts) {
+      for (const k in ATTRS) fill(g, s, k);
+      const ix = s.geo.index;
+      for (let i = 0; i < s.ni; i++) idx[s.i0 + i] = s.v0 + (ix ? ix.getX(i) : i);
+    }
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    return g;
+  }
+  function fill(g, s, k) {
+    const from = s.geo.attributes[k], to = g.attributes[k], n = ATTRS[k], o = s.v0 * n;
+    if (k === 'skinIndex') for (let i = 0; i < s.nv * 4; i++) to.array[o + i] = from.array[i] + s.base;
+    else to.array.set(from.array.length === s.nv * n ? from.array : from.array.subarray(0, s.nv * n), o);
+    s.seen[k] = from; s.vers[k] = from.version;
+  }
+  const partOf = (p, m) => ({ p, m, geo: m.geometry, nv: m.geometry.attributes.position.count, ni: m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count, nb: m.skeleton.bones.length, seen: {}, vers: {} });
+
+  function make(ape, pieces, S = null) {
+    const parts = [];
+    for (const p of pieces) for (const m of p.skins) parts.push(partOf(p, m));
+    const nb = parts.reduce((a, s) => a + s.nb, 0), key = keyOf(parts), fresh = parts.every((s) => s.geo.userData.shared);
+    let geo, own = !fresh;
+    if (fresh && whole?.key === key) { geo = whole.geo; let v = 0, i = 0, b = 0; for (const s of parts) { s.v0 = v; s.i0 = i; s.base = b; v += s.nv; i += s.ni; b += s.nb; for (const k in ATTRS) { s.seen[k] = s.geo.attributes[k]; s.vers[k] = s.geo.attributes[k].version; } } }
+    else { geo = build(parts); if (fresh && !whole) whole = { key, geo }; else own = true; }
+    if (!S) { S = { ape, mesh: null, wounds: null }; apes.set(ape, S); }
+    else if (S.own) S.mesh.geometry.dispose();
+    if (S.skel) S.skel.dispose();
+    const skel = new THREE.Skeleton(Array(nb).fill(stub), Array(nb).fill(stub.matrixWorld));
+    skel.update = () => {};    // (pose() does it, once a frame)
+    if (!S.mesh) {
+      S.mesh = new THREE.SkinnedMesh(geo, pieces[0].skins[0].material);
+      S.mesh.matrixAutoUpdate = false;
+      S.mesh.boundingSphere = new THREE.Sphere();
+      root.add(S.mesh);
+    }
+    S.mesh.geometry = geo;
+    S.mesh.bindMode = 'detached';
+    S.mesh.bind(skel, _m.identity());
+    Object.assign(S, { parts, own, skel, count: pieces.length, byPiece: new Map(parts.map((s) => [s.p, s])), woundsOld: true });
+    return S;
+  }
+  // has anything about this ape's parts changed since last frame?
+  function check(S, pieces) {
+    if (pieces.length !== S.count) return make(S.ape, pieces, S);
+    for (const s of S.parts) {
+      if (s.m.skeleton.bones.length !== s.nb || !s.p.skins.includes(s.m)) return make(S.ape, pieces, S);
+      const g = s.m.geometry;
+      if (g !== s.geo) {
+        if (g.attributes.position.count !== s.nv || (g.index?.count ?? s.nv) !== s.ni) return make(S.ape, pieces, S);
+        s.geo = g;
+      }
+      for (const k in ATTRS) {
+        const a = g.attributes[k];
+        if (a === s.seen[k] && a.version === s.vers[k]) continue;
+        if (a !== s.seen[k] && a.version === 0 && same(a.array, s.seen[k].array)) { s.seen[k] = a; s.vers[k] = 0; continue; }   // (a copy, not changed yet)
+        if (!S.own) { S.mesh.geometry = S.mesh.geometry.clone(); S.own = true; }
+        fill(S.mesh.geometry, s, k);
+        const to = S.mesh.geometry.attributes[k];
+        to.addUpdateRange(s.v0 * ATTRS[k], s.nv * ATTRS[k]);
+        to.needsUpdate = true;
+      }
+    }
+    for (const p of pieces) if (!S.byPiece.has(p)) return make(S.ape, pieces, S);
+    return S;
+  }
+  function same(a, b) { if (a === b) return true; if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
+
+  function pose(S) {
+    const out = S.skel.boneMatrices;
+    let moved = false, n = 0;
+    _c.set(0, 0, 0);
+    for (const s of S.parts) {
+      const { bones, boneInverses } = s.m.skeleton, bind = s.m.bindMatrix, seen = s.p.node.visible && s.shown;
+      for (let j = 0; j < s.nb; j++) {
+        _m.multiplyMatrices(bones[j].matrixWorld, boneInverses[j]).multiply(bind);
+        const e = _m.elements, o = (s.base + j) * 16;
+        for (let k = 0; k < 16; k++) { const v = seen ? Math.fround(e[k]) : 0; if (out[o + k] !== v) { out[o + k] = v; moved = true; } }
+      }
+      _c.add(_p.setFromMatrixPosition(s.p.node.matrixWorld)); n++;
+    }
+    if (!moved) return;
+    if (S.skel.boneTexture) S.skel.boneTexture.needsUpdate = true;
+    _c.divideScalar(n);
+    let r = 0;
+    for (const s of S.parts) r = Math.max(r, _p.setFromMatrixPosition(s.p.node.matrixWorld).distanceToSquared(_c));
+    S.mesh.boundingSphere.center.copy(_c);
+    S.mesh.boundingSphere.radius = Math.sqrt(r) + 0.4;
+  }
+
+  // ---------- wounds (weapons/flesh.js makes the shapes: p.shapes, in the part's frame) ----------
+  // each corner of a wound follows the bones of the skin round it
+  const near = [];
+  function weigh(sh, p, m) {
+    const g = m.geometry, pos = g.attributes.position.array, si = g.attributes.skinIndex.array, sw = g.attributes.skinWeight.array, c = p.kit.center, n = sh.pos.length / 3;
+    let x = 0, y = 0, z = 0, r = 0;
+    for (let i = 0; i < n; i++) { x += sh.pos[i * 3] / n; y += sh.pos[i * 3 + 1] / n; z += sh.pos[i * 3 + 2] / n; }
+    for (let i = 0; i < n; i++) r = Math.max(r, Math.hypot(sh.pos[i * 3] - x, sh.pos[i * 3 + 1] - y, sh.pos[i * 3 + 2] - z));
+    x += c.x; y += c.y; z += c.z;
+    let R = (r + 0.04) ** 2;
+    for (let tries = 0; tries < 4; tries++, R *= 4) {
+      near.length = 0;
+      for (let i = 0; i < pos.length; i += 3) { const a = pos[i] - x, b = pos[i + 1] - y, d = pos[i + 2] - z; if (a * a + b * b + d * d < R) near.push(i / 3); }
+      if (near.length >= 3) break;
+    }
+    const I = new Uint16Array(n * 4), W = new Float32Array(n * 4), best = [0, 0, 0], bd = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      bd.fill(Infinity);
+      const a = sh.pos[i * 3] + c.x, b = sh.pos[i * 3 + 1] + c.y, d = sh.pos[i * 3 + 2] + c.z;
+      for (const v of near) {
+        const q = (pos[v * 3] - a) ** 2 + (pos[v * 3 + 1] - b) ** 2 + (pos[v * 3 + 2] - d) ** 2;
+        if (q < bd[0]) { bd[2] = bd[1]; best[2] = best[1]; bd[1] = bd[0]; best[1] = best[0]; bd[0] = q; best[0] = v; } else if (q < bd[1]) { bd[2] = bd[1]; best[2] = best[1]; bd[1] = q; best[1] = v; } else if (q < bd[2]) { bd[2] = q; best[2] = v; }
+      }
+      const sum = new Map();
+      for (let k = 0; k < 3; k++) {
+        if (bd[k] === Infinity) continue;
+        const w = 1 / (bd[k] + 1e-6);
+        for (let j = 0; j < 4; j++) { const u = sw[best[k] * 4 + j]; if (u > 0) sum.set(si[best[k] * 4 + j], (sum.get(si[best[k] * 4 + j]) ?? 0) + u * w); }
+      }
+      const top = [...sum].sort((p_, q_) => q_[1] - p_[1]).slice(0, 4), all = top.reduce((t, e) => t + e[1], 0) || 1;
+      top.forEach(([bone, w], j) => { I[i * 4 + j] = bone; W[i * 4 + j] = w / all; });
+      if (!top.length) W[i * 4] = 1;
+    }
+    sh.skin = g.attributes.skinIndex; sh.si = I; sh.sw = W;
+  }
+  function drawWounds(S) {
+    S.woundsOld = false;
+    let nv = 0, ni = 0;
+    for (const s of S.parts) for (const sh of s.p.shapes ?? []) { nv += sh.pos.length / 3; ni += sh.idx.length; }
+    if (S.wounds) S.wounds.geometry.dispose();
+    if (!nv) { if (S.wounds) S.wounds.visible = false; return; }
+    const g = new THREE.BufferGeometry(), at = (n, T = Float32Array) => new THREE.BufferAttribute(new T(nv * n), n);
+    const pos = at(3), nor = at(3), col = at(3), uv = at(2), si = at(4, Uint16Array), sw = at(4), idx = new (nv > 65535 ? Uint32Array : Uint16Array)(ni);
+    let v = 0, k = 0;
+    const done = new Set();
+    for (const s of S.parts) {
+      if (done.has(s.p)) continue;
+      done.add(s.p);
+      const c = s.p.kit.center;
+      for (const sh of s.p.shapes ?? []) {
+        if (sh.skin !== s.m.geometry.attributes.skinIndex) weigh(sh, s.p, s.m);
+        const n = sh.pos.length / 3;
+        for (let i = 0; i < n; i++) { pos.array[(v + i) * 3] = sh.pos[i * 3] + c.x; pos.array[(v + i) * 3 + 1] = sh.pos[i * 3 + 1] + c.y; pos.array[(v + i) * 3 + 2] = sh.pos[i * 3 + 2] + c.z; }
+        nor.array.set(sh.nor, v * 3); col.array.set(sh.col, v * 3); uv.array.set(sh.uv, v * 2); sw.array.set(sh.sw, v * 4);
+        for (let i = 0; i < n * 4; i++) si.array[v * 4 + i] = sh.si[i] + s.base;
+        for (let i = 0; i < sh.idx.length; i++) idx[k++] = sh.idx[i] + v;
+        v += n;
+      }
+    }
+    g.setAttribute('position', pos); g.setAttribute('normal', nor); g.setAttribute('color', col); g.setAttribute('uv', uv); g.setAttribute('skinIndex', si); g.setAttribute('skinWeight', sw);
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    if (!S.wounds) {
+      S.wounds = new THREE.SkinnedMesh(g, D.woundMat);
+      S.wounds.matrixAutoUpdate = false;
+      S.wounds.boundingSphere = S.mesh.boundingSphere;
+      root.add(S.wounds);
+    }
+    S.wounds.geometry = g;
+    S.wounds.visible = true;
+    S.wounds.bindMode = 'detached';
+    S.wounds.bind(S.skel, _m.identity());
+    S.woundSkel = S.skel;
+  }
+
+  function drop(S) {
+    if (S.own) S.mesh.geometry.dispose();
+    S.mesh.removeFromParent();
+    if (S.wounds) { S.wounds.geometry.dispose(); S.wounds.removeFromParent(); }
+    S.skel.dispose();
+    apes.delete(S.ape);
+  }
+  // once a frame, after everything has moved
+  const now = new Map();
+  function sync() {
+    now.clear();
+    for (const b of D.bodies) if (b.pieces?.[0]?.skins) { const l = now.get(b.ape); if (l) l.push(...b.pieces); else now.set(b.ape, b.pieces.slice()); }
+    for (const S of [...apes.values()]) if (!now.has(S.ape)) drop(S);
+    for (const [ape, pieces] of now) {
+      const S = apes.has(ape) ? check(apes.get(ape), pieces) : make(ape, pieces);
+      for (const s of S.parts) s.shown = true;
+      for (const p of pieces) if (p.redraw) { p.redraw = false; S.woundsOld = true; }
+      if (S.woundsOld || (S.wounds && S.woundSkel !== S.skel)) drawWounds(S);
+    }
+    for (const b of D.bodies) if (b.pieces && !b.obj.visible) for (const p of b.pieces) { const s = apes.get(b.ape)?.byPiece.get(p); if (s) s.shown = false; }
+    for (const S of apes.values()) pose(S);
+  }
+  return { apes, sync, root, HIDDEN };
+}

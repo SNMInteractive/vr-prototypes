@@ -1,6 +1,6 @@
 // The weapons (the Arena and the playground) and the Arena's bone fruit: what they look like, how they sit in your
 // fist, what they do.
-//   sword, katana, axe: swing them; the faster the edge moves, the deeper it cuts
+//   sword, katana, axe, dagger: swing them; the faster the edge moves, the deeper it cuts. All but the axe go in point first
 //   pistol, shotgun: trigger to fire; the plate on the back shows the shots left; empty, it only clicks
 //   molotov: throw it; the bottle breaks on what it hits and burns there (fire.js)
 // Models are made here from simple shapes in the game's chunky style (no files). In a model's own frame the
@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { NOISE } from '../look/textures.js';
 
-export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov'];   // (their numbers go over the net)
+export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov', 'dagger'];   // (their numbers go over the net)
 export const SPEC = {
   // melee: dmg [slow, fast] at speeds [slow, fast] (m/s of the blade), cool: s before the same ape can be hit again,
   // blade: from, to (m up the weapon), edge, tip: how far forward the edge and the point are, sever: m/s that takes a limb
@@ -19,6 +19,8 @@ export const SPEC = {
   axe: { name: 'AXE', melee: true, dmg: [44, 85], speed: [2.4, 6.0], cool: 0.6, blade: [0.36, 0.58], edge: 0.12, push: 2.2, sever: 3.4, pitch: 0.8, blunt: true },
   // the katana: longer and quicker than the sword, takes less of a swing, cuts cleaner
   katana: { name: 'KATANA', melee: true, dmg: [32, 64], speed: [1.7, 5.0], cool: 0.32, blade: [0.1, 0.84], tip: -0.036, push: 0.9, sever: 2.7, pitch: 1.35 },
+  // the dagger (Shady, Dec 22): short and quick, for stabbing; big: x more force it takes to get through a body with it
+  dagger: { name: 'DAGGER', melee: true, dmg: [24, 46], speed: [1.4, 4.2], cool: 0.24, blade: [0.08, 0.318], edge: 0.004, tip: 0.004, push: 0.7, sever: 2.9, pitch: 1.75, big: 2.4 },
   // guns: dmg per pellet, spread (rad), wait between shots (s), shots, reach (m), near: full damage up to here (m)
   pistol: { name: 'PISTOL', dmg: 27, pellets: 1, spread: 0.008, wait: 0.26, ammo: 6, reach: 60, near: 60, push: 0.8, muzzle: 0.27, kick: 0.2 },
   shotgun: { name: 'SHOTGUN', dmg: 13, pellets: 8, spread: 0.075, wait: 0.8, ammo: 4, reach: 30, near: 5, push: 3.2, muzzle: 0.42, kick: 0.42 },
@@ -82,6 +84,20 @@ const BUILD = {   // kind -> { metal: [parts], matte: [parts] }
     for (let i = 0; i < 9; i++) for (const s of [-1, 1]) matte.push(part(new THREE.TorusGeometry(0.0172, 0.0034, 4, 10).scale(1.12, 0.86, 1.5), 0x1c1a1e, 0, 0.049 - i * 0.0215, 0, Math.PI / 2 + s * 0.42));   // the binding, crossing over itself
     for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283 + 0.52; matte.push(part(new THREE.ConeGeometry(0.0072, 0.02, 5), BONE, Math.cos(a) * 0.0535, 0.0785, Math.sin(a) * 0.046, 0, -a, -Math.PI / 2)); }
     matte.push(part(cyl(0.0028, 0.0028, 0.05, 5), 0x9c1c20, 0.013, -0.172, 0.006, 0, 0, 0.35), part(cyl(0.0028, 0.0028, 0.045, 5), 0x9c1c20, 0.011, -0.17, -0.007, 0.3, 0, 0.2), part(cyl(0.0035, 0.009, 0.03, 6), 0x7c1418, 0.0225, -0.206, 0.006, 0, 0, 0.25), part(cyl(0.0035, 0.008, 0.026, 6), 0x7c1418, 0.0165, -0.202, -0.014, 0.25, 0, 0.15));
+    return { metal, matte };
+  },
+  dagger() {   // a broad fang of a blade, sharp on both sides, two claws for a guard, a cord grip, a little ape skull on the end
+    const rows = [], N = 9;
+    for (let i = 0; i <= N; i++) { const u = i / N, y = 0.078 + 0.21 * u, w = 0.021 * (1 - 0.72 * u ** 2.1) + 0.0035 * Math.sin(u * 3.14 * 2.2), m = 0.004 * Math.sin(u * 2.4); rows.push([y, m - w, m + w, 0.0062 - 0.0026 * u, 0.5]); }
+    rows.push([0.306, 0.0005, 0.0065, 0.0022, 0.5], [0.32, 0.003, 0.0045, 0.0006, 0.5]);
+    const metal = [blade(rows, STEEL, EDGE), part(bx(0.009, 0.15, 0.0142), DARK, 0.0022, 0.162, 0), part(cyl(0.0215, 0.0235, 0.018, 8).scale(1.5, 1, 0.8), BRASS, 0, 0.069, 0), part(cyl(0.0175, 0.0155, 0.012, 8), BRASS, 0, -0.058, 0)];
+    const matte = [part(cyl(0.0155, 0.0148, 0.12, 8), 0x2c2026, 0, 0.002, 0)];
+    for (let i = 0; i < 8; i++) matte.push(part(new THREE.TorusGeometry(0.0158, 0.0036, 4, 9), i % 2 ? 0x8c2a22 : 0x6e1e1a, 0, -0.045 + i * 0.0138, 0, Math.PI / 2 + 0.2));
+    for (const s of [-1, 1]) matte.push(part(cyl(0.0075, 0.0125, 0.034, 6), BONE, s * 0.041, 0.0745, 0, 0, 0, s * -1.25), part(new THREE.ConeGeometry(0.0078, 0.036, 6), BONE, s * 0.0615, 0.0925, 0, 0, 0, s * -0.35));
+    // the skull: its face forward, the way the edge goes
+    matte.push(part(new THREE.SphereGeometry(0.0225, 9, 7).scale(1, 0.95, 0.9), BONE, 0, -0.083, 0), part(bx(0.017, 0.016, 0.024), BONE, 0.0115, -0.097, 0));
+    for (const s of [-1, 1]) matte.push(part(new THREE.SphereGeometry(0.0063, 6, 5), 0x1a0c0c, 0.0185, -0.081, s * 0.0085), part(bx(0.0022, 0.0075, 0.002), 0x1a0c0c, 0.0198, -0.1, s * 0.004));
+    matte.push(part(bx(0.0022, 0.0075, 0.002), 0x1a0c0c, 0.0198, -0.1, 0));
     return { metal, matte };
   },
   molotov() {   // a squat bottle with fuel in it, a skull scrawled on its torn label, a rag stuffed in the neck

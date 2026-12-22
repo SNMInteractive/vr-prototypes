@@ -1,5 +1,5 @@
 // The playground's weapons (Shady, Dec 22: "add a katana a sword and guns and moltovs to the playground and arena"): a
-// rack beside where you start with a katana, a sword, an axe, a pistol, a shotgun and molotovs. Take one with the grip,
+// rack beside where you start with a katana, a sword, an axe, a dagger, a pistol, a shotgun and molotovs. Take one with the grip,
 // swing it, shoot it (trigger), throw it, let go to drop it. They work on the dummies and on each other: the dummies
 // through flesh.js, the players through gore/duel.js (100 health, back after a few seconds). What you take from the
 // rack is back there a few seconds later. Resetting the dummies (Y) clears the floor of weapons and puts out the fires.
@@ -16,7 +16,7 @@ const R = { x: -4.7, z0: -0.72, z1: 2.32, top: 0.4, deep: 0.46, high: 1.46 };   
 const LAY = Math.PI / 2;
 // where each hangs or stands: the middle of its grip, and how it is turned (x, y, z; its flat side to you)
 const SPOTS = [
-  ['katana', [0.1, 0.62, 2.02], [0, LAY, 0]], ['sword', [0.1, 0.62, 1.6], [0, LAY, 0]], ['axe', [0.1, 0.56, 1.16], [0, LAY, 0]],
+  ['katana', [0.1, 0.62, 2.02], [0, LAY, 0]], ['sword', [0.1, 0.62, 1.6], [0, LAY, 0]], ['axe', [0.1, 0.56, 1.16], [0, LAY, 0]], ['dagger', [0.1, 0.6, 0.86], [0, LAY, 0]],
   ['pistol', [0.1, 1.08, 0.52], [0, 0, 0]], ['shotgun', [0.1, 0.72, 0.58], [0, 0, 0]],
   ['molotov', [0.25, 0.48, 0.06], [0, 1.2, 0]], ['molotov', [0.25, 0.48, -0.2], [0, 1.9, 0]], ['molotov', [0.25, 0.48, -0.46], [0, 1.5, 0]],
 ];
@@ -38,7 +38,7 @@ export function buildRack(world, colliders, look, TEX) {
   box(-0.075, high, z0, 0.02, high + 0.05, z1, iron, true);
   const hook = (y, z, out = 0.1, w = 0.03) => { box(0, y - 0.014, z - w / 2, out + 0.03, y + 0.014, z + w / 2, iron); box(out + 0.012, y + 0.014, z - w / 2, out + 0.03, y + 0.04, z + w / 2, iron); };
   // blades: a rest under the guard on both sides, a keeper round the blade; guns: two hooks under the barrel and grip
-  for (const [z, y, gap] of [[2.02, 0.68, 0.06], [1.6, 0.665, 0.075], [1.16, 0.97, 0.05]]) for (const s of [-1, 1]) hook(y - 0.03, z + s * gap, 0.1, 0.024);
+  for (const [z, y, gap] of [[2.02, 0.68, 0.06], [1.6, 0.665, 0.075], [1.16, 0.97, 0.05], [0.86, 0.655, 0.036]]) for (const s of [-1, 1]) hook(y - 0.03, z + s * gap, 0.1, 0.024);
   for (const [z, y] of [[2.02, 1.25], [1.6, 1.12]]) box(0, y - 0.012, z - 0.06, 0.06, y + 0.012, z + 0.06, iron);
   hook(1.113, 0.36, 0.09); hook(0.755, 0.28, 0.09); hook(0.735, 0.68, 0.09);
   box(0.12, top, -0.64, 0.38, top + 0.035, -0.6, iron); box(0.12, top, 0.2, 0.38, top + 0.035, 0.24, iron); box(0.38, top, -0.64, 0.405, top + 0.06, 0.24, iron);   // a lip round the bottles

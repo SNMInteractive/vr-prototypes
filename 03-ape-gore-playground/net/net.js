@@ -19,7 +19,7 @@ import { createTerminal } from './terminal.js';
 import { bracket, nlerpQ } from './smooth.js';
 
 const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app (free plan: 20 players online at once)
-const APP_VERSION = 'ape-playground-3';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps)
+const APP_VERSION = 'ape-playground-4';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20 };
@@ -68,7 +68,7 @@ export async function startNet(G) {
   const remotes = createRemoteApes(G);
   let client = null, LBC = null, Photon = null;
   let pubIndex = 1, wantCode = null, retry = 0, retryTimer = null;
-  let ripLog = [];                    // [dummyId, partA, partB, 1 if a weapon cut it] since the last reset: replayed by late joiners
+  let ripLog = [];                    // [dummyId, partA, partB, 1 if a weapon cut it], or a cut anywhere (4th: 3, gore/cut.js) since the last reset: replayed by late joiners
   let goreLog = [];                   // and after them: half torn bodies, organs taken out, opened bellies, the dead (gore/)
   const owned = new Map();            // bodies this client moves for everyone: body -> last time held (s)
   let sendTimer = 0, now = 0;
@@ -215,7 +215,9 @@ export async function startNet(G) {
   const findBody = (d, part) => G.bodies.find((b) => (b.organ ? b.organ.id === d && b.organ.name === part : b.ape?.id === d && b.pieces?.some((p) => p.name === part)));
   const keyOf = (b) => (b.organ ? [b.organ.id, b.organ.name] : [b.ape.id, b.pieces[0].name]);
   const heldHere = (b) => G.hands.some((h) => h.held === b);
-  function applyRip([d, a, bName, cut], quiet) {
+  function applyRip(r, quiet) {
+    if (r[3] === 3) return !!G.cutting.run(G.cutting.unpack(r), { remote: true, quiet });
+    const [d, a, bName, cut] = r;
     const b = findBody(d, a);
     if (!b) return false;
     const pA = b.pieces.find((p) => p.name === a), pB = b.pieces.find((p) => p.name === bName);
@@ -236,6 +238,7 @@ export async function startNet(G) {
   const linksOf = (e) => decode7(e, 10);
   const ragPose = (b) => (b.rag ? encode7(G.ragNetPose(b)) : []);
   NET.onRip = (d, a, b, cut = 0) => { const r = cut ? [d, a, b, 1] : [d, a, b]; ripLog.push(r); send(EV.RIP, r); };
+  NET.onCut = (r) => { ripLog.push(r); send(EV.RIP, r); };   // a blade through a part, anywhere (gore/cut.js)
   // a bone stabbed in or pulled out, or a part left stuck in a body (index.html stepStabs / netStab)
   NET.onStab = (msg) => send(EV.STAB, { ...msg, t: clock() });
   // a body you move without holding it (a body your stuck bone drags): your updates move it for everyone

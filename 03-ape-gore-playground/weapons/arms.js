@@ -79,6 +79,11 @@ export function createArms(G, W, sound, X) {
   const STEP = 1 / 90, LIE_R = 0.05, _n = new THREE.Vector3();
   function stepItem(it, dt) {
     it.t += dt;
+    if (it.in) {   // left in a body
+      if (X.flesh?.lodged(it.in, it.mesh)) { it.p.copy(it.mesh.position); it.t = 0; it.rest = false; it.late = 0; return; }
+      if ((it.late = (it.late ?? 0) + dt) < (it.wait ?? 0)) return;
+      it.in = null; it.v.set(0, 0, 0);
+    }
     if (it.rest) return;
     it.acc = Math.min(0.5, it.acc + dt);
     while (it.acc >= STEP && !it.rest) {
@@ -142,7 +147,7 @@ export function createArms(G, W, sound, X) {
     placeInHand(H);
     G.pulse(h, 0.6, 60);
     sound('pick', h.pos, 0.8, 1, 1.5);
-    if (kind === 'katana') sound('shing', h.pos, 0.6, 1, 1.5);
+    if (kind === 'katana' || kind === 'dagger') sound('shing', h.pos, 0.6, kind === 'dagger' ? 1.5 : 1, 1.5);
     if (kind === 'molotov') sound('light', h.pos, 0.8, 1, 1.5);   // the rag catches as you take it
     if (kind === 'fruit') say('THE BONE FRUIT', 'HOLD IT TO YOUR MOUTH TO EAT IT', 4, '#ff8a70');
     return H;
@@ -150,6 +155,7 @@ export function createArms(G, W, sound, X) {
   function placeInHand(H) {
     W.gripPos(H.kind, H.mesh.position);
     W.gripQuat(H.kind, H.mesh.quaternion, H.tilt + H.kick, H.side);
+    if (H.ease) { const k = THREE.MathUtils.smoothstep(H.ease.t, 0, 0.4); H.mesh.position.lerp(H.ease.p, 1 - k); H.mesh.quaternion.slerp(H.ease.q, 1 - k); if (k >= 1) H.ease = null; }
   }
   function takeAway(S) {   // out of your hand and gone
     const H = hands[S];
@@ -168,11 +174,12 @@ export function createArms(G, W, sound, X) {
     _v2.copy(vel ?? _v2.set(0, 0, 0)).multiplyScalar(th).clampLength(0, 9 * th);
     if (!clear(G.camera.getWorldPosition(_eye), _v)) _v.copy(_eye).setY(_eye.y - 0.2);   // never through a wall
     H.mesh.getWorldQuaternion(_q);
-    const yaw = r2(new THREE.Euler().setFromQuaternion(_q, 'YXZ').y), id = H.id ?? myNr() * 1000 + (uid++ % 1000), p = arr(_v), v = arr(_v2);
+    const yaw = r2(new THREE.Euler().setFromQuaternion(_q, 'YXZ').y), id = H.id ?? myNr() * 1000 + (uid++ % 1000), p = arr(_v), v = arr(_v2), b = X.flesh?.leave(H) ?? undefined;
     takeAway(S);
     const it = addItem(id, H.kind, H.ammo, p, v, yaw);
+    if (b) { it.in = b; X.flesh.lodged(b, it.mesh); }
     if (H.kind === 'molotov') { it.live = true; thrown(it); }
-    send({ k: 'dw', i: id, w: KINDS.indexOf(H.kind), n: H.ammo, p, v, y: yaw });
+    send({ k: 'dw', i: id, w: KINDS.indexOf(H.kind), n: H.ammo, p, v, y: yaw, b });
   }
   const thrown = (it) => { if (it.v.length() > 2) it.spin = 9; };   // (a bottle turns over as it flies)
   const dropBoth = () => { drop('L'); drop('R'); };
@@ -192,9 +199,16 @@ export function createArms(G, W, sound, X) {
       hold(h, best.pad.kind, SPEC[best.pad.kind].ammo ?? 0, `p${best.i}`);
       send({ k: 'take', a: X.place(), p: best.i });
     } else {
-      const { id, kind, ammo } = best.it;
+      const { id, kind, ammo, mesh, in: body } = best.it;
+      const p = mesh.position.clone(), q = mesh.quaternion.clone();
       removeItem(id);
-      hold(h, kind, ammo, `i${id}`, id);
+      const H = hold(h, kind, ammo, `i${id}`, id);
+      if (body) {   // it comes along with what it is in, turning into your fist
+        h.grip.updateWorldMatrix(true, false);
+        H.ease = { t: 0, p: h.grip.worldToLocal(p), q: h.grip.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q) };
+        placeInHand(H);
+        X.flesh?.retake(H, body);
+      }
       send({ k: 'take', i: id });
     }
     return true;
@@ -378,6 +392,7 @@ export function createArms(G, W, sound, X) {
     // how fast the outer blade moves against your own body: running into someone doesn't cut, swinging does
     _rel.lerpVectors(_ba, _bb, 0.7).sub(G.camera.getWorldPosition(_eye));
     if (!H.prev) { H.prev = { a: _ba.clone(), b: _bb.clone(), rel: _rel.clone(), sp: 0 }; return; }
+    if (_bb.distanceTo(H.prev.b) > 28 * Math.max(dt, 1e-3) && !H.flesh?.in) { H.prev.a.copy(_ba); H.prev.b.copy(_bb); H.prev.rel.copy(_rel); H.prev.sp = 0; return; }   // no arm is that quick: the headset lost your hand and found it again
     _sw.subVectors(_rel, H.prev.rel).divideScalar(Math.max(dt, 1e-3));
     const v = Math.min(12, _sw.length());
     H.prev.sp += (v - H.prev.sp) * Math.min(1, dt * 40);
@@ -431,6 +446,7 @@ export function createArms(G, W, sound, X) {
       if (H.kick > 0) H.kick = Math.max(0, H.kick - dt * (0.4 + H.kick * 7));
       placeInHand(H);
       if (X.use?.(H)) continue;
+      if (H.ease) { H.ease.t += dt; placeInHand(H); }
       if (SPEC[H.kind].melee) { stepBlade(H, dt); continue; }
       if (H.kind === 'molotov') { X.fire.flame(rag(H.mesh), 0.11, S === 'L' ? 1 : 2); continue; }
       const v = H.h.source.gamepad?.buttons?.[0]?.value ?? 0;
@@ -465,14 +481,14 @@ export function createArms(G, W, sound, X) {
   const code = () => KINDS.indexOf(hands.L?.kind ?? '') + 16 * KINDS.indexOf(hands.R?.kind ?? '');
 
   // ---------- messages ----------
-  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0), items: [...items.values()].filter((it) => !it.broke).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p)]) });
+  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0), items: [...items.values()].filter((it) => !it.broke).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p), it.in ?? 0]) });
   function setList(d) {   // you came in while they were at it: what lies where
     (d.pads ?? []).forEach(([i, t]) => { const p = X.pads()[i]; if (p) p.t = t; });
-    for (const [id, w, n, p] of d.items ?? []) if (W.has(KINDS[w])) addItem(id, KINDS[w], n, p, [0, 0, 0]);
+    for (const [id, w, n, p, b] of d.items ?? []) if (W.has(KINDS[w])) { const it = addItem(id, KINDS[w], n, p, [0, 0, 0]); if (b) { it.in = b; it.wait = 6; } }   // (its body may still be on the way)
   }
   function onMessage(d, from) {   // true: it was one of these
     if (d.k === 'take') onTake(d, from);
-    else if (d.k === 'dw') { if (W.has(KINDS[d.w])) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; if (it.kind === 'molotov') thrown(it); } }
+    else if (d.k === 'dw') { if (W.has(KINDS[d.w])) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; if (d.b) { it.in = d.b; it.wait = 1.5; X.flesh?.lodged(d.b, it.mesh); } if (it.kind === 'molotov') thrown(it); } }
     else if (d.k === 'sh') onShot(d, from);
     else if (d.k === 'hit') onMelee(d, from);
     else if (d.k === 'bm') { removeItem(d.i); X.fire.burst(new THREE.Vector3().fromArray(d.p), new THREE.Vector3().fromArray(d.n), d.s, from); }
