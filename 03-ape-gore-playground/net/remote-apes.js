@@ -213,6 +213,7 @@ export function createRemoteApes(G) {
     const h = scaled(d.h, 1e4);
     h[0] *= 10; h[1] *= 10; h[2] *= 10;   // positions came in mm
     p.cos = d.cos | 0;   // what their ape wears (cosmetics.js bits)
+    p.aw = d.aw | 0;     // what they hold in the Arena, and whether they can be hit (arena/game.js)
     p.sc = d.sc | 0;     // the Bonegrin scanner in their hand (baboon/scanner.js)
     p.snaps.push({ t, h, k: scaled(d.k, 1e4), km: d.km ?? 0, c: scaled(d.c || [], 100), j: (d.j || 0) / 100, w: scaled(d.w, 1000), wq: scaled(d.wq, 1e4), f: d.f || 0, fd: d.fd ? scaled(d.fd, 100) : null });
     if (p.snaps.length > 40) p.snaps.shift();

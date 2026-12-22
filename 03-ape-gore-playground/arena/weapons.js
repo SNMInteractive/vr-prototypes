@@ -1,0 +1,235 @@
+// The Arena's weapons and the bone fruit: what they look like, how they sit in your fist, what they do.
+//   sword, axe: swing them; the faster the edge moves, the deeper it cuts
+//   pistol, shotgun: trigger to fire; the plate on the back shows the shots left; empty, it only clicks
+// Models are made here from simple shapes in the game's chunky style (no files). In a model's own frame the
+// guns point down -z with their top up +y, the blades stand up +y with the cutting edge toward +x, and the
+// origin is the middle of the fist.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit'];   // (their numbers go over the net)
+export const SPEC = {
+  // melee: dmg [slow, fast] at speeds [slow, fast] (m/s of the blade), cool: s before the same ape can be hit again
+  sword: { name: 'SWORD', melee: true, dmg: [30, 58], speed: [1.9, 5.5], cool: 0.4, blade: [0.1, 0.68], push: 1.2 },
+  axe: { name: 'AXE', melee: true, dmg: [44, 85], speed: [2.4, 6.0], cool: 0.6, blade: [0.36, 0.58], push: 2.2 },
+  // guns: dmg per pellet, spread (rad), wait between shots (s), shots, reach (m), near: full damage up to here (m)
+  pistol: { name: 'PISTOL', dmg: 27, pellets: 1, spread: 0.008, wait: 0.26, ammo: 6, reach: 60, near: 60, push: 0.8, muzzle: 0.27, kick: 0.2 },
+  shotgun: { name: 'SHOTGUN', dmg: 13, pellets: 8, spread: 0.075, wait: 0.8, ammo: 4, reach: 30, near: 5, push: 3.2, muzzle: 0.42, kick: 0.42 },
+  fruit: { name: 'BONE FRUIT' },
+};
+
+// ---------- models ----------
+function part(geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1)));
+  const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  g.deleteAttribute('uv');
+  g.computeVertexNormals();
+  return g;
+}
+// a blade: cross-sections going up, each [y, x of the back, x of the edge, half thickness]; sharp along the edge
+function blade(rows, color, edgeColor) {
+  const pos = [], col = [], c = new THREE.Color(color), e = new THREE.Color(edgeColor);
+  const ring = ([y, b, f, t]) => { const m = b + (f - b) * 0.62; return [[b, y, t * 0.7], [m, y, t], [f, y, 0], [m, y, -t], [b, y, -t * 0.7]]; };
+  const tri = (p, q, r, k) => { for (const v of [p, q, r]) { pos.push(...v); col.push(...(k ? e : c).toArray()); } };
+  for (let i = 0; i < rows.length - 1; i++) {
+    const A = ring(rows[i]), Z = ring(rows[i + 1]);
+    for (let j = 0; j < 5; j++) { const k = (j + 1) % 5, edge = j === 1 || j === 2; tri(A[j], A[k], Z[j], edge); tri(A[k], Z[k], Z[j], edge); }
+  }
+  for (const [r, s] of [[ring(rows[0]), 1], [ring(rows[rows.length - 1]), -1]]) for (let j = 1; j < 4; j++) s > 0 ? tri(r[0], r[j + 1], r[j], false) : tri(r[0], r[j], r[j + 1], false);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+const cyl = (r0, r1, h, n = 10) => new THREE.CylinderGeometry(r0, r1, h, n);
+const bx = (x, y, z) => new THREE.BoxGeometry(x, y, z);
+function extruded(points, depth, bevel = 0.004) {   // an outline (x, y) given a thickness along z, middle at 0
+  const s = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
+  return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 1, curveSegments: 4 }).translate(0, 0, -depth / 2);
+}
+const STEEL = 0xb8bcc0, EDGE = 0xeef2f4, DARK = 0x3a3c42, BRASS = 0xc8923a, BONE = 0xe6dabc, WOOD = 0x7a4a28, WOOD2 = 0x4e2c18, LEATHER = 0x5a2a1c;
+
+const BUILD = {   // kind -> { metal: [parts], matte: [parts] }
+  sword() {   // a broad cleaving blade with a clipped point and a notch, a bone guard, a leather grip
+    const metal = [blade([[0.085, -0.028, 0.03, 0.009], [0.2, -0.03, 0.036, 0.009], [0.36, -0.033, 0.045, 0.008], [0.5, -0.036, 0.055, 0.007], [0.6, -0.03, 0.052, 0.006], [0.68, 0.008, 0.026, 0.003]], STEEL, EDGE),
+      part(bx(0.012, 0.36, 0.0215), DARK, -0.004, 0.28, 0), part(new THREE.TorusGeometry(0.02, 0.006, 5, 10), BRASS, 0, 0.066, 0, Math.PI / 2), part(new THREE.SphereGeometry(0.024, 8, 6), BRASS, 0, -0.088, 0)];
+    const matte = [part(cyl(0.0165, 0.018, 0.14, 8), LEATHER, 0, -0.005, 0)];
+    for (let i = 0; i < 6; i++) matte.push(part(new THREE.TorusGeometry(0.0178, 0.0035, 4, 9), WOOD2, 0, -0.06 + i * 0.022, 0, Math.PI / 2 + 0.25));
+    for (const s of [-1, 1]) matte.push(part(cyl(0.012, 0.017, 0.085, 7), BONE, s * 0.045, 0.077, 0, 0, 0, s * 1.35), part(new THREE.SphereGeometry(0.0175, 7, 6), BONE, s * 0.088, 0.097, 0.007), part(new THREE.SphereGeometry(0.0175, 7, 6), BONE, s * 0.09, 0.083, -0.007));
+    return { metal, matte };
+  },
+  axe() {   // a bearded axe on a crooked haft, a bone spike at its back
+    const metal = [];
+    const outline = [[0.02, 0.41], [0.055, 0.405], [0.12, 0.35], [0.165, 0.335], [0.185, 0.41], [0.19, 0.47], [0.178, 0.55], [0.15, 0.61], [0.1, 0.545], [0.05, 0.515], [0.02, 0.515]];
+    const g = extruded(outline, 0.03, 0), p = g.attributes.position;   // thins to nothing at the cutting edge
+    for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) * THREE.MathUtils.clamp(1.08 - p.getX(i) / 0.18, 0.03, 1));
+    const h = part(g, STEEL), q = h.attributes.position, c = h.attributes.color;
+    for (let i = 0; i < q.count; i++) if (q.getX(i) > 0.145) c.setXYZ(i, 0.85, 0.88, 0.9);
+    metal.push(h, part(bx(0.052, 0.125, 0.05), DARK, 0, 0.462, 0), part(cyl(0.022, 0.024, 0.03, 8), DARK, 0, -0.105, 0));
+    const matte = [part(cyl(0.0165, 0.018, 0.34, 8), WOOD, 0, 0.07, 0), part(cyl(0.017, 0.0165, 0.32, 8), WOOD, 0, 0.39, 0), part(cyl(0.004, 0.02, 0.12, 6), BONE, -0.075, 0.47, 0, 0, 0, Math.PI / 2 + 0.15)];
+    for (let i = 0; i < 5; i++) matte.push(part(new THREE.TorusGeometry(0.019, 0.005, 4, 9), LEATHER, 0, -0.05 + i * 0.024, 0, Math.PI / 2 + 0.2));
+    for (let i = 0; i < 3; i++) matte.push(part(new THREE.TorusGeometry(0.021, 0.005, 4, 9), BONE, 0, 0.36 + i * 0.012, 0, Math.PI / 2 - 0.3 + i * 0.3));
+    return { metal, matte };
+  },
+  pistol() {   // a fat six-shot revolver: octagon barrel, fluted drum, bone grip
+    const metal = [part(cyl(0.017, 0.019, 0.19, 8), DARK, 0, 0.068, -0.165, Math.PI / 2, Math.PI / 8, 0), part(bx(0.012, 0.018, 0.17), STEEL, 0, 0.088, -0.165), part(bx(0.02, 0.022, 0.16), STEEL, 0, 0.04, -0.15), part(cyl(0.0105, 0.0105, 0.002, 10), 0x08080a, 0, 0.068, -0.2612, Math.PI / 2),
+      part(cyl(0.033, 0.033, 0.068, 12), STEEL, 0, 0.056, -0.028, Math.PI / 2), part(cyl(0.02, 0.029, 0.012, 12), DARK, 0, 0.056, -0.068, -Math.PI / 2), part(bx(0.024, 0.014, 0.13), DARK, 0, 0.0955, -0.03), part(bx(0.026, 0.07, 0.036), DARK, 0, 0.06, 0.03), part(bx(0.024, 0.02, 0.1), DARK, 0, 0.016, -0.025),
+      part(bx(0.012, 0.035, 0.014), STEEL, 0, 0.11, 0.045, -0.5), part(new THREE.TorusGeometry(0.02, 0.004, 5, 10, Math.PI), BRASS, 0, 0.006, -0.036, 0, Math.PI / 2, Math.PI), part(bx(0.006, 0.02, 0.006), BRASS, 0, 0.0, -0.03, 0.3), part(bx(0.006, 0.016, 0.014), BRASS, 0, 0.103, -0.245)];
+    for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283 + 0.52; metal.push(part(cyl(0.0085, 0.0085, 0.05, 6), DARK, Math.cos(a) * 0.0335, 0.056 + Math.sin(a) * 0.0335, -0.036, Math.PI / 2)); }
+    const matte = [part(extruded([[-0.008, 0.03], [0.028, 0.03], [0.034, 0.0], [0.046, -0.06], [0.058, -0.082], [0.05, -0.094], [0.014, -0.094], [0.004, -0.06], [-0.006, -0.01]], 0.026, 0.006), BONE, 0, 0, 0, 0, -Math.PI / 2, 0)];
+    return { metal, matte };
+  },
+  shotgun() {   // a sawn-off double barrel: iron tubes strapped to a dark wood stock
+    const metal = [];
+    for (const s of [-1, 1]) metal.push(part(cyl(0.0205, 0.022, 0.36, 10), DARK, s * 0.0205, 0.07, -0.23, Math.PI / 2), part(cyl(0.015, 0.015, 0.002, 10), 0x08080a, s * 0.0205, 0.07, -0.4112, Math.PI / 2), part(cyl(0.024, 0.024, 0.02, 10), STEEL, s * 0.0205, 0.07, -0.395, Math.PI / 2), part(bx(0.01, 0.034, 0.014), STEEL, s * 0.016, 0.106, 0.03, -0.6));
+    metal.push(part(bx(0.07, 0.064, 0.1), STEEL, 0, 0.056, 0), part(bx(0.012, 0.008, 0.36), STEEL, 0, 0.094, -0.23), part(new THREE.SphereGeometry(0.007, 6, 5), BRASS, 0, 0.102, -0.395), part(new THREE.TorusGeometry(0.024, 0.0045, 5, 10, Math.PI), BRASS, 0, 0.026, -0.03, 0, Math.PI / 2, Math.PI), part(bx(0.006, 0.022, 0.006), BRASS, 0, 0.016, -0.026, 0.3));
+    for (const z of [-0.2, -0.32]) metal.push(part(bx(0.092, 0.05, 0.016), BRASS, 0, 0.066, z));
+    const matte = [part(bx(0.074, 0.034, 0.17), WOOD, 0, 0.036, -0.19), part(bx(0.06, 0.018, 0.15), WOOD2, 0, 0.014, -0.19),
+      part(extruded([[-0.03, 0.05], [0.05, 0.05], [0.052, 0.02], [0.062, -0.05], [0.088, -0.092], [0.07, -0.11], [0.03, -0.1], [0.014, -0.05], [-0.004, 0.0], [-0.03, 0.014]], 0.03, 0.006), WOOD, 0, 0, 0, 0, -Math.PI / 2, 0)];
+    for (let i = 0; i < 4; i++) matte.push(part(new THREE.TorusGeometry(0.031, 0.005, 4, 9).scale(0.78, 1, 1), LEATHER, 0, -0.03 - i * 0.013, 0.028 + i * 0.006, Math.PI / 2 + 0.3));
+    return { metal, matte };
+  },
+  fruit() {   // a pale fruit with a skull's face, split and raw inside, on a thorny stem with two leaves
+    const body = new THREE.SphereGeometry(0.075, 16, 12), p = body.attributes.position;
+    for (let i = 0; i < p.count; i++) { const y = p.getY(i) / 0.075, k = y < -0.1 ? 0.72 + 0.1 * Math.cos(y * 3) : 1; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k * 0.95); p.setY(i, p.getY(i) * 1.12); }
+    const matte = [part(body, 0xf0dcc0), part(new THREE.SphereGeometry(0.022, 10, 8).scale(1, 1, 0.75), 0x5a060a, 0.027, 0.012, 0.053), part(new THREE.SphereGeometry(0.022, 10, 8).scale(1, 1, 0.75), 0x5a060a, -0.027, 0.012, 0.053), part(new THREE.ConeGeometry(0.01, 0.022, 3), 0x8a0c10, 0, -0.018, 0.063)];
+    for (let i = -2; i <= 2; i++) matte.push(part(bx(0.0045, 0.022, 0.008), 0x8a0c10, i * 0.0115, -0.05, 0.05 - Math.abs(i) * 0.003, -0.35));
+    matte.push(part(cyl(0.006, 0.011, 0.055, 6), 0x4a2a18, 0.004, 0.105, 0, 0, 0, -0.2));
+    for (const s of [-1, 1]) matte.push(part(extruded([[0, 0], [0.03, 0.018], [0.07, 0.012], [0.095, -0.012], [0.055, -0.016], [0.02, -0.012]], 0.003, 0), 0x9a1c20, 0.004, 0.105, 0, 0.35, s > 0 ? 0.5 : 2.7, 0.15));
+    return { metal: [], matte };
+  },
+};
+
+export function createWeapons(G) {
+  // two materials for all of them: worn metal that catches the light, and wood / bone / leather
+  const metalMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.38, envMap: G.envMap ?? null, envMapIntensity: 1.6 });
+  const matteMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const fruitMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x7a1408 });
+  const geo = {};
+  for (const k of KINDS) if (k) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte) }; }
+  function make(kind) {
+    const g = new THREE.Group();
+    g.name = `Arena_${kind}`;
+    if (geo[kind].metal) g.add(new THREE.Mesh(geo[kind].metal, metalMat));
+    g.add(new THREE.Mesh(geo[kind].matte, kind === 'fruit' ? fruitMat : matteMat));
+    g.userData.kind = kind;
+    return g;
+  }
+
+  // ---------- in the fist (WebXR grip space: -Z up out of the fist past the thumb, +Y back along the forearm, fingers forward -Y) ----------
+  const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
+  const BLADE_TILT = 0.3, FRUIT_Q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0)));
+  const GUN_TILT = 0.55;   // rad the barrel rises from straight ahead of the knuckles, when the pointing ray isn't known
+  // how a weapon is turned in the grip's frame; guns: the barrel's rise and its turn to the side (rad)
+  function gripQuat(kind, out, tilt = GUN_TILT, side = 0) {
+    if (kind === 'fruit') return out.copy(FRUIT_Q);
+    if (SPEC[kind].melee) {   // blade up out of the fist leaning forward, its edge forward
+      const s = Math.sin(BLADE_TILT), c = Math.cos(BLADE_TILT);
+      _m.makeBasis(_x.set(0, -c, s), _y.set(0, -s, -c), _z.set(1, 0, 0));
+    } else {
+      const s = Math.sin(tilt), c = Math.cos(tilt), a = Math.sin(side), b = Math.cos(side);
+      _z.set(-a, b * c, b * s);                    // away from where the barrel points
+      _x.crossVectors(_y.set(0, s, -c), _z);
+      _m.makeBasis(_x, _y, _z);
+    }
+    return out.setFromRotationMatrix(_m);
+  }
+  const gripPos = (kind, out) => (kind === 'fruit' ? out.set(0, -0.05, -0.035) : out.set(0, 0, 0.005));
+  // the rise and turn that lay a gun along this controller's ray, so it shoots where you point
+  function rayTilt(h) {
+    const plain = { tilt: GUN_TILT, side: 0 };
+    if (!h.ctrl || !h.source) return plain;
+    h.grip.updateMatrixWorld(); h.ctrl.updateMatrixWorld();
+    _m.copy(h.grip.matrixWorld).invert().multiply(h.ctrl.matrixWorld);
+    _v.set(0, 0, -1).transformDirection(_m);
+    const a = Math.atan2(-_v.z, -_v.y), cl = THREE.MathUtils.clamp;
+    return Number.isFinite(a) && Math.hypot(_v.y, _v.z) > 0.5 ? { tilt: cl(a, 0.1, 1.2), side: cl(Math.asin(cl(_v.x, -1, 1)), -0.35, 0.35) } : plain;
+  }
+
+  // ---------- the shots left, on a small plate at the back of your gun ----------
+  function makePlate() {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.036, 0.036), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    m.userData.draw = (n) => {
+      const x = c.getContext('2d');
+      x.fillStyle = '#120a08'; x.fillRect(0, 0, 64, 64); x.strokeStyle = n ? '#ffb040' : '#ff3a20'; x.lineWidth = 6; x.strokeRect(3, 3, 58, 58);
+      x.fillStyle = n ? '#ffe0a0' : '#ff3a20'; x.font = 'bold 46px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(n), 32, 35);
+      tex.needsUpdate = true;
+    };
+    return m;
+  }
+
+  // ---------- what flies about: tracers, sparks, shells and muzzle flashes, two draw calls in all ----------
+  const root = new THREE.Group();
+  root.name = 'ArenaFx';
+  const N = 96, bits = [];
+  const bitsI = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+  bitsI.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 3).fill(1), 3);
+  const flashTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); x.translate(64, 64);
+    const g = x.createRadialGradient(0, 0, 2, 0, 0, 62); g.addColorStop(0, '#fffbe0'); g.addColorStop(0.3, '#ffc24a'); g.addColorStop(1, 'rgba(255,90,10,0)'); x.fillStyle = g;
+    for (let i = 0; i < 7; i++) { x.rotate(6.283 / 7); x.beginPath(); x.moveTo(-9, 0); x.lineTo(0, -62 + (i % 2) * 20); x.lineTo(9, 0); x.fill(); } x.beginPath(); x.arc(0, 0, 24, 0, 7); x.fill();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const NF = 8, flashes = [];
+  const flashI = new THREE.InstancedMesh(mergeGeometries([new THREE.PlaneGeometry(1, 1), new THREE.PlaneGeometry(1.5, 0.8).rotateX(Math.PI / 2).translate(0, 0, -0.45).rotateZ(0.4), new THREE.PlaneGeometry(1.5, 0.8).rotateX(Math.PI / 2).translate(0, 0, -0.45).rotateZ(1.97)].map((g) => g)), new THREE.MeshBasicMaterial({ map: flashTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false }), NF);
+  for (const m of [bitsI, flashI]) { m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0; root.add(m); }
+  const _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _c = new THREE.Color(), _d = new THREE.Vector3(), FWD = new THREE.Vector3(0, 0, -1);
+  const add = (b) => { if (bits.length >= N) bits.shift(); bits.push(b); };
+  function tracer(a, b) {
+    const len = a.distanceTo(b);
+    if (len < 0.05) return;
+    add({ kind: 't', a: a.clone(), dir: b.clone().sub(a).divideScalar(len), len, t: 0, life: Math.min(0.16, 0.04 + len / 160) });
+  }
+  function spray(p, n, color, k, speed = 2.6) {   // k: along this normal
+    for (let i = 0; i < k; i++) add({ kind: 'p', p: p.clone(), v: new THREE.Vector3().randomDirection().multiplyScalar(0.7).add(n).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.8)), s: 0.008 + Math.random() * 0.012, color, t: 0, life: 0.25 + Math.random() * 0.35 });
+  }
+  function shell(p, dir) { add({ kind: 'p', p: p.clone(), v: dir.clone().multiplyScalar(1.4).setY(1.7 + Math.random() * 0.5), s: 0.017, color: 0xc88a30, t: 0, life: 0.8 }); }
+  function flash(p, dir, size) { if (flashes.length >= NF) flashes.shift(); flashes.push({ p: p.clone(), q: new THREE.Quaternion().setFromUnitVectors(FWD, dir), s: size, t: 0 }); }
+  function step(dt) {
+    let n = 0;
+    for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; if (b.t > b.life) bits.splice(i, 1); }
+    for (const b of bits) {
+      const k = b.t / b.life;
+      if (b.kind === 't') {   // a streak that runs down the line
+        const L = Math.min(b.len, 5), at = Math.max(L / 2, Math.min(b.len - L / 2, k * b.len));
+        _m.compose(_v.copy(b.a).addScaledVector(b.dir, at), _q.setFromUnitVectors(FWD, b.dir), _s.set(0.011 * (1 - k * 0.7), 0.011 * (1 - k * 0.7), L));
+        bitsI.setColorAt(n, _c.setHex(0xffd890));
+      } else {
+        b.v.y -= 9.8 * dt; b.p.addScaledVector(b.v, dt);
+        _m.compose(b.p, _q.setFromAxisAngle(_d.set(0.6, 0.64, 0.48), b.t * 18), _s.setScalar(b.s * (1 - k * 0.6)));
+        bitsI.setColorAt(n, _c.setHex(b.color));
+      }
+      bitsI.setMatrixAt(n++, _m);
+    }
+    bitsI.count = n; bitsI.instanceMatrix.needsUpdate = true; bitsI.instanceColor.needsUpdate = true;
+    n = 0;
+    for (let i = flashes.length - 1; i >= 0; i--) { flashes[i].t += dt; if (flashes[i].t > 0.07) flashes.splice(i, 1); }
+    for (const f of flashes) flashI.setMatrixAt(n++, _m.compose(f.p, f.q, _s.setScalar(f.s * (1 - f.t / 0.07 * 0.6))));
+    flashI.count = n; flashI.instanceMatrix.needsUpdate = true;
+  }
+  return { make, gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, mats: [metalMat, matteMat, fruitMat] };
+}
+
+// ---------- sounds: tones and thumps (Shady: no windy, hissing sounds) ----------
+export function weaponSounds(buf, SND) {
+  const TAU = Math.PI * 2;
+  const bang = (len, f, crack, body, tail) => buf(len, (t, n, lp, lp2) => (n * Math.exp(-t * 190) * crack + lp2 * 2.2 * Math.exp(-t * 48) * crack + Math.sin(TAU * (f * t - f * 1.1 * t * t)) * Math.exp(-t * body) * 1.1 + Math.sin(TAU * f * 2.7 * t) * Math.exp(-t * body * 2.4) * 0.5 + lp * 3 * Math.exp(-t * tail) * 0.5) * Math.min(1, t * 3000), 0.95);
+  SND.pistol = [bang(0.4, 120, 0.9, 17, 14), bang(0.4, 128, 0.85, 18, 15)];
+  SND.shotgun = [bang(0.7, 74, 1, 9, 8), bang(0.7, 70, 1, 8.5, 8)];
+  SND.dry = buf(0.07, (t) => (Math.sin(TAU * 1900 * t) * Math.exp(-t * 160) + Math.sin(TAU * 720 * t) * Math.exp(-t * 90) * 0.6) * 0.5);
+  SND.pick = buf(0.2, (t) => { const u = t - 0.07; return (Math.sin(TAU * 620 * t) * Math.exp(-t * 60) + (u > 0 ? Math.sin(TAU * 1150 * u) * Math.exp(-u * 55) : 0)) * 0.45; });
+  SND.swing = buf(0.2, (t) => { const u = t / 0.2; return Math.sin(Math.PI * u) ** 2 * Math.sin(TAU * (150 * t + 420 * t * t)) * 0.5; });   // a low tone rising: the blade's weight, not air
+  SND.clang = buf(0.6, (t) => (Math.sin(TAU * 1270 * t) * 0.5 + Math.sin(TAU * 1913 * t) * 0.35 + Math.sin(TAU * 2740 * t) * 0.25) * Math.exp(-t * 11) * Math.min(1, t * 2000), 0.6);
+  SND.cut = buf(0.3, (t) => Math.sin(TAU * (130 * t - 130 * t * t)) * Math.exp(-t * 24) + (t > 0.02 ? Math.sin(TAU * (620 * (t - 0.02) - 1500 * (t - 0.02) ** 2)) * Math.exp(-(t - 0.02) * 26) * 0.5 : 0), 0.85);
+  SND.mark = buf(0.09, (t) => Math.sin(TAU * 1500 * t) * Math.exp(-t * 55) * 0.6);                 // you hit someone
+  SND.killmark = buf(0.4, (t) => (Math.sin(TAU * 740 * t) * Math.exp(-t * 14) + (t > 0.09 ? Math.sin(TAU * 1110 * (t - 0.09)) * Math.exp(-(t - 0.09) * 11) : 0)) * 0.5);
+  SND.horn = buf(1.6, (t) => { const e = Math.min(1, t * 9) * Math.min(1, (1.6 - t) * 2.4), v = 1 + 0.004 * Math.sin(t * 34); return e * (Math.sin(TAU * 147 * v * t) + 0.6 * Math.sin(TAU * 220.5 * v * t) + 0.42 * Math.sin(TAU * 294 * v * t) + 0.2 * Math.sin(TAU * 441 * v * t)) * 0.34; });
+  SND.ripe = buf(2.2, (t) => { let v = 0; for (const [t0, f] of [[0, 196], [0.45, 185], [0.9, 131]]) { const u = t - t0; if (u > 0) v += (Math.sin(TAU * f * u) + 0.5 * Math.sin(TAU * f * 2.76 * u) * Math.exp(-u * 3) + 0.25 * Math.sin(TAU * f * 5.4 * u) * Math.exp(-u * 6)) * Math.exp(-u * 2.4) * Math.min(1, u * 300); } return v * 0.4; });   // three low bells
+  SND.eat = buf(0.55, (t) => { let v = 0; for (const [t0, f] of [[0, 260], [0.07, 330], [0.17, 230], [0.25, 300], [0.36, 200]]) { const u = t - t0; if (u > 0) v += Math.sin(TAU * (f - 700 * u) * u) * Math.exp(-u * 42) + 0.5 * Math.sin(TAU * f * 4.1 * u) * Math.exp(-u * 130); } return v * 0.6; });
+}
