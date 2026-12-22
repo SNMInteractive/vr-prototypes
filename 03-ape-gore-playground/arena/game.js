@@ -86,6 +86,7 @@ export async function createArenaGame(G) {
     onKilled: (nr, by) => { pruneCorpses(); if (isMaster()) score(by, nr); },
     onBecome: () => {},
   });
+  hunt.prepare();   // (your monster waits hidden, its shaders built with the rest: turning into it doesn't freeze a frame)
   const { handSide } = hunt;
 
   // ---------- weapons lying about: on their pads, or dropped ----------
@@ -162,11 +163,12 @@ export async function createArenaGame(G) {
   // ---------- in your hands ----------
   const _gq = new THREE.Quaternion();
   function hold(h, kind, ammo, src, id) {
-    const S = handSide(h), mesh = W.make(kind), H = { kind, ammo, mesh, src, id, S, h, at: performance.now(), wait: 0, fired: true, tilt: 0.55, kick: 0, swung: 0, clangT: 0, hits: new Map(), prev: null };
+    const S = handSide(h), mesh = W.make(kind), H = { kind, ammo, mesh, src, id, S, h, at: performance.now(), wait: 0, fired: true, tilt: 0.55, side: 0, kick: 0, swung: 0, clangT: 0, hits: new Map(), prev: null };
     if (!SPEC[kind].melee && kind !== 'fruit') {
-      H.tilt = W.rayTilt(h);
+      Object.assign(H, W.rayTilt(h));
       H.plate = W.makePlate();
-      H.plate.position.set(0, 0.083, kind === 'pistol' ? 0.052 : 0.056);
+      H.plate.position.set(0, 0.137, kind === 'pistol' ? 0.03 : 0.0);   // standing on the back of the gun, clear of your hand
+      H.plate.rotation.x = -0.25;
       H.plate.userData.draw(ammo);
       mesh.add(H.plate);
     }
@@ -180,7 +182,7 @@ export async function createArenaGame(G) {
   }
   function placeInHand(H) {
     W.gripPos(H.kind, H.mesh.position);
-    W.gripQuat(H.kind, H.mesh.quaternion, H.tilt + H.kick);
+    W.gripQuat(H.kind, H.mesh.quaternion, H.tilt + H.kick, H.side);
   }
   function takeAway(S) {   // out of your hand and gone
     const H = hands[S];
@@ -404,14 +406,16 @@ export async function createArenaGame(G) {
     if (speed > sp.speed[0]) {
       const k = THREE.MathUtils.clamp((speed - sp.speed[0]) / (sp.speed[1] - sp.speed[0]), 0, 1), base = sp.dmg[0] + (sp.dmg[1] - sp.dmg[0]) * k;
       const strike = (shapes, key) => {   // the blade's path this frame against one ape
-        if (now - (H.hits.get(key) ?? -9) < sp.cool) return null;
         let best = null;
         for (let i = 1; i <= 4; i++) {
           _ca.lerpVectors(H.prev.a, _ba, i / 4); _cb.lerpVectors(H.prev.b, _bb, i / 4);
           for (const s of shapes) { const d = segSeg(_ca, _cb, s.a, s.b) - s.r; if (d < 0.02 && (!best || (s.part === 'head' && best.part !== 'head'))) best = { part: s.part, at: _c1.clone() }; }
           if (best) break;
         }
-        if (best) { H.hits.set(key, now); G.pulse(H.h, 0.9, 80); sound('cut', best.at, 1.1, 1, 2.5); }
+        const cooling = best && now - (H.hits.get(key) ?? -9) < sp.cool;
+        if (best) H.hits.set(key, now);      // (one swing, one cut: it has to come out of them before it cuts again)
+        if (cooling) return null;
+        if (best) { G.pulse(H.h, 0.9, 80); sound('cut', best.at, 1.1, 1, 2.5); }
         return best;
       };
       if (area === lobby) for (const y of lobby.dummies) { const b = strike(y.shapes, y); if (b) { y.hit(base * (b.part === 'head' ? 1.4 : 1)); W.spray(b.at, _v.copy(_sw).normalize(), 0xc8a452, 10); } }
@@ -757,14 +761,16 @@ export async function createArenaGame(G) {
   panel.position.set(onWrist ? onWrist.surface_x - 0.012 : -0.075, onWrist?.y ?? 0.16, 0);
   panel.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0)));
   panel.visible = false;
+  const panelX = panel.position.x;
   let panelKey = '';
   function stepPanel() {
     const h = G.hands.find((x) => x.source && x.handedness === 'left');
     panel.visible = !!h && area !== lobby && !me.dead && !G.LOST_ARMS.L;
     if (!panel.visible) return;
     if (panel.parent !== h.grip) h.grip.add(panel);
+    panel.position.x = hunt.on ? -0.14 : panelX;   // (Bonegrin's arm is thicker)
     const list = ranking(), at = list.findIndex((p) => p.nr === myNr()), max = hunt.on ? HP.bone : HP.ape, hp = Math.max(0, Math.ceil(me.hp)), s = Math.ceil(game.t);
-    const key = `${hp}|${max}|${list[at]?.pts}|${at}|${list.length}|${s}|${game.ph}`;
+    const key = `${hp}|${max}|${list[at]?.pts}|${at}|${list.length}|${s}|${hunt.on ? Math.ceil(game.bgT) : ''}`;
     if (key === panelKey) return;
     panelKey = key;
     const x = pc.getContext('2d'), k = hp / max;
@@ -775,7 +781,7 @@ export async function createArenaGame(G) {
     x.textBaseline = 'middle'; x.textAlign = 'center'; x.fillStyle = '#fff'; x.font = 'bold 28px monospace'; x.fillText(String(hp), 128, 34);
     x.font = 'bold 30px monospace'; x.textAlign = 'left'; x.fillStyle = '#ffd77a'; x.fillText(`${list[at]?.pts ?? 0} PTS`, 16, 76);
     x.textAlign = 'right'; x.fillStyle = s <= 30 ? '#ff6a4a' : '#f2e2b0'; x.fillText(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, 240, 76);
-    x.textAlign = 'left'; x.fillStyle = '#c8a878'; x.font = 'bold 22px monospace'; x.fillText(`PLACE ${at + 1} OF ${list.length}`, 16, 107);
+    x.textAlign = 'left'; x.fillStyle = '#c8a878'; x.font = 'bold 22px monospace'; x.fillText(hunt.on ? `BONEGRIN FOR ${Math.ceil(game.bgT)} S` : `PLACE ${at + 1} OF ${list.length}`, 16, 107);
     ptex.needsUpdate = true;
   }
 
@@ -851,7 +857,6 @@ export async function createArenaGame(G) {
     root.visible = true;
     lastWall = 0;
     roomKey = null;
-    hunt.prepare();
     fresh();
     say('THE ARENA', 'EVERY APE FOR ITSELF', 4, '#ffd070');
   }

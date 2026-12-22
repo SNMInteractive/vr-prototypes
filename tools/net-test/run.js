@@ -164,7 +164,7 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
 
 // ---------- the Arena: two apes in pretend headsets vote, fight, and one eats the fruit ----------
 // In the page: X.hand(side, pos, dir) puts a hand's grip at a world point (dir: where the controller points),
-// X.head(pos) puts the eyes over a point, X.press(side, button, value), X.frames(n) waits for drawn frames.
+// X.head(x, y, z, look) puts the eyes over a point, looking along [x, z], X.press(side, button, value), X.frames(n) waits for drawn frames.
 const XR_HELP = `window.X = (() => {
   const P = () => window.__proto, G = () => window.__net.G, V = (a) => new (G().camera.position.constructor)(...a), Q = () => new (G().camera.quaternion.constructor)();
   const frames = async (n = 2) => { for (let i = 0; i < n; i++) { const f0 = G().renderer.info.render.frame, t0 = performance.now(); while (G().renderer.info.render.frame === f0 && performance.now() - t0 < 4000) await new Promise((r) => setTimeout(r, 4)); } };
@@ -178,7 +178,7 @@ const XR_HELP = `window.X = (() => {
     }
     return h.grip.getWorldPosition(V([0, 0, 0])).distanceTo(V(pos));
   };
-  const head = async (x, y, z) => { G().teleport(V([x, y, z]), G().rig.rotation.y); G().velocity.set(0, 0, 0); await frames(3); return G().camera.getWorldPosition(V([0, 0, 0])).toArray(); };
+  const head = async (x, y, z, look = null) => { G().teleport(V([x, y, z]), look ? Math.atan2(-look[0], -look[1]) : G().rig.rotation.y); G().velocity.set(0, 0, 0); await frames(3); return G().camera.getWorldPosition(V([0, 0, 0])).toArray(); };
   const press = async (side, id, v) => { window.__xr.controllers[side].updateButtonValue(id, v); await frames(2); };
   return { frames, hand, head, press, V, get g() { return P().arena; }, get d() { return P().arena.debug; } };
 })();`;
@@ -234,10 +234,10 @@ async function arenaChecks(browser) {
   // face to face, 2 m apart, on open floor: A shoots B in the chest until it drops
   const spot = await A.evaluate(() => { const s = X.d.area.spawns; for (const a of s) for (const [dx, dz] of [[2, 0], [0, 2], [-2, 0], [0, -2]]) { const o = X.V([a.x, 0.6, a.z]), d = X.V([dx / 2, 0, dz / 2]); if (X.d.rayWorld(o, d, 3) >= 3 && X.d.rayWorld(o.clone().setY(0.3), d, 3) >= 3) return [a.x, a.z, dx, dz]; } return null; });
   const [sx, sz, dx, dz] = spot;
-  await A.evaluate((s) => X.head(s[0], 0, s[1]), spot);
-  await B.evaluate((s) => X.head(s[0] + s[2], 0, s[1] + s[3]), spot);
+  await A.evaluate((s) => X.head(s[0], 0, s[1], [s[2], s[3]]), spot);
+  await B.evaluate((s) => X.head(s[0] + s[2], 0, s[1] + s[3], [-s[2], -s[3]]), spot);
   await sleep(600);
-  await B.evaluate(() => { window.__xr.controllers.left.position.set(-0.6, 1.2, 0.25); window.__xr.controllers.right.position.set(0.6, 1.2, 0.25); });   // (its arms out of the way)
+  await B.evaluate(() => { window.__xr.controllers.left.position.set(-0.25, 1.25, 0.45); window.__xr.controllers.right.position.set(0.25, 1.25, 0.45); });   // (its arms out of the way)
   await sleep(300);
   const aim = (part, back = 1.6) => A.evaluate(async ([n, part, d, back]) => {   // the gun's barrel on that part of B
     const s = X.d.shapesOf(n).find((x) => x.part === part);
@@ -271,8 +271,8 @@ async function arenaChecks(browser) {
   const lie = await Promise.all([A, B].map((p) => p.evaluate(() => { const it = [...X.d.items.values()].find((x) => x.kind === 'pistol'); return it ? { p: it.p.toArray(), ammo: it.ammo, rest: it.rest } : null; })));
   ok(lie[0] && lie[1] && lie[0].rest && lie[1].rest && lie[0].ammo === lie[1].ammo && Math.hypot(...lie[0].p.map((v, i) => v - lie[1].p[i])) < 0.03, `a dropped pistol lies in the same place for both, with its ${lie[0]?.ammo} shots`);
   // the sword: a swing cuts, holding it still against someone doesn't
-  await B.evaluate((s) => X.head(s[0] + s[2] / 2.6, 0, s[1] + s[3] / 2.6), spot);
-  await A.evaluate((s) => X.head(s[0], 0, s[1]), spot);
+  await B.evaluate((s) => X.head(s[0] + s[2] / 2.6, 0, s[1] + s[3] / 2.6, [-s[2], -s[3]]), spot);
+  await A.evaluate((s) => X.head(s[0], 0, s[1], [s[2], s[3]]), spot);
   await B.evaluate(() => { X.d.me.safeT = 0; });
   await sleep(700);
   const cut = await A.evaluate(async ([n, d]) => {
@@ -284,6 +284,8 @@ async function arenaChecks(browser) {
     const c = window.__xr.controllers.left, at = t.clone().addScaledVector(dir, -0.12).addScaledVector(side, -0.55).setY(t.y - 0.25);
     await X.hand('left', at.toArray(), dir.toArray());
     await X.frames(10);
+    sent.length = 0;
+    await X.frames(6);
     const still = sent.length, p0 = { x: c.position.x, y: c.position.y, z: c.position.z }, body = window.__proto.playerBody, l = side.clone().transformDirection(body.matrixWorld.clone().invert()), t0 = performance.now();
     while (performance.now() - t0 < 330) { const k = (performance.now() - t0) / 330 * 1.1; c.position.set(p0.x + l.x * k, p0.y + l.y * k, p0.z + l.z * k); await X.frames(1); }
     await X.frames(2);
@@ -302,21 +304,23 @@ async function arenaChecks(browser) {
   const fA = await A.evaluate(fruit), fB = await B.evaluate(fruit);
   ok(fA && fB && Math.hypot(fA[0] - fB[0], fA[2] - fB[2]) < 0.05, `the bone fruit grows in the same spot for both (${fB?.map((v) => v.toFixed(1))})`);
   const ate = await B.evaluate(async (f) => {
-    await X.head(f[0], f[1], f[2] + 0.35);
+    const [ox, oz] = [[0, 1], [1, 0], [0, -1], [-1, 0]].find(([x, z]) => X.d.rayWorld(X.V([f[0], f[1] + 0.4, f[2]]), X.V([x, 0, z]), 2) > 0.9) ?? [0, 1];   // from its open side
+    await X.head(f[0] + ox * 0.45, f[1], f[2] + oz * 0.45, [-ox, -oz]);
     await X.hand('right', [f[0], f[1] + 0.15, f[2]], [0, 0, -1]);
     await X.press('right', 'squeeze', 1);
     const got = X.d.hands.R?.kind, e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0]));
     const before = X.d.game.bg;
-    await X.hand('right', [e.x, e.y - 0.1, e.z - 0.12]);
+    await X.hand('right', [e.x, e.y - 0.1, e.z]);
     await X.press('right', 'squeeze', 0);
     return { got, before };
   }, fB);
+  console.log('  the fruit', ate);
   const isBone = await until(B, () => X.d.hunt.on && X.d.me.hp > 300 && window.__proto.playerBody.scale.x > 1.5, 5000);
   const seesBone = await until(A, (n) => X.d.game.bg === n && X.d.hunt.remoteMonsters.has(n), 6000, nB);
   ok(ate.got === 'fruit' && ate.before === -1 && isBone && seesBone, 'B picks the fruit up, eats it and is Bonegrin; A sees the monster');
   // Bonegrin grabs A with both hands and pulls: A is torn apart, 1 point
-  await A.evaluate((s) => X.head(s[0], 0, s[1]), spot);
-  await B.evaluate((s) => X.head(s[0] + s[2] / 2.2, 0, s[1] + s[3] / 2.2), spot);
+  await A.evaluate((s) => X.head(s[0], 0, s[1], [s[2], s[3]]), spot);
+  await B.evaluate((s) => X.head(s[0] + s[2] / 2.2, 0, s[1] + s[3] / 2.2, [-s[2], -s[3]]), spot);
   await A.evaluate(() => { X.d.me.safeT = 0; });
   await sleep(1200);
   const rip = await B.evaluate(async (n) => {

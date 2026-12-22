@@ -124,27 +124,30 @@ export function createWeapons(G) {
   const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
   const BLADE_TILT = 0.3, FRUIT_Q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0)));
   const GUN_TILT = 0.55;   // rad the barrel rises from straight ahead of the knuckles, when the pointing ray isn't known
-  // how a weapon is turned in the grip's frame; tilt: guns only
-  function gripQuat(kind, out, tilt = GUN_TILT) {
+  // how a weapon is turned in the grip's frame; guns: the barrel's rise and its turn to the side (rad)
+  function gripQuat(kind, out, tilt = GUN_TILT, side = 0) {
     if (kind === 'fruit') return out.copy(FRUIT_Q);
     if (SPEC[kind].melee) {   // blade up out of the fist leaning forward, its edge forward
       const s = Math.sin(BLADE_TILT), c = Math.cos(BLADE_TILT);
       _m.makeBasis(_x.set(0, -c, s), _y.set(0, -s, -c), _z.set(1, 0, 0));
     } else {
-      const s = Math.sin(tilt), c = Math.cos(tilt);
-      _m.makeBasis(_x.set(1, 0, 0), _y.set(0, s, -c), _z.set(0, c, s));
+      const s = Math.sin(tilt), c = Math.cos(tilt), a = Math.sin(side), b = Math.cos(side);
+      _z.set(-a, b * c, b * s);                    // away from where the barrel points
+      _x.crossVectors(_y.set(0, s, -c), _z);
+      _m.makeBasis(_x, _y, _z);
     }
     return out.setFromRotationMatrix(_m);
   }
   const gripPos = (kind, out) => (kind === 'fruit' ? out.set(0, -0.05, -0.035) : out.set(0, 0, 0.005));
-  // the tilt that points a gun along this controller's ray, so it shoots where you point
+  // the rise and turn that lay a gun along this controller's ray, so it shoots where you point
   function rayTilt(h) {
-    if (!h.ctrl || !h.source) return GUN_TILT;
+    const plain = { tilt: GUN_TILT, side: 0 };
+    if (!h.ctrl || !h.source) return plain;
     h.grip.updateMatrixWorld(); h.ctrl.updateMatrixWorld();
     _m.copy(h.grip.matrixWorld).invert().multiply(h.ctrl.matrixWorld);
     _v.set(0, 0, -1).transformDirection(_m);
-    const a = Math.atan2(-_v.z, -_v.y);
-    return Number.isFinite(a) && Math.hypot(_v.y, _v.z) > 0.5 ? THREE.MathUtils.clamp(a, 0.1, 1.1) : GUN_TILT;
+    const a = Math.atan2(-_v.z, -_v.y), cl = THREE.MathUtils.clamp;
+    return Number.isFinite(a) && Math.hypot(_v.y, _v.z) > 0.5 ? { tilt: cl(a, 0.1, 1.2), side: cl(Math.asin(cl(_v.x, -1, 1)), -0.35, 0.35) } : plain;
   }
 
   // ---------- the shots left, on a small plate at the back of your gun ----------
