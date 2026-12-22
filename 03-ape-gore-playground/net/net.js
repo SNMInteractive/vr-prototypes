@@ -10,8 +10,8 @@
 // Dummies are ragdolls: a moved body sends its root pose plus every part's pose (G.ragNetPose), and the
 // other players ease theirs to it (G.ragNetApply), so the arms and head they see swing the same way.
 // Each map has its own rooms: the playground's (up to 8 apes) and the baboon map's (up to 20, see
-// baboon/game.js); NET.setMap moves you to the same kind of room (same code, or public) on the other
-// map. The baboon game sends its own messages (EV.GAME) and reads who is here from NET.roster.
+// baboon/game.js) and the Arena's (up to 20, see arena/game.js); NET.setMap moves you to the same kind of room (same code, or public) on the other
+// map. The two games send their own messages (EV.GAME) and reads who is here from NET.roster.
 import * as THREE from 'three';
 import { createRemoteApes, BONES } from './remote-apes.js';
 import { createVoiceChat } from './voice-chat.js';
@@ -22,7 +22,7 @@ const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app 
 const APP_VERSION = 'ape-playground-2';                   // only clients with the same version meet (2: integer messages with sender clock)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
-const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20 };
+const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20 };
 const PUBLIC_ROOMS = 20;                                    // public rooms 1..20: the next one when one is full
 const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7, HANDBLOOD: 8, STAB: 9 };
 const BODY_TIMEOUT = 2;      // s without updates before a body another player moved falls back to local physics
@@ -84,6 +84,8 @@ export async function startNet(G) {
   const terminals = [];
   if (G.lobby) terminals.push(createTerminal(G, net, termActions, { parent: G.lobby.group, colliders: G.lobby.colliders, pos: G.lobby.terminal.pos, yaw: G.lobby.terminal.yaw }));
   terminals.push(createTerminal(G, net, termActions));
+  NET.addTerminal = (at) => terminals.push(createTerminal(G, net, termActions, at));   // (the Arena loads later and has one too)
+  for (const at of NET.terminalQueue ?? []) NET.addTerminal(at);
   const terminal = Object.assign(Object.create(terminals[0]), {
     dirty: () => { for (const t of terminals) t.dirty(); },
     step: (dt) => { for (const t of terminals) t.step(dt); },
@@ -107,7 +109,7 @@ export async function startNet(G) {
   client = new LBC(Photon.ConnectionProtocol.Wss, APP_ID, APP_VERSION);
   client.setLogLevel?.(Photon.LogLevel.WARN);
 
-  const prefix = () => (net.map === 'baboon' ? 'baboon' : net.map === 'lobby' ? 'lobby' : 'ape');
+  const prefix = () => (net.map === 'baboon' ? 'baboon' : net.map === 'lobby' ? 'lobby' : net.map === 'arena' ? 'arena' : 'ape');
   function roomName() { return wantCode ? `${prefix()}-code-${wantCode}` : `${prefix()}-public-${pubIndex}`; }
   function connect() {
     clearTimeout(retryTimer);
@@ -383,6 +385,8 @@ export async function startNet(G) {
     if (G.myCosmetics) msg.cos = G.myCosmetics;
     const sc = G.scannerPose?.();   // the Bonegrin scanner in your hand (baboon/scanner.js): which hand, its tilt
     if (sc) msg.sc = sc;   // what your ape wears (cosmetics.js bits)
+    const aw = G.arenaPose?.();   // the Arena: the weapons in your hands (arena/game.js)
+    if (aw) msg.aw = aw;
     for (const h of G.hands) {   // hands (world): the baboon game poses a baboon from them (wrists too) and catches apes by them
       const o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
       h.grip.getWorldPosition(_p);

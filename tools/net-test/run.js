@@ -8,6 +8,9 @@
 // packets held up 250 ms more (a resend). Messages between two players stay in order, as on a WebSocket.
 // SMOOTH_ONLY=1 runs only the smoothness check (A's head on a circle, B watches); APP_ROOT=<folder>
 // serves another copy of the game (to compare with an older version).
+// The Arena's checks put two clients in a pretend headset (IWER, Meta's WebXR emulator), so their hands, grips and
+// triggers are the real path: npm pack iwer@2.9.2, unpack it, and give IWER_JS=<that folder>/package/build/iwer.min.js
+// (without it they are skipped). ARENA_ONLY=1 runs only those.
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const ROOT = process.env.APP_ROOT || path.join(__dirname, '../../03-ape-gore-playground');
@@ -22,7 +25,7 @@ function overNet(key, fn) {
 const THREE_DIR = process.env.THREE_DIR || '/tmp/nettest/package';
 const OUT = process.env.OUT || '/tmp/nettest';
 const ORIGIN = 'https://ape.test';
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.glb': 'model/gltf-binary' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.glb': 'model/gltf-binary', '.jpg': 'image/jpeg' };
 
 const MOCK = `
 (() => {
@@ -98,7 +101,7 @@ async function onSend(page, raw) {
   }
 }
 
-async function openClient(browser, name, query = '?map=playground') {   // (the dummy checks need the playground; the lobby is the default map)
+async function openClient(browser, name, query = '?map=playground', iwer = null) {   // (the dummy checks need the playground; the lobby is the default map)
   const ctx = await browser.newContext({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 1 });
   await ctx.grantPermissions(['microphone'], { origin: ORIGIN });
   const page = await ctx.newPage();
@@ -106,6 +109,7 @@ async function openClient(browser, name, query = '?map=playground') {   // (the 
   page.on('pageerror', (e) => console.log(`[${name}] PAGEERROR ${e.message}`));
   await page.exposeFunction('__mockSend', (raw) => onSend(page, raw));
   await page.addInitScript(MOCK);
+  if (iwer) { await page.addInitScript(iwer); await page.addInitScript('window.__xr = new IWER.XRDevice(IWER.metaQuest3); window.__xr.installRuntime({ forceInstall: true });'); }
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     let file = null;
@@ -158,8 +162,208 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (c, msg) => { console.log(`${c ? 'PASS' : 'FAIL'} ${msg}`); if (!c) process.exitCode = 1; };
 const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.bodies.filter((b) => b.ape).map((b) => [b.ape.id, b.pieces.map((p) => p.name).sort().join(',')]).sort()));
 
+// ---------- the Arena: two apes in pretend headsets vote, fight, and one eats the fruit ----------
+// In the page: X.hand(side, pos, dir) puts a hand's grip at a world point (dir: where the controller points),
+// X.head(pos) puts the eyes over a point, X.press(side, button, value), X.frames(n) waits for drawn frames.
+const XR_HELP = `window.X = (() => {
+  const P = () => window.__proto, G = () => window.__net.G, V = (a) => new (G().camera.position.constructor)(...a), Q = () => new (G().camera.quaternion.constructor)();
+  const frames = async (n = 2) => { for (let i = 0; i < n; i++) { const f0 = G().renderer.info.render.frame, t0 = performance.now(); while (G().renderer.info.render.frame === f0 && performance.now() - t0 < 4000) await new Promise((r) => setTimeout(r, 4)); } };
+  const hand = async (side, pos, dir = null) => {
+    const c = window.__xr.controllers[side], h = G().hands.find((x) => x.handedness === side), body = P().playerBody;
+    if (dir) { const q = Q().setFromUnitVectors(V([0, 0, -1]), V(dir).normalize()).premultiply(body.getWorldQuaternion(Q()).invert()); c.quaternion.set(q.x, q.y, q.z, q.w); await frames(2); }
+    for (let i = 0; i < 2; i++) {
+      const at = body.worldToLocal(h.grip.getWorldPosition(V([0, 0, 0]))), to = body.worldToLocal(V(pos));
+      c.position.set(c.position.x + to.x - at.x, c.position.y + to.y - at.y, c.position.z + to.z - at.z);
+      await frames(2);
+    }
+    return h.grip.getWorldPosition(V([0, 0, 0])).distanceTo(V(pos));
+  };
+  const head = async (x, y, z) => { G().teleport(V([x, y, z]), G().rig.rotation.y); G().velocity.set(0, 0, 0); await frames(3); return G().camera.getWorldPosition(V([0, 0, 0])).toArray(); };
+  const press = async (side, id, v) => { window.__xr.controllers[side].updateButtonValue(id, v); await frames(2); };
+  return { frames, hand, head, press, V, get g() { return P().arena; }, get d() { return P().arena.debug; } };
+})();`;
+async function enterVR(p) {
+  await p.evaluate(XR_HELP);
+  await p.evaluate(async () => {
+    const G = window.__net.G;
+    G.scene.visible = !!window.__draw;   // (nothing drawn: frames come often)
+    G.renderer.setPixelRatio(0.25);
+    G.renderer.xr.setFramebufferScaleFactor(0.1);
+    window.__xr.position.set(0, 1.6, 0);
+    window.__xr.controllers.left.position.set(-0.25, 1.35, -0.3); window.__xr.controllers.right.position.set(0.25, 1.35, -0.3);
+    await G.renderer.xr.setSession(await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] }));
+  });
+  await p.waitForFunction(() => window.__net.G.hands.every((h) => h.source), null, { timeout: 20000 });
+  await p.evaluate(() => X.frames(4));
+}
+async function arenaChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the Arena checks are skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
+  const A = await openClient(browser, 'A', '?map=arena', iwer), B = await openClient(browser, 'B', '?map=arena', iwer);
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.arena && window.__net.net.map === 'arena' && window.__net.net.joined, null, { timeout: 120000 }); await enterVR(p); }
+  const until = (p, fn, ms = 8000, arg = null) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  const nr = (p) => p.evaluate(() => window.__net.net.myNr);
+  const nA = await nr(A), nB = await nr(B);
+  ok(rooms.get('arena-public-1')?.members.size === 2 && await until(B, () => X.d.game.ph === 'vote') && await A.evaluate(() => X.d.game.ph === 'vote' && X.d.area === X.d.lobby), 'Arena: two apes in its lobby, the vote opens');
+  // both put a hand on the second picture (The Meatworks)
+  for (const p of [A, B]) await p.evaluate(async () => {
+    const q = X.d.lobby.panels[1].pic.position;
+    await X.head(q.x, 0, q.z + 0.75);
+    await X.hand('right', [q.x, q.y - 0.2, q.z + 0.3], [0, 0, -1]);
+    await X.hand('right', [q.x, q.y - 0.2, q.z + 0.04]);
+    await X.hand('right', [q.x + 0.2, 0.6, q.z + 0.5]);
+  });
+  const voted = await until(A, () => Object.values(X.d.game.votes).join() === '1,1') && await until(B, () => X.d.game.votes[window.__net.net.myNr] === 1);
+  ok(voted && await A.evaluate(() => X.d.game.t) <= 5, 'a hand on a picture votes for it; everyone voted: the match starts in 5 s');
+  const inMap = await until(A, () => X.d.area === X.d.maps[1], 12000) && await until(B, () => X.d.area === X.d.maps[1] && X.d.game.ph === 'match', 5000);
+  const spots = await Promise.all([A, B].map((p) => p.evaluate(() => window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])).toArray())));
+  ok(inMap && Math.hypot(spots[0][0] - spots[1][0], spots[0][2] - spots[1][2]) > 4, 'the match starts in The Meatworks, the two apes far apart');
+  await sleep(3200);   // (nobody can be hurt in the first 3 s)
+  // A picks a pistol up from its pad: it is gone for B, and B sees it in A's hand
+  const took = await A.evaluate(async () => {
+    const i = X.d.area.pads.findIndex((p) => p.kind === 'pistol'), p = X.d.area.pads[i].pos;
+    window.__pad = i;
+    await X.head(p.x + 0.45, p.y, p.z);
+    await X.hand('right', [p.x + 0.1, p.y + 0.45, p.z], [-1, 0, 0]);
+    await X.press('right', 'squeeze', 1);
+    return { i, kind: X.d.hands.R?.kind, ammo: X.d.hands.R?.ammo };
+  });
+  const seenGun = await until(B, ([n, i]) => X.d.theirs.get(n)?.R?.kind === 'pistol' && X.d.area.pads[i].t > 0, 6000, [nA, took.i]);
+  const gunAt = await B.evaluate((n) => { const p = window.__net.remotes.players.get(n), m = X.d.theirs.get(n)?.R?.mesh; return m ? m.position.distanceTo(p.hands.R) : 9; }, nA);
+  ok(took.kind === 'pistol' && took.ammo === 6 && seenGun && gunAt < 0.05, 'A takes a pistol off its pad: B sees it in A\'s hand and the pad empty');
+  // face to face, 2 m apart, on open floor: A shoots B in the chest until it drops
+  const spot = await A.evaluate(() => { const s = X.d.area.spawns; for (const a of s) for (const [dx, dz] of [[2, 0], [0, 2], [-2, 0], [0, -2]]) { const o = X.V([a.x, 0.6, a.z]), d = X.V([dx / 2, 0, dz / 2]); if (X.d.rayWorld(o, d, 3) >= 3 && X.d.rayWorld(o.clone().setY(0.3), d, 3) >= 3) return [a.x, a.z, dx, dz]; } return null; });
+  const [sx, sz, dx, dz] = spot;
+  await A.evaluate((s) => X.head(s[0], 0, s[1]), spot);
+  await B.evaluate((s) => X.head(s[0] + s[2], 0, s[1] + s[3]), spot);
+  await sleep(600);
+  await B.evaluate(() => { window.__xr.controllers.left.position.set(-0.6, 1.2, 0.25); window.__xr.controllers.right.position.set(0.6, 1.2, 0.25); });   // (its arms out of the way)
+  await sleep(300);
+  const aim = (part, back = 1.6) => A.evaluate(async ([n, part, d, back]) => {   // the gun's barrel on that part of B
+    const s = X.d.shapesOf(n).find((x) => x.part === part);
+    if (!s) return null;
+    const t = s.a.clone().lerp(s.b, 0.4), dir = X.V([d[0] / 2, 0, d[1] / 2]), H = X.d.hands.R, h = H.h;
+    const from = t.clone().addScaledVector(dir, -back);
+    await X.hand('right', from.toArray(), dir.toArray());
+    H.mesh.updateWorldMatrix(true, false);
+    const m = X.V([0, 0.068, 0]).applyMatrix4(H.mesh.matrixWorld).sub(h.grip.getWorldPosition(X.V([0, 0, 0])));
+    await X.hand('right', from.sub(m).toArray());
+    H.mesh.updateWorldMatrix(true, false);
+    return X.V([0, 0, -1]).transformDirection(H.mesh.matrixWorld).dot(dir);
+  }, [nB, part, [dx, dz], back]);
+  const shoot = () => A.evaluate(async () => { await X.press('right', 'trigger', 1); await X.press('right', 'trigger', 0); await new Promise((r) => setTimeout(r, 300)); return X.d.hands.R?.ammo; });
+  const straight = await aim('body');
+  await shoot();
+  await until(B, () => X.d.me.hp < 100, 3000);
+  const hp1 = await B.evaluate(() => X.d.me.hp);
+  ok(straight > 0.99 && Math.abs(hp1 - 73) < 1.5, `the pistol shoots where the hand points: one shot in the chest takes 27 (B has ${Math.round(hp1)} of 100)`);
+  for (let i = 0; i < 4 && !(await B.evaluate(() => X.d.me.dead)); i++) { await aim('body'); await shoot(); await sleep(150); }
+  const died = await until(B, () => X.d.me.dead, 3000);
+  await sleep(500);
+  const corpse = (p) => p.evaluate(() => window.__proto.bodies.filter((b) => b.ape?.id >= 500000).length);
+  const sc = await B.evaluate(() => X.d.game.sc);
+  ok(died && sc[nA]?.[0] === 1 && sc[nB]?.[1] === 1 && await corpse(A) >= 2 && await corpse(B) >= 2, `4 shots kill: 1 point for A, a death for B, a torn body on both screens (${JSON.stringify(sc)})`);
+  const back = await until(B, () => !X.d.me.dead && X.d.me.hp === 100, 7000);
+  ok(back && await B.evaluate(() => { const c = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])); return X.d.area.spawns.some((s) => Math.hypot(s.x - c.x, s.z - c.z) < 1.2); }), 'B is back at a spawn a few seconds later, whole');
+  // A lets go: the pistol lies there for both; an empty gun clicks
+  await A.evaluate(() => X.press('right', 'squeeze', 0));
+  await sleep(1500);
+  const lie = await Promise.all([A, B].map((p) => p.evaluate(() => { const it = [...X.d.items.values()].find((x) => x.kind === 'pistol'); return it ? { p: it.p.toArray(), ammo: it.ammo, rest: it.rest } : null; })));
+  ok(lie[0] && lie[1] && lie[0].rest && lie[1].rest && lie[0].ammo === lie[1].ammo && Math.hypot(...lie[0].p.map((v, i) => v - lie[1].p[i])) < 0.03, `a dropped pistol lies in the same place for both, with its ${lie[0]?.ammo} shots`);
+  // the sword: a swing cuts, holding it still against someone doesn't
+  await B.evaluate((s) => X.head(s[0] + s[2] / 2.6, 0, s[1] + s[3] / 2.6), spot);
+  await A.evaluate((s) => X.head(s[0], 0, s[1]), spot);
+  await B.evaluate(() => { X.d.me.safeT = 0; });
+  await sleep(700);
+  const cut = await A.evaluate(async ([n, d]) => {
+    const h = window.__net.G.hands.find((x) => x.handedness === 'left'), dir = X.V([d[0] / 2, 0, d[1] / 2]), side = X.V([-dir.z, 0, dir.x]);
+    X.d.hold(h, 'sword', 0, 'test');
+    const s = X.d.shapesOf(n).find((x) => x.part === 'body'), t = s.a.clone().lerp(s.b, 0.5), sent = [];
+    const real = window.__net.G.NET.sendGame; window.__net.G.NET.sendGame = (m, to) => { if (m.k === 'hit') sent.push(m); return real(m, to); };
+    // hand beside them, the blade up; then swept through them in a third of a second
+    const c = window.__xr.controllers.left, at = t.clone().addScaledVector(dir, -0.12).addScaledVector(side, -0.55).setY(t.y - 0.25);
+    await X.hand('left', at.toArray(), dir.toArray());
+    await X.frames(10);
+    const still = sent.length, p0 = { x: c.position.x, y: c.position.y, z: c.position.z }, body = window.__proto.playerBody, l = side.clone().transformDirection(body.matrixWorld.clone().invert()), t0 = performance.now();
+    while (performance.now() - t0 < 330) { const k = (performance.now() - t0) / 330 * 1.1; c.position.set(p0.x + l.x * k, p0.y + l.y * k, p0.z + l.z * k); await X.frames(1); }
+    await X.frames(2);
+    window.__net.G.NET.sendGame = real;
+    X.d.drop('L');
+    return { still, sent, vis: s.r };
+  }, [nB, [dx, dz]]);
+  await sleep(500);
+  const hp2 = await B.evaluate(() => X.d.me.hp);
+  ok(cut.still === 0 && cut.sent.length === 1 && cut.sent[0].n >= 30 && hp2 < 75, `a sword swing cuts once (${cut.sent.map((x) => `${x.n} ${x.p}`).join()}; B has ${Math.round(hp2)})`);
+  // one minute in: the fruit grows, on both screens in the same hidden spot; B eats it and is Bonegrin
+  ok(await A.evaluate(() => !X.d.game.fr && X.d.game.frT > 0 && X.d.T.fruit === 60 && ![...X.d.items.values()].some((x) => x.kind === 'fruit')), 'no fruit in the first minute');
+  await A.evaluate(() => { X.d.game.frT = 0; });
+  const fruit = () => [...X.d.items.values()].find((x) => x.kind === 'fruit')?.p.toArray();
+  await until(B, () => [...X.d.items.values()].some((x) => x.kind === 'fruit'), 4000);
+  const fA = await A.evaluate(fruit), fB = await B.evaluate(fruit);
+  ok(fA && fB && Math.hypot(fA[0] - fB[0], fA[2] - fB[2]) < 0.05, `the bone fruit grows in the same spot for both (${fB?.map((v) => v.toFixed(1))})`);
+  const ate = await B.evaluate(async (f) => {
+    await X.head(f[0], f[1], f[2] + 0.35);
+    await X.hand('right', [f[0], f[1] + 0.15, f[2]], [0, 0, -1]);
+    await X.press('right', 'squeeze', 1);
+    const got = X.d.hands.R?.kind, e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0]));
+    const before = X.d.game.bg;
+    await X.hand('right', [e.x, e.y - 0.1, e.z - 0.12]);
+    await X.press('right', 'squeeze', 0);
+    return { got, before };
+  }, fB);
+  const isBone = await until(B, () => X.d.hunt.on && X.d.me.hp > 300 && window.__proto.playerBody.scale.x > 1.5, 5000);
+  const seesBone = await until(A, (n) => X.d.game.bg === n && X.d.hunt.remoteMonsters.has(n), 6000, nB);
+  ok(ate.got === 'fruit' && ate.before === -1 && isBone && seesBone, 'B picks the fruit up, eats it and is Bonegrin; A sees the monster');
+  // Bonegrin grabs A with both hands and pulls: A is torn apart, 1 point
+  await A.evaluate((s) => X.head(s[0], 0, s[1]), spot);
+  await B.evaluate((s) => X.head(s[0] + s[2] / 2.2, 0, s[1] + s[3] / 2.2), spot);
+  await A.evaluate(() => { X.d.me.safeT = 0; });
+  await sleep(1200);
+  const rip = await B.evaluate(async (n) => {
+    const p = window.__net.remotes.players.get(n), hd = p.head.position.clone(), out = {};
+    await X.hand('right', [hd.x, hd.y + 0.02, hd.z]); await X.press('right', 'squeeze', 1);
+    out.R = X.d.hunt.holds.get(n)?.parts.R;
+    await X.frames(6);
+    const b = p.head.position.clone().add(p.group.position);
+    await X.hand('left', [b.x, b.y - 0.42, b.z]); await X.press('left', 'squeeze', 1);
+    out.L = X.d.hunt.holds.get(n)?.parts.L;
+    const c = window.__xr.controllers.right;
+    for (let i = 0; i < 14; i++) { c.position.y += 0.03; await X.frames(1); }
+    return out;
+  }, nA);
+  const ripped = await until(A, () => X.d.me.dead, 4000);
+  await sleep(600);
+  const sc2 = await A.evaluate(() => X.d.game.sc);
+  for (const side of ['left', 'right']) await B.evaluate((s) => X.press(s, 'squeeze', 0), side);
+  ok(rip.R && rip.L && ripped && sc2[nB]?.[0] === 1 && sc2[nA]?.[1] === 1, `Bonegrin rips A apart by hand (${JSON.stringify(rip)}): 1 point (${JSON.stringify(sc2)})`);
+  await until(A, () => !X.d.me.dead, 7000);
+  // killing Bonegrin: 3 points, and it is an ape again
+  await B.evaluate((n) => { X.d.takeHit(window.__net.net.myNr, n, 249, 'head', 'shotgun', X.V([0, 0, 1])); X.d.takeHit(window.__net.net.myNr, n, 249, 'head', 'shotgun', X.V([0, 0, 1])); }, nA);
+  await until(A, () => X.d.game.bg === -1, 4000);
+  const k3 = await A.evaluate(() => ({ sc: X.d.game.sc, bg: X.d.game.bg, m: X.d.hunt.remoteMonsters.size }));
+  await until(B, () => !X.d.me.dead, 7000);
+  ok(k3.sc[nA][0] === 4 && k3.bg === -1 && await B.evaluate(() => !X.d.hunt.on && window.__proto.playerBody.scale.x === 1), 'killing Bonegrin is 3 points, and it comes back as an ape');
+  // a third ape comes in during the match, and gets what is going on
+  const C = await openClient(browser, 'C', '?map=arena');
+  const cIn = await until(C, () => window.__proto.arena?.debug.game.ph === 'match' && window.__proto.arena.debug.area === window.__proto.arena.debug.maps[1], 60000);
+  ok(cIn && await C.evaluate((n) => window.__proto.arena.debug.game.sc[n]?.[0], nA) === 4, 'an ape coming in late is put into the running match with its points');
+  await C.close(); leave(C);
+  // time up: a winner, then everyone is back in the lobby and votes again
+  await A.evaluate(() => { X.d.game.t = 0.3; });
+  const end = await until(B, () => X.d.game.ph === 'end' && X.d.game.last?.[0], 5000) && await B.evaluate(() => X.d.game.last[0]);
+  await A.evaluate(() => { X.d.game.t = Math.min(X.d.game.t, 1); });
+  const again = await until(A, () => X.d.game.ph === 'vote' && X.d.area === X.d.lobby, 6000) && await until(B, () => X.d.game.ph === 'vote' && X.d.area === X.d.lobby, 4000);
+  ok(end?.[0] === nA && end?.[1] === 4 && again, 'time up: A wins with 4 points, then the vote again');
+  // one leaves for the main lobby: hands, form and look as before; the other waits for apes
+  await B.evaluate(async () => { await window.__proto.setMap('lobby'); });
+  await sleep(800);
+  ok(await B.evaluate(() => !X.d.hands.L && !X.d.hands.R && !window.__proto.arena.root.visible && window.__proto.HOOKS.canRip() && !window.__proto.HOOKS.noRespawn) && await until(A, () => X.d.game.ph === 'gather', 5000), 'B leaves for the main lobby; A alone waits for apes');
+  for (const p of [A, B]) { leave(p); await p.close(); }
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');
   const B = await openClient(browser, 'B');
   await sleep(500);
@@ -539,5 +743,7 @@ const jointState = (page) => page.evaluate(() => JSON.stringify(window.__proto.b
   const back = await bab.evaluate(() => ({ scale: window.__proto.playerBody.scale.x, rip: window.__proto.HOOKS.canRip(), apes: window.__proto.bodies.filter((b) => b.ape && b.ape.id < 100000).length }));
   ok(back.scale === 1 && back.rip && back.apes >= 5, 'the baboon is an ape again, the dummies are back');
   await A.screenshot({ path: path.join(OUT, 'A-desktop.png') });
+  for (const p of [A, B, C]) { leave(p); await p.close(); }
+  await arenaChecks(browser);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

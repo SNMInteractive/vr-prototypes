@@ -84,7 +84,9 @@ function loopCurve(keys, p) {
 
 // envMap: reflections (index.html's night room) for a glossier, wet-looking skin (Shady: "make the monster
 // look a bit more glossy")
-export async function loadBaboonKit(url, envMap = null) {
+let kitLoading = null;   // (loaded once: the Bonegrin map and the Arena share it)
+export const loadBaboonKit = (url, envMap = null) => (kitLoading ??= loadKit(url, envMap));
+async function loadKit(url, envMap) {
   const gltf = await new GLTFLoader().loadAsync(url);
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
