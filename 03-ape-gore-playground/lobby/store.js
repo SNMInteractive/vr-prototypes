@@ -191,9 +191,10 @@ export function buildStore(G, ctx) {
     for (const h of G.hands) {
       if (!h.source) continue;
       let hit = null;
-      for (const st of stands) {
+      for (const st of stands) {   // the palm, or the tip of the finger you see
         st.deck.worldToLocal(_l.copy(h.pos));
         if (_l.y > -0.03 && _l.y < 0.1 && Math.hypot(_l.x, _l.z) < 0.15) hit = st;
+        else if (G.indexTip(h, _l) && st.deck.worldToLocal(_l) && _l.y > -0.03 && _l.y < 0.055 && Math.hypot(_l.x, _l.z) < 0.12) hit = st;
       }
       const was = inside.get(h);
       inside.set(h, hit);

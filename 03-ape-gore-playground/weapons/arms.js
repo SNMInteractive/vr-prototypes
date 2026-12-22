@@ -516,7 +516,7 @@ export function createArms(G, W, sound, X) {
   }
   function clearAll() { emptyHands(); clearItems(); for (const nr of [...theirs.keys()]) forget(nr); }
 
-  const GRIPS = { fruit: { index: 0.45, big: 0.5, thumb: 0.4 }, melee: { index: 0.9, big: 0.95, thumb: 0.9 }, molotov: { index: 0.72, big: 0.78, thumb: 0.7 }, gun: { index: 0.38, big: 0.9, thumb: 0.85 } };
+  const GRIPS = { fruit: { index: 0.45, big: 0.5, thumb: 0.4, wide: true }, melee: { index: 0.9, big: 0.95, thumb: 0.9 }, molotov: { index: 0.88, big: 0.92, thumb: 0.85 }, gun: { index: 0.38, big: 0.9, thumb: 0.85 } };
   return {
     hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
     rayWorld, clear, shapesOf, segSeg, rayApes, fire, mark, bleed, code, list, setList, clearAll, handSide,

@@ -185,8 +185,8 @@ export function buildBoombox(G, opts) {
     for (const h of G.hands) {
       let hit = null;
       if (h.source) {
-        const tip = h.pointing && h.apeHand?.index?.tip;
-        if (tip) { tip.updateWorldMatrix(true, false); tip.getWorldPosition(_l); } else _l.copy(h.pos);
+        const tip = h.pointing && G.indexTip(h, _l);   // (the tip of the finger you see)
+        if (!tip) _l.copy(h.pos);
         const prev = touching.get(h);
         let best = Infinity;
         for (const b of buttons) {

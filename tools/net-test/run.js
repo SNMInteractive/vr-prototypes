@@ -12,6 +12,8 @@
 // triggers are the real path: npm pack iwer@2.9.2, unpack it, and give IWER_JS=<that folder>/package/build/iwer.min.js
 // (without it they are skipped). ARENA_ONLY=1 runs only those. GORE_ONLY=1 runs only the checks of gore/ (slow tears,
 // organs, the heart, guts, deadly stabs, stabbed players). CUTS_ONLY=1: cuts through any part, eyes, a shotgun's blast.
+// FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
+// nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -108,7 +110,7 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   const ctx = await browser.newContext({ viewport: { width: 540, height: 360 }, deviceScaleFactor: 1 });
   await ctx.grantPermissions(['microphone'], { origin: ORIGIN });
   const page = await ctx.newPage();
-  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[${name}] ${m.type()}: ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[${name}] ${m.type()}: ${m.text()}`); if (/FRAME ERROR/.test(m.text())) ok(false, `a step of the game threw on ${name}'s screen`); });
   page.on('pageerror', (e) => console.log(`[${name}] PAGEERROR ${e.message}`));
   await page.exposeFunction('__mockSend', (raw) => onSend(page, raw));
   await page.addInitScript(MOCK);
@@ -608,12 +610,158 @@ async function arenaChecks(browser) {
   for (const p of [A, B]) { leave(p); await p.close(); }
 }
 
+// ---------- two apes doing anything, anywhere: grabbing, throwing, tearing, shooting, pressing, changing maps ----------
+const FUZZ = `window.fuzz = async (seed, secs, maps) => {
+  const P = window.__proto, G = window.__net.G, V = X.V, xr = window.__xr, log = [], bad = [];
+  let s = seed; const R = () => (s = (s * 16807) % 2147483647) / 2147483647, pick = (a) => a[(R() * a.length) | 0];
+  const at = (o) => o.getWorldPosition(V([0, 0, 0])).toArray();
+  const num = (o) => Number.isFinite(o.x + o.y + o.z);
+  const spots = () => {   // everything there is to put a hand on
+    const out = [];
+    for (const b of G.bodies) for (const q of b.pieces ?? []) out.push(['piece ' + q.name, at(q.node)]);
+    for (const b of G.bodies) if (b.organ) out.push(['organ ' + b.organ.name, at(b.obj)]);
+    if (window.__map === 'playground' && P.armory) for (const p of P.armory.debug.pads) for (const dy of [0, 0.3]) out.push(['pad ' + p.kind, [p.pos.x, p.pos.y + dy, p.pos.z]]);
+    if (window.__map === 'arena' && P.arena) for (const p of (X.d.area?.pads ?? X.d.pads ?? [])) out.push(['pad ' + p.kind, p.pos.toArray()]);
+    if (window.__map === 'baboon' && P.baboon?.scanner) out.push(['scanner', at(P.baboon.scanner.dockProp)]);
+    for (const c of G.colliders) if (R() < 0.05) out.push(['box', [c.min.x + R() * (c.max.x - c.min.x), Math.min(2, c.max.y), c.min.z + R() * (c.max.z - c.min.z)]]);
+    for (const b of P.mapButtons ?? []) if (R() < 0.2 && b.pos) out.push(['button', b.pos.toArray()]);
+    for (const r of window.__net.remotes.players.values()) for (const S of ['L', 'R']) if (r.hands?.[S] && num(r.hands[S])) out.push(['player', r.hands[S].toArray()], ['player', r.hands[S].toArray().map((v, k) => v + (k === 1 ? 0.3 : 0.2 * (R() - 0.5)))]);
+    if (window.__map === 'arena' && P.arena) for (const it of X.d.items.values()) out.push(['item ' + it.kind, at(it.mesh)], ['item ' + it.kind, at(it.mesh)]);
+    return out;
+  };
+  const check = () => {
+    if (!num(P.rig.position) || !num(P.velocity)) bad.push('rig NaN');
+    if (P.rig.position.y < -25) bad.push('fell out of the world ' + P.rig.position.toArray().map((v) => v.toFixed(1)));
+    for (const b of G.bodies) if (!num(b.obj.position) || (b.rag && b.rag.links.some((l) => !num(l.x) || !Number.isFinite(l.q.w)))) { bad.push('body NaN ' + (b.ape?.id ?? '') + ' ' + (b.pieces?.map((q) => q.name) ?? '')); break; }
+    if (bad.length) { throw new Error(bad.join('; ') + ' after ' + log.slice(-14).join(', ')); }
+  };
+  const seen = new Set();
+  const nudge = () => {   // the waits of the two games: short
+    if (window.__map === 'arena' && P.arena) { const g = X.d.game; seen.add('arena ' + g.ph + (g.bg >= 0 ? ' bonegrin' : '')); if (g.ph === 'vote') g.t = Math.min(g.t, 1); if (g.ph === 'match') g.frT = Math.min(g.frT, 3); }
+    if (window.__map === 'baboon' && P.baboon) { const g = P.baboon.game; seen.add('hunt ' + g.ph + (P.baboon.iAmBaboon ? ' as Bonegrin' : '') + (P.baboon.dead ? ' dead' : '')); if (g.ph !== 'round' && g.ph !== 'solo') g.t = Math.min(g.t, 1); }
+  };
+  const hands = ['left', 'right'], t0 = performance.now();
+  let n = 0, mapAt = t0 + 1e3 * secs / maps.length, mi = 0;
+  const go = async (m) => { window.__map = m; log.push('map ' + m); await P.setMap(m); await X.frames(6); };
+  await go(maps[0]);
+  while (performance.now() - t0 < secs * 1000) {
+    n++; nudge();
+    if (performance.now() > mapAt && mi < maps.length - 1) { await go(maps[++mi]); mapAt += 1e3 * secs / maps.length; }
+    const all = spots(), side = pick(hands), a = R(), near = R() < 0.35 ? all.filter((o) => /player|item|pad/.test(o[0])) : [], to = near.length ? pick(near) : all.length ? pick(all) : ['none', [0, 0.5, 0]];
+    if (a < 0.3) { const [x, , z] = to[1], an = R() * 6.28; log.push('head by ' + to[0]); await X.head(x + Math.cos(an) * 0.6, Math.max(0, to[1][1] - 0.9), z + Math.sin(an) * 0.6, [-Math.cos(an), -Math.sin(an)]); }
+    else if (a < 0.62) { log.push(side + ' to ' + to[0]); await X.hand(side, to[1].map((v) => v + (R() - 0.5) * 0.08), [R() - 0.5, R() - 0.5, R() - 0.5]); if (R() < 0.75) { log.push(side + ' grip'); await X.press(side, 'squeeze', 1); } }
+    else if (a < 0.72) { log.push(side + ' trigger'); await X.press(side, 'trigger', 1); await X.press(side, 'trigger', 0); }
+    else if (a < 0.8) { log.push(side + ' let go'); await X.press(side, 'squeeze', 0); }
+    else if (a < 0.96) {   // a swing or a pull, both hands
+      const f = 3 + ((R() * 10) | 0), d = hands.map(() => [R() - 0.5, R() - 0.5, R() - 0.5].map((v) => v * 1.6 / f)); log.push('swing ' + f);
+      for (let i = 0; i < f; i++) { hands.forEach((h, k) => { const c = xr.controllers[h]; c.position.set(Math.max(-0.8, Math.min(0.8, c.position.x + d[k][0])), Math.max(0.2, Math.min(2.2, c.position.y + d[k][1])), Math.max(-0.9, Math.min(0.5, c.position.z + d[k][2]))); }); await X.frames(1); }
+    } else if (a < 0.98) { const id = pick(['a-button', 'b-button']); log.push('press ' + id); try { await X.press('right', id, 1); await X.press('right', id, 0); } catch (e) { /* no such button */ } }
+    else { log.push('eat'); await X.hand(side, at(G.camera).map((v, k) => v - (k === 1 ? 0.1 : 0))); }
+    check();
+  }
+  return { n, bodies: G.bodies.length, map: window.__map, saw: [...seen].join(', ') };
+};
+window.__fuzzLog = [];`;
+async function fuzzChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8'), seed = +(process.env.SEED || 1), secs = +(process.env.SECS || 40);
+  const maps = (process.env.MAP || 'playground,baboon,arena,lobby').split(',');
+  const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, undefined, iwer)));
+  const errs = [];
+  for (const [n, p] of [['A', A], ['B', B]]) { p.on('pageerror', (e) => errs.push(`${n} ${e.message} ${(e.stack || '').split('\n').slice(1, 6).join(' | ')}`)); p.on('console', (m) => { if (/FRAME ERROR|failed|NaN/.test(m.text())) errs.push(`${n} ${m.text()}`); }); }
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP + ';' + FUZZ); }
+  const res = await Promise.all([A, B].map((p, i) => p.evaluate(([s, t, m]) => window.fuzz(s, t, m), [seed * 2 + i, secs, maps]).catch((e) => ({ err: e.message.split('\n')[0] }))));
+  const alive = await Promise.all([A, B].map((p) => p.evaluate(async () => { const f0 = window.__net.G.renderer.info.render.frame; await new Promise((r) => setTimeout(r, 1500)); return window.__net.G.renderer.info.render.frame - f0; })));
+  console.log('  fuzz', JSON.stringify(res), 'frames after', alive.join());
+  for (const e of [...new Set(errs)].slice(0, 12)) console.log('  ERROR', e);
+  ok(!errs.length && res.every((r) => !r.err) && alive.every((n) => n > 3), `${secs} s of anything on ${maps.join(', ')} (seed ${seed}): no errors, and the game still runs`);
+}
+
+// ---------- the lobby in a pretend headset: every button and paint tin with the tip of the finger you see ----------
+async function lobbyChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
+  const A = await openClient(browser, 'A', '?map=lobby', fs.readFileSync(process.env.IWER_JS, 'utf8'));
+  await enterVR(A);
+  const r = await A.evaluate(async () => {
+    const P = window.__proto, G = window.__net.G, V = X.V, L = G.lobby, h = () => G.hands.find((q) => q.handedness === 'right'), out = {};
+    const at = (o) => { o.updateWorldMatrix(true, false); return o.getWorldPosition(V([0, 0, 0])); };
+    // the right index fingertip to t, coming down on it from 15 cm above; back: which way you stand from it
+    const poke = async (t, back, depth = 0.015) => {
+      await X.head(t.x + back[0] * 0.6, 0, t.z + back[1] * 0.6, [-back[0], -back[1]]);
+      await X.hand('right', [t.x + back[0] * 0.2, t.y + 0.35, t.z + back[1] * 0.2], [-back[0] * 0.3, -1, -back[1] * 0.3]);
+      const tip = V([0, 0, 0]), touch = async (y) => { for (let i = 0; i < 2; i++) { G.indexTip(h(), tip); const g = h().grip.getWorldPosition(V([0, 0, 0])); await X.hand('right', [g.x + t.x - tip.x, g.y + y - tip.y, g.z + t.z - tip.z]); } G.indexTip(h(), tip); return tip.distanceTo(V([t.x, y, t.z])); };
+      const off = await touch(t.y + 0.15);
+      for (const y of [0.09, 0.05, 0.025, 0.01, -depth]) await touch(t.y + y);
+      await X.frames(3);
+      const high = h().grip.getWorldPosition(V([0, 0, 0])).y - t.y;   // the palm is still well above it
+      await touch(t.y + 0.15); await X.hand('right', [t.x + back[0] * 0.4, t.y + 0.4, t.z + back[1] * 0.4]);
+      return { off, high };
+    };
+    const R = L.radio, key = () => JSON.stringify([R.state.track, R.state.playing]);
+    out.radio = [];
+    for (const i of [2, 0, 1]) { const k = key(), c = at(R.buttons[i].cap); out.palm = await poke(V([c.x, c.y + 0.004, c.z]), [0, -1], 0.004); out.radio.push(key() !== k); }
+    out.dye = 0;
+    for (const b of L.buckets) { const c = at(b.g); G.setMyColor(0x123456); await poke(V([c.x, c.y + 0.16, c.z]), [-1, 0]); if (G.myColor === b.color) out.dye++; }
+    out.tins = L.buckets.length;
+    const pk = G.modePickers[0], q = pk.g.getWorldQuaternion(G.camera.quaternion.clone()), side = V([0, 0, 1]).applyQuaternion(q);
+    out.modes = [];
+    G.scene.visible = true;   // (a button only works where it can be seen)
+    for (const t of pk.tiles) { const c = at(t.mesh); await poke(V([c.x, c.y + 0.02, c.z]), [side.x, side.z]); out.modes.push(pk.sel); }
+    G.scene.visible = false;
+    out.shop = [];
+    for (const s of L.store.stands) { const w = G.myCosmetics, c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [0, 1]); out.shop.push(G.myCosmetics !== w); await new Promise((d) => setTimeout(d, 700)); }
+    // the watch on your right wrist, with the left index finger; then the flashlight on A, and a snap turn
+    const O = L.spawn;
+    await X.head(O.x, 0, O.z, [0, -1]);
+    await X.hand('right', [O.x + 0.1, 0.75, O.z - 0.4], [-0.9, 0.1, -0.4]);
+    const face = P.watch.children[1], tip = V([0, 0, 0]), left = G.hands.find((q) => q.handedness === 'left');
+    await X.hand('left', [O.x - 0.2, 0.85, O.z - 0.35], [0.8, -0.3, -0.5]);
+    out.watch = [];
+    for (const b of P.watchButtons) {
+      const before = JSON.stringify(G.settings);
+      for (const z of [0.06, 0.004]) for (let i = 0; i < 2; i++) {
+        face.updateWorldMatrix(true, false); const t = face.localToWorld(V([b.at.x, b.at.y, z]));
+        G.indexTip(left, tip); const g = left.grip.getWorldPosition(V([0, 0, 0]));
+        await X.hand('left', [g.x + t.x - tip.x, g.y + t.y - tip.y, g.z + t.z - tip.z]);
+      }
+      out.watch.push(JSON.stringify(G.settings) !== before);
+      await X.hand('left', [O.x - 0.2, 0.85, O.z - 0.35]);
+    }
+    await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0); out.torch = [G.flashlight.on];
+    await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0); out.torch.push(G.flashlight.on);
+    const yaw = () => G.rig.rotation.y, y0 = yaw();
+    window.__xr.controllers.right.updateAxes('thumbstick', 1, 0); await X.frames(3); window.__xr.controllers.right.updateAxes('thumbstick', 0, 0); await X.frames(3);
+    out.turn = Math.round(Math.abs(G.rig.quaternion.angleTo(G.rig.quaternion.clone().setFromAxisAngle(V([0, 1, 0]), y0))) * 57.3);
+    return out;
+  });
+  console.log('  lobby', JSON.stringify(r));
+  ok(r.watch.every(Boolean), `every button of the watch works with the other hand's fingertip (${r.watch.filter(Boolean).length} of ${r.watch.length})`);
+  ok(r.torch[0] === true && r.torch[1] === false && r.turn > 10, `A turns the flashlight on and off, the stick turns you (${r.turn} degrees)`);
+  ok(r.radio.every(Boolean), 'the boombox: next, pause and play with a fingertip');
+  ok(r.dye === r.tins, `every paint tin dyes your coat when a finger dips in it (${r.dye} of ${r.tins})`);
+  ok(new Set(r.modes).size === r.modes.length, `every mode can be picked with a fingertip (${r.modes})`);
+  ok(r.shop.length === 2 && r.shop.every(Boolean), 'the hat and the glasses go on with a fingertip');
+  leave(A); await A.close();
+}
+
+// two map changes while the first room is still answering: you end up in the second map's room
+async function roomsCheck(p, room) {
+  await p.evaluate(() => { const N = window.__net.G.NET; N.setMap('lobby'); N.setMap('arena'); });
+  const size = (m) => rooms.get(`${m}-${room}`)?.members.size ?? 0, t0 = Date.now();
+  while (Date.now() - t0 < 8000 && !(size('arena') === 1 && !size('lobby') && await p.evaluate(() => window.__net.net.joined))) await sleep(200);
+  await sleep(300);
+  ok(size('arena') === 1 && !size('lobby') && await p.evaluate(() => window.__net.net.joined && window.__net.net.map === 'arena'), `changing maps twice in a row lands in the last one's room (${[...rooms].filter(([, r]) => r.members.size).map(([n]) => n)})`);
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
+  if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
+  if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
   if (process.env.FRUIT_ONLY) { await fruitChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');
+  if (process.env.ROOMS_ONLY) { await roomsCheck(A, 'public-1'); await browser.close(); return; }
   const B = await openClient(browser, 'B');
   await sleep(500);
   const st = async (p) => p.evaluate(() => ({ room: window.__net.net.room, players: window.__net.net.players, nr: window.__net.net.myNr }));
@@ -1002,6 +1150,7 @@ async function arenaChecks(browser) {
   ok(rooms.get('ape-code-42')?.members.size === 2 && !rooms.get('baboon-code-42')?.members.size, 'back in the playground room 42');
   const back = await bab.evaluate(() => ({ scale: window.__proto.playerBody.scale.x, rip: window.__proto.HOOKS.canRip(), apes: window.__proto.bodies.filter((b) => b.ape && b.ape.id < 100000).length }));
   ok(back.scale === 1 && back.rip && back.apes >= 5, 'the baboon is an ape again, the dummies are back');
+  await roomsCheck(bab, 'code-42');
   await A.screenshot({ path: path.join(OUT, 'A-desktop.png') });
   for (const p of [A, B, C]) { leave(p); await p.close(); }
   await weaponChecks(browser);

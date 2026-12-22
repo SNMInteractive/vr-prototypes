@@ -263,10 +263,10 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
   diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.055, 0.007, 0.005 ), bDry * 0.8 );
   diffuseColor.a = bA * mix( 0.86, 0.985, smoothstep( 0.0, 0.12, bH ) );`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.1, 0.6, bDry );')
-      .replace('#include <normal_fragment_maps>', 'normal = normalize( normal - ( vBx * bSlope.x - vBz * bSlope.y ) * ( 1.0 - bDry * 0.7 ) );');
+      .replace('#include <normal_fragment_maps>', 'normal = normalize( normal - ( vBx * bSlope.x - vBz * bSlope.y ) * ( 1.0 - bDry * 0.7 ) );\n  vec2 bM = ( vBuv - 0.5 ) * vBsize * 2.0; normal = normalize( normal + ( vBx * sin( bM.x * 31.0 + bM.y * 17.0 + vBd.y ) + vBz * sin( bM.y * 37.0 - bM.x * 13.0 ) ) * 0.02 * smoothstep( 0.05, 0.3, bH ) );   // (not quite level: the shine breaks up)');
   };
-  const lit = decalMat.onBeforeCompile;   // (the room mirrored in it, but as red as it is)
-  decalMat.onBeforeCompile = (sh) => { lit(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.indirectSpecular *= vec3( 0.5, 0.13, 0.12 ) * ( 0.35 + 0.65 * smoothstep( 0.0, 0.25, bH ) );'); };
+  const lit = decalMat.onBeforeCompile;   // (the room mirrored in it, but as red as it is; seen flat across the floor it shines more, so a pool far off still looks wet)
+  decalMat.onBeforeCompile = (sh) => { lit(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  float bGr = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) ); bGr *= bGr * ( 1.0 - bDry );\n  reflectedLight.indirectSpecular *= mix( vec3( 0.5, 0.13, 0.12 ), vec3( 2.6, 1.5, 1.4 ), bGr ) * ( 0.35 + 0.65 * smoothstep( 0.0, 0.25, bH ) );'); };
   decalMat.customProgramCacheKey = () => 'blood-floor';
   const decals = new THREE.InstancedMesh(flat, decalMat, MAXD);
   decals.frustumCulled = false; decals.renderOrder = 1; decals.count = 0;
