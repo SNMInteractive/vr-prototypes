@@ -1,27 +1,30 @@
 // Blood in the air, on the floor and on the walls (Shady, Dec 22: "make the gore the absolute best").
 //
 // In the air: every drop is a flat card that always faces you, with a drop drawn on it that is as round, long or broken
-// up as its speed makes it, so a spurt is strings and beads and mist instead of red marbles. Where it bursts out hard, a
-// few torn sheets of blood open up for a moment before they come apart. All of them are one draw.
+// up as its speed makes it, so a spurt is strings and beads instead of red marbles. Where it bursts out hard, sheets of
+// blood open up and come apart into webs, strings and beads (assets/gore/burst.webp, tools/gore/make_burst.py). All of
+// them are one draw. Puffs of fine spray hang in the air for a moment: a second one, only while there are any.
 // On things: the shapes of assets/gore/blood.webp (tools/gore/make_blood.py), one draw for them all. A pool spreads
 // along its own outline and grows as long as blood runs into it, runs creep down the walls, and it all dries slowly.
 import * as THREE from 'three';
 
-const MAXP = 3000, MAXD = 600;
+const MAXP = 3000, MAXD = 600, MAXM = 28;
 const POOL = 0, SPLAT = 4, SMEAR = 6, SLANT = 8, RUN = 12;   // cells of the picture
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = THREE.MathUtils.clamp;
 const POOL_MAX = 0.42;       // m, how far one pool can spread
 
 // D: scene, hit(p, normal) -> how deep in a wall or floor (hit.last: which box), gravity(), low() reduced gore?,
-// hand(p, size) -> true if it landed on your hand, walls() -> do the boxes of this map look like what they are
+// hand(p, size) -> true if it landed on your hand, walls() -> do the boxes of this map look like what they are,
+// eye -> where you look from, touch(at, v, size, armed) -> 2 if it landed on somebody (gore/spatter.js)
 export function createBlood(D) {
   const root = new THREE.Group();
   root.name = 'blood';
   D.scene.add(root);
   // ---------- drops ----------
   const pPos = new Float32Array(MAXP * 3).fill(-100), pVel = new Float32Array(MAXP * 3), pLife = new Float32Array(MAXP), pSize = new Float32Array(MAXP);
-  const pSheet = new Uint8Array(MAXP), pSpan = new Float32Array(MAXP);   // a sheet: 1 + its cell of the picture, how long it lasts
+  const pSheet = new Uint8Array(MAXP), pSpan = new Float32Array(MAXP);   // a sheet: 1 + its cell of the burst picture, how long it lasts
+  const pOut = new Uint8Array(MAXP);           // has it been out in the air yet (it starts inside a wound)
   let pNext = 0;
   const geo = new THREE.InstancedBufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
@@ -33,9 +36,11 @@ export function createBlood(D) {
   geo.setAttribute('iPos', iPos); geo.setAttribute('iVel', iVel);
   const pic = new THREE.TextureLoader().load(new URL('../assets/gore/blood.webp', import.meta.url).href);
   pic.colorSpace = THREE.NoColorSpace; pic.anisotropy = 4;
+  const burst = new THREE.TextureLoader().load(new URL('../assets/gore/burst.webp', import.meta.url).href);
+  burst.colorSpace = THREE.NoColorSpace; burst.anisotropy = 2;
   const dropMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.07, metalness: 0, emissive: 0x0c0001, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide });
   dropMat.onBeforeCompile = (sh) => {
-    sh.uniforms.bPic = { value: pic };
+    sh.uniforms.bBurst = { value: burst };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec4 iPos; attribute vec4 iVel;
@@ -50,8 +55,9 @@ varying vec3 vDrop; varying vec3 vAlong; varying vec3 vAcross; varying vec3 vToE
   float dThin = 1.0 / ( 1.0 + 0.3 * ( dLong - 1.0 ) );
   vec3 transformed = iPos.xyz + ( dB * position.x * dThin + dA * position.y * dLong ) * iPos.w * 1.25;
   vDrop = vec3( position.x, position.y * dLong / dThin, dLong / dThin );
-  if ( iVel.w >= 1.0 ) {
-    transformed = iPos.xyz + ( dB * position.x + dA * position.y * ( 1.0 + min( dFast * 0.3, 1.1 ) ) ) * iPos.w;
+  if ( iVel.w >= 1.0 ) {   // a sheet: a fan opens from where it came out, a crown round its middle
+    float dFan = step( iVel.w, 2.999 );
+    transformed = iPos.xyz + ( dB * position.x + dA * ( position.y + dFan * 0.9 ) * mix( 1.0, 1.25, dFan ) ) * iPos.w;
     vDrop = vec3( position.xy, 1.0 );
   }
   vAlong = ( viewMatrix * vec4( dA, 0.0 ) ).xyz; vAcross = ( viewMatrix * vec4( dB, 0.0 ) ).xyz; vToEye = ( viewMatrix * vec4( dEye, 0.0 ) ).xyz;`);
@@ -59,7 +65,7 @@ varying vec3 vDrop; varying vec3 vAlong; varying vec3 vAcross; varying vec3 vToE
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vDrop; varying vec3 vAlong; varying vec3 vAcross; varying vec3 vToEye; flat varying float vSeed;
-uniform sampler2D bPic;
+uniform sampler2D bBurst;
 // half as thick as this at y along a drop k long: round when slow, else a thread with beads strung on it, thin in places
 float bWide( float y, float k ) {
   float e = max( 0.0, 1.0 - y * y / ( k * k ) );
@@ -71,18 +77,15 @@ float bWide( float y, float k ) {
       .replace('#include <map_fragment>', `
   float bR = 0.0, bS = 0.0, bX = 0.0, bThick = 0.0;
   vec2 bLean = vec2( 0.0 );
-  if ( vSeed >= 1.0 ) {   // a sheet: holes open in it and eat it up
+  if ( vSeed >= 1.0 ) {   // a sheet: it tears into a web, the web into strings, the strings into beads
     float bCell = floor( vSeed - 1.0 ), bAge = fract( vSeed );
-    vec2 bC = ( vec2( mod( bCell, 4.0 ), 3.0 - floor( bCell / 4.0 ) ) + clamp( vDrop.yx * 0.5 + 0.5, 0.01, 0.99 ) ) / 4.0;
-    const float bE = 1.5 / 1024.0;
-    vec2 bT = ( vec2( 2.0 + step( 9.5, bCell ), 2.0 ) + clamp( vDrop.yx * vec2( 0.45, 0.33 ) + 0.5, 0.01, 0.99 ) ) / 4.0;   // (streaks: it tears lengthwise)
-    float bTear = 0.55 + 0.45 * bAge;
-    float bF = texture2D( bPic, bC ).r * mix( 1.0, texture2D( bPic, bT ).r * 1.2, bTear );
-    bLean = vec2( texture2D( bPic, bC + vec2( 0.0, bE ) ).r * mix( 1.0, texture2D( bPic, bT + vec2( 0.0, bE ) ).r * 1.2, bTear ), texture2D( bPic, bC + vec2( bE, 0.0 ) ).r * mix( 1.0, texture2D( bPic, bT + vec2( bE, 0.0 ) ).r * 1.2, bTear ) ) - bF;
-    bLean = - bLean * 11.0;
-    float bLevel = mix( 0.2, 0.9, bAge );
+    vec2 bC = ( vec2( bCell, 1.0 ) + clamp( vDrop.yx * 0.5 + 0.5, 0.005, 0.995 ) ) * vec2( 0.25, 0.5 );
+    const vec2 bE = vec2( 1.5 / 1024.0, 1.5 / 512.0 );
+    float bF = texture2D( bBurst, bC ).r;
+    bLean = ( bF - vec2( texture2D( bBurst, bC + vec2( 0.0, bE.y ) ).r, texture2D( bBurst, bC + vec2( bE.x, 0.0 ) ).r ) ) * 9.0;
+    float bLevel = mix( 0.2, 0.8, bAge * bAge * 0.35 + bAge * 0.65 );
     diffuseColor.a = clamp( ( bF - bLevel ) / max( fwidth( bF ), 0.002 ) + 0.5, 0.0, 1.0 );
-    bThick = ( bF - bLevel ) * 1.3;
+    bThick = ( bF - bLevel ) * 1.1;
   } else {
     bR = bWide( vDrop.y, vDrop.z );
     bS = clamp( ( bR - bWide( vDrop.y + 0.12, vDrop.z ) ) / 0.12, -1.4, 1.4 );
@@ -90,7 +93,7 @@ float bWide( float y, float k ) {
     diffuseColor.a = clamp( ( bR - abs( vDrop.x ) ) / max( fwidth( vDrop.x ), 0.0001 ) + 0.5, 0.0, 1.0 );
     bThick = sqrt( max( 0.0, 1.0 - bX * bX ) ) * bR;
   }
-  diffuseColor.rgb = mix( vec3( 0.34, 0.006, 0.012 ), vec3( 0.1, 0.0, 0.004 ), smoothstep( 0.1, 0.75, bThick ) );`)
+  diffuseColor.rgb = mix( vec3( 0.42, 0.007, 0.012 ), vec3( 0.13, 0.0, 0.004 ), smoothstep( 0.05, 0.75, bThick ) );`)
       .replace('#include <normal_fragment_begin>', `
   float faceDirection = 1.0;
   vec3 normal = normalize( vAcross * ( bX + bLean.x ) + vAlong * ( bS + bLean.y ) + vToEye * ( sqrt( max( 0.0, 1.0 - bX * bX ) ) + 0.12 ) );
@@ -101,29 +104,126 @@ float bWide( float y, float k ) {
   drops.frustumCulled = false;
   root.add(drops);
 
+  // ---------- mist: puffs of spray too fine to see the drops of ----------
+  const mPos = new Float32Array(MAXM * 3), mVel = new Float32Array(MAXM * 3), mAge = new Float32Array(MAXM).fill(1), mSpan = new Float32Array(MAXM).fill(1), mBig = new Float32Array(MAXM), mThick = new Float32Array(MAXM);
+  let mNext = 0;
+  const mGeo = new THREE.InstancedBufferGeometry();
+  mGeo.setAttribute('position', geo.attributes.position); mGeo.setIndex(geo.index); mGeo.instanceCount = 0;
+  const mAt = (n) => new THREE.InstancedBufferAttribute(new Float32Array(MAXM * n), n).setUsage(THREE.DynamicDrawUsage), iPuff = mAt(4), iGo = mAt(4);   // where, how big; how fast, cell + how thick
+  mGeo.setAttribute('iPuff', iPuff); mGeo.setAttribute('iGo', iGo);
+  // lit once per corner: it covers a lot of picture for how little there is to see in it
+  const mistMat = new THREE.ShaderMaterial({
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), bBurst: { value: burst } },
+    lights: true, fog: true, transparent: true, depthWrite: false,
+    vertexShader: `#include <common>
+#include <fog_pars_vertex>
+#include <lights_pars_begin>
+attribute vec4 iPuff; attribute vec4 iGo;
+varying vec2 vMuv; varying vec4 vMist;
+void main() {
+  vec3 eye = normalize( cameraPosition - iPuff.xyz ), go = iGo.xyz - eye * dot( iGo.xyz, eye );
+  float fast = length( go ), c = floor( iGo.w );
+  vec3 a = fast > 0.02 ? go / fast : normalize( vec3( 0.0, 1.0, 0.0 ) - eye * eye.y + vec3( 0.001, 0.0, 0.0 ) ), b = cross( a, eye );
+  vec4 mvPosition = viewMatrix * vec4( iPuff.xyz + ( b * position.x + a * position.y * ( 1.0 + min( fast * 0.35, 0.8 ) ) ) * iPuff.w, 1.0 );
+  gl_Position = projectionMatrix * mvPosition;
+  vMuv = ( vec2( c, 0.0 ) + position.xy * 0.495 + 0.5 ) * vec2( 0.25, 0.5 );
+  vec3 at = mvPosition.xyz, lit = ambientLightColor, toEye = normalize( - at );
+  IncidentLight L;
+  #if NUM_POINT_LIGHTS > 0
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) { getPointLightInfo( pointLights[ i ], at, L ); lit += L.color * 0.6; }
+  #pragma unroll_loop_end
+  #endif
+  #if NUM_SPOT_LIGHTS > 0
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) { getSpotLightInfo( spotLights[ i ], at, L ); lit += L.color * 0.6; }
+  #pragma unroll_loop_end
+  #endif
+  #if NUM_DIR_LIGHTS > 0
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) { getDirectionalLightInfo( directionalLights[ i ], L ); lit += L.color * 0.6; }
+  #pragma unroll_loop_end
+  #endif
+  #if NUM_HEMI_LIGHTS > 0
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) { lit += getHemisphereLightIrradiance( hemisphereLights[ i ], toEye ); }
+  #pragma unroll_loop_end
+  #endif
+  vMist = vec4( lit * RECIPROCAL_PI * vec3( 0.36, 0.008, 0.014 ), fract( iGo.w ) );
+  #include <fog_vertex>
+}`,
+    fragmentShader: `#include <common>
+#include <fog_pars_fragment>
+uniform sampler2D bBurst; varying vec2 vMuv; varying vec4 vMist;
+void main() {
+  gl_FragColor = vec4( vMist.rgb, texture2D( bBurst, vMuv ).r * vMist.a );
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}`,
+  });
+  const mists = new THREE.Mesh(mGeo, mistMat);
+  mists.frustumCulled = false; mists.renderOrder = 3;
+  root.add(mists);
+  function puff(x, y, z, vx, vy, vz, big, thick) {
+    const i = mNext, k = i * 3; mNext = (mNext + 1) % MAXM;
+    mPos[k] = x; mPos[k + 1] = y; mPos[k + 2] = z; mVel[k] = vx; mVel[k + 1] = vy; mVel[k + 2] = vz;
+    mAge[i] = 0; mSpan[i] = rnd(0.4, 0.8); mBig[i] = big; mThick[i] = thick;
+  }
+  function stepMist(dt) {
+    let live = 0;
+    for (let i = 0; i < MAXM; i++) {
+      if (mAge[i] >= 1) continue;
+      mAge[i] += dt / mSpan[i];
+      if (mAge[i] >= 1) continue;
+      const k = i * 3, o = live * 4, a = mAge[i], drag = Math.max(0, 1 - 4.5 * dt);
+      mVel[k] *= drag; mVel[k + 1] = mVel[k + 1] * drag - 0.9 * dt; mVel[k + 2] *= drag;
+      for (let c = 0; c < 3; c++) { mPos[k + c] += mVel[k + c] * dt; iPuff.array[o + c] = mPos[k + c]; iGo.array[o + c] = mVel[k + c]; }
+      iPuff.array[o + 3] = mBig[i] * (0.4 + 0.75 * Math.sqrt(a));
+      iGo.array[o + 3] = i % 4 + Math.min(0.99, mThick[i] * Math.min(1, a * 14) * (1 - a) ** 1.4);
+      live++;
+    }
+    mGeo.instanceCount = live;
+    mists.visible = live > 0;
+    if (live) for (const at of [iPuff, iGo]) { at.clearUpdateRanges(); at.addUpdateRange(0, live * 4); at.needsUpdate = true; }
+  }
+
   const scale = () => (D.low() ? 0.45 : 1);
   function put(pos, x, y, z, size) {
     const i = pNext, k = i * 3; pNext = (pNext + 1) % MAXP;
     pPos[k] = pos.x; pPos[k + 1] = pos.y; pPos[k + 2] = pos.z;
     pVel[k] = x; pVel[k + 1] = y; pVel[k + 2] = z;
-    pLife[i] = rnd(6, 10); pSize[i] = size; pSheet[i] = 0;
+    pLife[i] = rnd(6, 10); pSize[i] = size; pSheet[i] = 0; pOut[i] = 0;
     return i;
   }
+  const _e = new THREE.Vector3();
   function emit(pos, dir, count, speed, spread) {
     count = Math.max(1, Math.round(count * scale()));
     for (let n = 0; n < count; n++) {
-      const sp = speed * rnd(0.4, 1.2), u = Math.random(), s = u < 0.66 ? rnd(0.001, 0.0021) : u < 0.95 ? rnd(0.002, 0.0036) : rnd(0.0034, 0.0052);
+      const sp = speed * rnd(0.4, 1.2), u = Math.random(), s = u < 0.6 ? rnd(0.0013, 0.0027) : u < 0.9 ? rnd(0.0026, 0.0048) : rnd(0.0046, 0.0085);
       put(pos, dir.x * sp + rnd(-0.5, 0.5) * spread, dir.y * sp + rnd(-0.5, 0.5) * spread, dir.z * sp + rnd(-0.5, 0.5) * spread, s);
     }
+    const hard = clamp((speed - 0.9) / 2.2, 0, 1) * clamp(count / 30, 0.25, 1);
     // a hard burst: sheets of it, for a moment
-    if (speed > 1.1 && count >= 10) for (let n = Math.min(7, Math.ceil(count * 0.09)); n > 0; n--) {
-      const sp = speed * rnd(0.25, 0.75), i = put(pos, dir.x * sp + rnd(-0.5, 0.5) * spread, dir.y * sp + rnd(-0.5, 0.5) * spread, dir.z * sp + rnd(-0.5, 0.5) * spread, rnd(0.011, 0.026) * Math.min(1.4, 0.65 + count / 70));
-      pSheet[i] = 1 + (Math.random() < 0.6 ? SLANT + (Math.random() * 4 | 0) : SPLAT + (Math.random() * 2 | 0)); pSpan[i] = pLife[i] = rnd(0.1, 0.22);
+    if (speed > 1.1 && count >= 8) {
+      const at = _e.copy(D.eye).sub(pos).normalize().dot(dir) / Math.max(0.01, dir.length());   // (coming at you?)
+      for (let n = 1 + Math.round(hard * 3 + Math.random()); n > 0; n--) {
+        const sp = speed * rnd(0.12, 0.4), w = spread * 0.8, i = put(pos, dir.x * sp + rnd(-0.5, 0.5) * w, dir.y * sp + rnd(-0.5, 0.5) * w, dir.z * sp + rnd(-0.5, 0.5) * w, rnd(0.6, 1.15) * (0.035 + 0.1 * hard));
+        pSheet[i] = 1 + (at > 0.75 ? 2 : 0) + (Math.random() * 2 | 0); pSpan[i] = pLife[i] = rnd(0.16, 0.3) + 0.1 * hard;
+      }
     }
     // a hard hit tears some of it into mist
-    if (speed > 1.9 && count >= 12) for (let n = Math.min(60, count) * 0.6 | 0; n > 0; n--) {
-      const sp = speed * rnd(0.6, 1.7), w = spread * 1.7 + 0.5;
-      put(pos, dir.x * sp + rnd(-0.5, 0.5) * w, dir.y * sp + rnd(-0.5, 0.5) * w, dir.z * sp + rnd(-0.5, 0.5) * w, rnd(0.0005, 0.001));
+    if (speed > 1.5 && count >= 10) for (let n = 1 + Math.round(hard * 2); n > 0; n--) {
+      const sp = speed * rnd(0.3, 0.9), w = spread * 1.2;
+      puff(pos.x, pos.y, pos.z, dir.x * sp + rnd(-0.5, 0.5) * w, dir.y * sp + rnd(-0.5, 0.5) * w, dir.z * sp + rnd(-0.5, 0.5) * w, rnd(0.7, 1.2) * (0.07 + 0.13 * hard), 0.35 + 0.45 * hard);
+    }
+  }
+  // a cut artery: one unbroken string of it, for as long as this is called. n: drops for this frame, dt: how long that was
+  function jet(pos, dir, speed, n, thick, dt) {
+    n *= scale();
+    for (n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); n > 0; n--) {
+      const sp = speed * rnd(0.93, 1.04), t = Math.random() * dt, i = put(pos, dir.x * sp + rnd(-0.07, 0.07), dir.y * sp + rnd(-0.07, 0.07), dir.z * sp + rnd(-0.07, 0.07), thick * rnd(0.55, 1.3));
+      for (let c = 0; c < 3; c++) pPos[i * 3 + c] += pVel[i * 3 + c] * t;
     }
   }
 
@@ -233,7 +333,7 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
     lay(SMEAR + (Math.random() * 2 | 0), x, y, z, wide * rnd(1.1, 1.5), wide * rnd(0.7, 1), Math.atan2(-dz, dx), 0.05, 0.8);
   }
   function clearDecals() { used = next = 0; decals.count = 0; decalR.fill(0); pools.clear(); }
-  function clear() { pLife.fill(0); pPos.fill(-100); geo.instanceCount = 0; clearDecals(); }
+  function clear() { pLife.fill(0); pPos.fill(-100); geo.instanceCount = 0; mAge.fill(1); clearDecals(); }
 
   const _b = new THREE.Vector3(), _v = new THREE.Vector3();
   // how far from the middle of the face it hit to its edge (m): nothing hangs over the end of a box
@@ -248,15 +348,15 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
     _b.addScaledVector(_n, depth);
     const edge = room(D.hit.last, _b, _n), gs = scale();
     if (_n.y > 0.5) {
-      if (s < 0.001) { if (roll < 0.12 && edge > 0.01) addDecal(_b.x, _b.y, _b.z, rnd(0.004, 0.009)); return; }
-      if (roll < 0.3) { if (edge > 0.05) pour(_b.x, _b.y, _b.z, (s / 0.002) ** 2, edge); return; }
+      if (s < 0.0015 && roll > 0.5) { if (roll < 0.12 && edge > 0.01) addDecal(_b.x, _b.y, _b.z, rnd(0.004, 0.009)); return; }
+      if (roll < 0.3) { if (edge > 0.05) pour(_b.x, _b.y, _b.z, Math.min(5, (s / 0.0028) ** 2), edge); return; }
       if (roll > 0.62) return;
-      const r = s * rnd(2.6, 5.5);
+      const r = s * rnd(2.6, 5.5) * (s > 0.004 ? 0.8 : 1);
       if (edge < r) return;
       if (hs > 1.1) lay(SLANT + (Math.random() * 4 | 0), _b.x, _b.y, _b.z, Math.min(r * (1.6 + hs * 0.5), edge) * gs, r * 1.5 * gs, Math.atan2(-pVel[k + 2], pVel[k]), 0.05, 0.6);
       else lay(SPLAT + (Math.random() * 2 | 0), _b.x, _b.y, _b.z, r * 1.9 * gs, r * 1.9 * gs, Math.random() * 6.28, 0.05, 0.6);
     } else if (Math.abs(_n.y) < 0.5 && D.walls() && s > 0.0009 && roll < 0.5) {
-      const run = s > 0.0026 && roll < 0.2, size = (run ? rnd(0.1, 0.24) : s * rnd(4, 9)) * gs;
+      const run = s > 0.0026 && roll < 0.2, size = (run ? rnd(0.1, 0.24) : Math.min(0.05, s * rnd(4, 9))) * gs;
       if (edge > size * (run ? 0.45 : 1) && _b.y > (run ? size * 1.4 : 0.02)) wall(_b, _n, size, run, _v.set(pVel[k], pVel[k + 1], pVel[k + 2]));
     }
   }
@@ -264,24 +364,31 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
   function step(dt) {
     time.value += dt;
     const g = D.gravity() * dt, low = D.low() ? 0.8 : 1;
-    let live = 0;
+    let live = 0, looks = low < 1 ? 60 : 260;
     for (let i = 0; i < MAXP; i++) {
       if (pLife[i] <= 0) continue;
-      const k = i * 3, sheet = pSheet[i], drag = Math.max(0, 1 - (sheet ? 3 : 0.12 + 0.0011 / pSize[i]) * dt);   // small ones are held up by the air
-      pVel[k] *= drag; pVel[k + 1] = pVel[k + 1] * drag - g; pVel[k + 2] *= drag;
+      const k = i * 3, sheet = pSheet[i], fall = sheet ? g * 0.35 : g, drag = Math.max(0, 1 - (sheet ? 3 : 0.12 + 0.0011 / pSize[i]) * dt);   // small ones are held up by the air
+      pVel[k] *= drag; pVel[k + 1] = pVel[k + 1] * drag - fall; pVel[k + 2] *= drag;
       pPos[k] += pVel[k] * dt; pPos[k + 1] += pVel[k + 1] * dt; pPos[k + 2] += pVel[k + 2] * dt;
       pLife[i] -= dt;
       _b.set(pPos[k], pPos[k + 1], pPos[k + 2]);
       let gone = pLife[i] <= 0 || (!sheet && D.hand(_b, pSize[i]));
+      // the big ones and some of the others land on bodies too
+      if (!gone && !sheet && looks > 0 && (i % 2 === 0 || pSize[i] > 0.0042) && pSize[i] > 0.0012) {
+        looks--;
+        const t = D.touch(_b, _v.set(pVel[k], pVel[k + 1], pVel[k + 2]), pSize[i], pOut[i]);
+        if (t === 0) pOut[i] = 1; else if (t === 2) gone = true;
+      }
       if (!gone && !sheet) { const depth = D.hit(_b, _n); if (depth) { land(i, depth); gone = true; } }
       if (gone) { pLife[i] = 0; pPos[k + 1] = -100; continue; }
       const o = live * 4, age = sheet ? 1 - pLife[i] / pSpan[i] : 0;
-      iPos.array[o] = pPos[k]; iPos.array[o + 1] = pPos[k + 1]; iPos.array[o + 2] = pPos[k + 2]; iPos.array[o + 3] = pSize[i] * low * (sheet ? 0.45 + 0.75 * Math.sqrt(age) : 1);
+      iPos.array[o] = pPos[k]; iPos.array[o + 1] = pPos[k + 1]; iPos.array[o + 2] = pPos[k + 2]; iPos.array[o + 3] = pSize[i] * low * (sheet ? 0.3 + 0.75 * age ** 0.6 : 1);
       iVel.array[o] = pVel[k]; iVel.array[o + 1] = pVel[k + 1]; iVel.array[o + 2] = pVel[k + 2]; iVel.array[o + 3] = sheet ? sheet + Math.min(0.99, age) : (i * 0.618034) % 1;
       live++;
     }
     geo.instanceCount = live;
     drops.visible = live > 0;
+    stepMist(dt);
     if (live) for (const at of [iPos, iVel]) { at.clearUpdateRanges(); at.addUpdateRange(0, live * 4); at.needsUpdate = true; }
     // pools creep outward
     if ((still = (still + 1) % 3) === 0) for (const [i, o] of pools) {
@@ -291,5 +398,5 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
       decalR[i] = o.s * 0.8;
     }
   }
-  return { emit, step, addDecal, pour, wall, smear, clear, clearDecals, decalP, decalR, MAXD, pools, root, get live() { return geo.instanceCount; } };
+  return { emit, jet, step, addDecal, pour, wall, smear, clear, clearDecals, decalP, decalR, MAXD, pools, root, get live() { return geo.instanceCount; } };
 }

@@ -17,7 +17,7 @@ const MAX_PIECES = 26;       // parts one ape can be in
 const rnd = (a, b) => a + Math.random() * (b - a), clamp = THREE.MathUtils.clamp;
 
 // D: scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, spreadPoints, addStrand, emitBlood,
-// spawnGib, playSound, cutSeam, bodyOfPiece, findPiece, nearestPiece, flesh (the meat material), EYE_MAT, BLEED_TIME, crater(p, cap, group)
+// gush(wound, how much, blade's speed), spawnGib, playSound, cutSeam, bodyOfPiece, findPiece, nearestPiece, flesh (the meat material), EYE_MAT, BLEED_TIME, crater(p, cap, group)
 // an eye cut open: the white wall, the dark red lining, clear jelly with a little blood in it
 const EYE_IN = [[0, 0.78, 0.72, 0.66], [0.7, 0.7, 0.6, 0.54], [1.0, 0.2, 0.03, 0.03], [1.7, 0.16, 0.05, 0.05], [3.5, 0.3, 0.2, 0.18], [9, 0.38, 0.29, 0.26]];
 function eyeInside(mm) {
@@ -379,9 +379,8 @@ export function createCutting(D) {
       if (!w.fresh) continue;
       w.fresh = false;
       const n = w.n.clone().applyQuaternion(q.node.getWorldQuaternion(_q)), k = clamp(w.area / 0.012, 0.15, 1.6);
-      for (const pt of w.pts) D.emitBlood(q.node.localToWorld(_v.copy(pt)), n, 2 + 7 * k, 1.2 + 1.2 * k, 0.8);
-      D.emitBlood(q.node.localToWorld(_v.copy(w.pts[0])), _v2.copy(op.v).multiplyScalar(0.3).add(n).normalize(), 8 + 26 * k, 2 + 1.4 * k, 0.8);
-      for (let i = 0; i < Math.round(1 + 3 * k); i++) D.spawnGib(q.node.localToWorld(_v.copy(w.pts[i])), n.clone().multiplyScalar(rnd(0.6, 2)).addScaledVector(op.v, 0.3).add(_v2.set(rnd(-0.5, 0.5), rnd(0, 0.9), rnd(-0.5, 0.5))));
+      D.gush(w, 0.75 * k, op.v);
+      for (let i = 0; i < Math.round(0.4 + 2.2 * k); i++) D.spawnGib(q.node.localToWorld(_v.copy(w.pts[i])), n.clone().multiplyScalar(rnd(0.6, 2)).addScaledVector(op.v, 0.3).add(_v2.set(rnd(-0.5, 0.5), rnd(0, 0.9), rnd(-0.5, 0.5))));
       at.copy(q.node.localToWorld(_v.copy(w.pts[0])));
       if (w.area > 0.0012) bone = true;
     }

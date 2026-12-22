@@ -13,7 +13,7 @@ import { HIDDEN } from './batch.js';
 const ATTRS = { position: 3, normal: 3, color: 3, tone: 3, toneUv: 2, skinIndex: 4, skinWeight: 4 };
 const _m = new THREE.Matrix4(), _c = new THREE.Vector3(), _p = new THREE.Vector3();
 
-// D: scene, bodies, woundMat
+// D: scene, bodies, woundMat, spatter() (the blood on them, gore/spatter.js)
 export function createSkins(D) {
   const apes = new Map();      // ape -> { parts, bones, mesh, own, wounds }
   const root = new THREE.Group();
@@ -59,7 +59,7 @@ export function createSkins(D) {
     const skel = new THREE.Skeleton(Array(nb).fill(stub), Array(nb).fill(stub.matrixWorld));
     skel.update = () => {};    // (pose() does it, once a frame)
     if (!S.mesh) {
-      S.mesh = new THREE.SkinnedMesh(geo, pieces[0].skins[0].material);
+      S.mesh = new THREE.SkinnedMesh(geo, D.spatter()?.matOf(ape) ?? pieces[0].skins[0].material);
       S.mesh.matrixAutoUpdate = false;
       S.mesh.boundingSphere = new THREE.Sphere();
       root.add(S.mesh);
@@ -198,6 +198,7 @@ export function createSkins(D) {
     if (S.wounds) { S.wounds.geometry.dispose(); S.wounds.removeFromParent(); }
     S.skel.dispose();
     apes.delete(S.ape);
+    D.spatter()?.drop(S.ape);
   }
   // once a frame, after everything has moved
   const now = new Map();

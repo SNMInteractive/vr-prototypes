@@ -79,6 +79,7 @@ export function createRemoteApes(G) {
   function remove(nr) {
     const p = players.get(nr);
     if (!p) return;
+    G.spatter?.removeHost(nr);
     p.group.removeFromParent();
     p.beam.removeFromParent();
     p.group.traverse((o) => { if (o.material?.map) o.material.map.dispose(); });
@@ -100,7 +101,7 @@ export function createRemoteApes(G) {
     const V = (a) => new THREE.Vector3(...a);
     const eyes = V(info.eyes), hinge = V(info.jaw_hinge);
     const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
-    const body = G.toneMat(p.color), bodyIn = G.toneMat(p.color, undefined, undefined, true);
+    const body = G.toneMat(p.color, undefined, undefined, false, false, G.CLEAN), bodyIn = G.toneMat(p.color, undefined, undefined, true, false, G.CLEAN);
     const handMat = G.toneMat(p.color, undefined, undefined, false, true);   // the hands carry blood stains (index.html HAND BLOOD)
     const bones = {}, handMeshes = {};
     root.traverse((o) => {
@@ -155,6 +156,9 @@ export function createRemoteApes(G) {
     const headSk = G.skinApeNeck(head, bones.chest, chestRel, jaw);   // the neck bends between the head and the body
     const talk = G.makeTalk ? G.makeTalk(headG, jawG, mouthParts, headSk) : null;   // the mouth stretches open as they talk
     const cos = G.dressApe ? G.dressApe({ headG, chestBone: bones.chest, chestRel }) : null;   // hat, glasses, badge (cosmetics.js)
+    const skins = [headSk];
+    rig.traverse((o) => { if (o.isSkinnedMesh && (o.material === body || o.material === bodyIn)) skins.unshift(o); });
+    G.spatter?.addHost(p.nr, skins, [body, bodyIn], () => p.group.visible && !p.look.hidden && !p.look.ghost);   // blood lands on them (gore/spatter.js)
     return { sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, bodyIn, handMat, handMeshes, cos };
   }
 

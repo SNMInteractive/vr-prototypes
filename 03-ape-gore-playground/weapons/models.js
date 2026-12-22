@@ -159,20 +159,31 @@ const BUILD = {   // kind -> { metal: [parts], matte: [parts] }
 
 // grain for things that have no uv: noise laid on in the model's own metres. metal: scratches along the blade,
 // smudges that dull the shine, dark old stains; else: long grain, pores, worn places
-function weather(mat, metal) {
+// gore: blood on it (x: how much, 0..1; it thickens from y to z, m up the weapon)
+const CLEAN = { value: new THREE.Vector3() };
+function weather(mat, metal, gore = CLEAN) {
   mat.onBeforeCompile = (s) => {
     s.uniforms.aNoise = { value: NOISE.texture };
+    s.uniforms.aGore = gore;
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOb, vOn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOb = position; vOn = normal;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOb, vOn;\nuniform sampler2D aNoise;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOb, vOn;\nuniform sampler2D aNoise;\nuniform vec3 aGore;')
       .replace('#include <color_fragment>', `#include <color_fragment>
 	vec2 oP = abs( vOn.x ) > 0.6 ? vOb.zy : vec2( vOb.x + vOb.z * 0.37, vOb.y );
 	vec4 oA = texture2D( aNoise, oP * 2.3 ), oB = texture2D( aNoise, oP * vec2( ${metal ? '26.0, 1.6' : '15.0, 2.4'} ) ), oC = texture2D( aNoise, oP * 7.0 + 0.4 );
 	${metal ? `float worn = smoothstep( 0.52, 0.72, oC.r * 0.7 + oA.g * 0.3 );
 	diffuseColor.rgb *= 0.86 + 0.3 * oB.g;
-	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.2, 0.13, 0.095 ), worn * 0.32 );` : 'diffuseColor.rgb *= ( 0.68 + 0.62 * oB.g ) * ( 0.8 + 0.4 * oC.r );'}`)
+	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.2, 0.13, 0.095 ), worn * 0.32 );` : 'diffuseColor.rgb *= ( 0.68 + 0.62 * oB.g ) * ( 0.8 + 0.4 * oC.r );'}
+	float gOn = 0.0;
+	if ( aGore.x > 0.0 ) {   // smeared along the blade, thin and red at the edges, thick and dark where it gathers
+		vec4 gA = texture2D( aNoise, oP * vec2( 11.0, 2.1 ) + 0.21 ), gB = texture2D( aNoise, oP * 9.0 + 0.7 );
+		float gK = aGore.x * mix( 0.34, 0.74, smoothstep( aGore.y, aGore.z, vOb.y ) ), gT = gK - clamp( ( gA.r * 0.55 + gB.r * 0.3 + gB.g * 0.15 - 0.5 ) * 3.2 + 0.5, 0.02, 1.0 );
+		gOn = smoothstep( -0.03, 0.05, gT );
+		diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.36, 0.008, 0.012 ), vec3( 0.11, 0.0015, 0.005 ), smoothstep( 0.0, 0.4, gT ) ), gOn * 0.97 );
+	}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-	normal = normalize( normal + vec3( oB.b - 0.5, oB.a - 0.5, 0.0 ) * ${metal ? '0.16' : '0.4'} + vec3( oC.b - 0.5, oC.a - 0.5, 0.0 ) * 0.14 );`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\troughnessFactor = clamp( roughnessFactor * ( 0.55 + 0.9 * oA.r ) + worn * 0.4, 0.12, 1.0 );');
+	normal = normalize( normal + ( 1.0 - 0.7 * gOn ) * vec3( oB.b - 0.5, oB.a - 0.5, 0.0 ) * ${metal ? '0.16' : '0.4'} + vec3( oC.b - 0.5, oC.a - 0.5, 0.0 ) * 0.14 );`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\troughnessFactor = clamp( roughnessFactor * ( 0.55 + 0.9 * oA.r ) + worn * 0.4, 0.12, 1.0 );\n\troughnessFactor = mix( roughnessFactor, 0.16, gOn );')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n\tmetalnessFactor *= 1.0 - gOn;');
   };
   mat.customProgramCacheKey = () => (metal ? 'arena-steel' : 'arena-grip');
   return mat;
@@ -195,6 +206,21 @@ export function createWeapons(G) {
     g.userData.kind = kind;
     return g;
   }
+
+  // blood on a weapon, k more of it (0..1 is all it takes). It gets materials of its own then: the same shaders, its own amount
+  function stain(mesh, k) {
+    const kind = mesh.userData.kind, len = SPEC[kind]?.blade;
+    if (kind === 'fruit') return;
+    let g = mesh.userData.gore;
+    if (!g) {
+      g = mesh.userData.gore = { value: len ? new THREE.Vector3(0, len[0] - 0.04, len[0] + (len[1] - len[0]) * 0.4) : new THREE.Vector3(0, -0.1, 0.12) };
+      const own = [];
+      for (const m of mesh.children) if (m.material === metalMat || m.material === matteMat) own.push(m.material = weather(m.material.clone(), m.material === metalMat, g));
+      mesh.addEventListener('removed', () => own.forEach((m) => m.dispose()));
+    }
+    g.value.x = THREE.MathUtils.clamp(g.value.x + k, 0, 1);
+  }
+  const same = (mesh, old) => { if (old.userData.gore) stain(mesh, old.userData.gore.value.x); };   // (another copy of the same weapon)
 
   // ---------- in the fist (WebXR grip space: -Z up out of the fist past the thumb, +Y back along the forearm, fingers forward -Y) ----------
   const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
@@ -289,7 +315,7 @@ export function createWeapons(G) {
     for (const f of flashes) flashI.setMatrixAt(n++, _m.compose(f.p, f.q, _s.setScalar(f.s * (1 - f.t / 0.07 * 0.6))));
     flashI.count = n; flashI.instanceMatrix.needsUpdate = true;
   }
-  return { make, has: (kind) => !!geo[kind], gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, mats: [metalMat, matteMat, fruitMat, glassMat] };
+  return { make, stain, same, has: (kind) => !!geo[kind], gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, mats: [metalMat, matteMat, fruitMat, glassMat] };
 }
 
 // ---------- sounds: tones and thumps (Shady: no windy, hissing sounds) ----------
