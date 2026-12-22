@@ -50,6 +50,8 @@ HAND_S = 1.35                # our hands, bigger to suit his thick arms (scaled 
 ape_sdf.WRIST_TAPER = (0.05, 0.024, 0.105, 0.024)   # only a thin neck from the palm, hidden inside the forearm's end
 WRIST_SLIM_R = 0.034         # his forearm narrows to this at its end, just inside the back of our hand
 WRIST_CUT = 0.022            # his arm ends 2.2 cm past his wrist joint, inside the back of our hand
+WRIST_IN = 0.003             # ... at least this deep under the hand's skin
+WRIST_IN_FROM = -0.004       # from this far up the arm from the joint (above it the arm is the outside)
 
 def log(*a): print('[shady]', *a, flush=True)
 
@@ -639,6 +641,25 @@ def fit_hands(his, J, ape, tris=3200):
         Q = H_['wrist'] + np.outer(a, his_d) + radial * f[:, None]
         me.vertices.foreach_set('co', Q.ravel().astype(np.float32)); me.update()
         log(side, 'cuff radius', round(cuff_r, 3), 'his arm end', round(r_end, 3), '-> x', round(want, 2))
+        # (Dec 22, Shady: "you made the wrist come out again") the forearm's end lies inside the back of the hand
+        # and moves with it; since the hand got flatter (HAND_FLAT) its rim poked 2-6 mm out through the hand's
+        # skin. Pull every point of it that isn't at least WRIST_IN deep in the hand toward the arm's line.
+        from mathutils.bvhtree import BVHTree
+        hb = BVHTree.FromPolygons([v.co.copy() for v in h.data.vertices], [p_.vertices[:] for p_ in h.data.polygons])
+        Q = np.array([v.co[:] for v in me.vertices]); q = Q - H_['wrist']; a = q @ his_d
+        radial = q - np.outer(a, his_d); r = np.linalg.norm(radial, axis=1)
+        moved = 0; worst = 0.0
+        for i in np.nonzero((a > WRIST_IN_FROM) & (a < WRIST_CUT + 0.01) & (r < 0.12))[0]:
+            k = 1.0; base = H_['wrist'] + his_d * a[i]
+            for _ in range(40):
+                p_ = base + radial[i] * k
+                loc, n, _, _ = hb.find_nearest(Vector(p_))
+                if loc is None or (Vector(p_) - loc).dot(n) < -WRIST_IN: break
+                k *= 0.97
+            if k < 1.0:
+                moved += 1; worst = max(worst, 1 - k); Q[i] = base + radial[i] * k
+        me.vertices.foreach_set('co', Q.ravel().astype(np.float32)); me.update()
+        log(side, 'forearm end kept inside the hand:', moved, 'points pulled in, up to', round(worst * 100), '%')
     # his hands off: everything past the wrist joint (inside our cuff)
     def past_wrist(c):
         for s in (-1, 1):
