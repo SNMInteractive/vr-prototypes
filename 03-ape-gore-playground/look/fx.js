@@ -6,26 +6,12 @@ import { FX } from './surface.js';
 
 const noise = { value: NOISE.texture };
 
-// fires: [{ x, y, z, s, candle }] (s: width of the fire in metres; candle: one small flame, no embers); dust: { n, color, box } motes that stay round your eyes
-export function createAir(parent, fires, dust = null) {
-  const at = [], kind = [];   // a quad each: place + size, and [what, seed, seed, seed]
-  let sd = 1;
-  const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
-  for (const f of fires) {
-    if (f.candle) { at.push([f.x, f.y - 0.01, f.z, f.s]); kind.push([0, r(), r(), r()]); continue; }
-    at.push([f.x, f.y + f.s * 0.5, f.z, f.s * 4.6]); kind.push([1, r(), r(), r()]);
-    for (let i = 0; i < 3; i++) { const a = i * 2.1 + r(); at.push([f.x + Math.cos(a) * f.s * 0.17, f.y - 0.03, f.z + Math.sin(a) * f.s * 0.17, f.s * (0.85 + r() * 0.35)]); kind.push([0, r(), r(), r()]); }
-    for (let i = 0; i < 7; i++) { at.push([f.x, f.y + 0.1, f.z, f.s]); kind.push([2, r(), r(), r()]); }
-  }
-  for (let i = 0; i < (dust?.n ?? 0); i++) { at.push([0, 0, 0, 0.006 + r() * 0.009]); kind.push([3, r(), r(), r()]); }
-  const g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1);
-  g.index = q.index; g.attributes.position = q.attributes.position; g.attributes.uv = q.attributes.uv;
-  g.setAttribute('aAt', new THREE.InstancedBufferAttribute(new Float32Array(at.flat()), 4));
-  g.setAttribute('aKind', new THREE.InstancedBufferAttribute(new Float32Array(kind.flat()), 4));
-  g.instanceCount = at.length;
-  const U = { t: { value: 0 }, eye: { value: new THREE.Vector3() }, aNoise: noise, dustC: { value: new THREE.Color(dust?.color ?? 0) }, dustB: { value: new THREE.Vector3(...(dust?.box ?? [1, 1, 1])) } };
-  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
-    uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+// What fires and dust are drawn with: quads, each a place + size (aAt) and what it is (aKind.x: 0 a flame, 1 a round
+// glow, 2 an ember, 3 dust, 4 a glow lying on the ground; then three random numbers). Also used by weapons/fire.js.
+const flameUniforms = (dust) => ({ t: { value: 0 }, eye: { value: new THREE.Vector3() }, aNoise: noise, dustC: { value: new THREE.Color(dust?.color ?? 0) }, dustB: { value: new THREE.Vector3(...(dust?.box ?? [1, 1, 1])) } });
+export function flameMaterial(dust = null) {
+  return new THREE.ShaderMaterial({
+    uniforms: flameUniforms(dust), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
     vertexShader: /* glsl */`
 attribute vec4 aAt, aKind;
 uniform float t;
@@ -46,6 +32,8 @@ void main() {
 		p += vec3( ( aKind.w - 0.5 ) * aAt.w * 0.9 + sin( k * 9.0 + aKind.y * 20.0 ) * 0.13 * k, k * ( 1.0 + 1.4 * aKind.w ) * ( 0.7 + aAt.w ), ( aKind.y - 0.5 ) * aAt.w * 0.9 + cos( k * 8.0 + aKind.z * 20.0 ) * 0.13 * k );
 		c = position.xy * 0.02 * ( 1.0 - 0.6 * k );
 		vA = ( 1.0 - k ) * smoothstep( 0.0, 0.08, k );
+	} else if ( aKind.x > 3.5 ) {
+		vA = 0.8 + 0.12 * sin( t * 6.0 + aKind.y * 30.0 ) + 0.08 * sin( t * 15.0 + aKind.z * 30.0 );
 	} else {
 		vec3 d = aKind.yzw * dustB + vec3( t * 0.09, - t * 0.025, t * 0.05 ) + 0.2 * sin( t * 0.4 + aKind.zwy * 20.0 );
 		p = eye + mod( d - eye, dustB ) - 0.5 * dustB;
@@ -57,7 +45,8 @@ void main() {
 		vec3 to = cameraPosition - p;
 		vec3 side = normalize( vec3( to.z, 0.0, - to.x ) + vec3( 1e-4, 0.0, 0.0 ) );
 		mv = viewMatrix * vec4( p + side * c.x + vec3( 0.0, c.y, 0.0 ), 1.0 );
-	} else mv.xy += c;
+	} else if ( aKind.x > 3.5 ) mv = viewMatrix * vec4( p + vec3( c.x, 0.0, c.y ), 1.0 );
+	else mv.xy += c;
 	gl_Position = projectionMatrix * mv;
 }`,
     fragmentShader: /* glsl */`
@@ -80,7 +69,7 @@ void main() {
 		f *= smoothstep( 1.0, 0.72, y );
 		float heat = clamp( f * ( 1.45 - y * 0.95 ), 0.0, 1.0 );
 		col = ( vec3( 1.0, 0.16, 0.02 ) * smoothstep( 0.0, 0.4, heat ) + vec3( 0.35, 0.36, 0.03 ) * smoothstep( 0.25, 0.75, heat ) + vec3( 0.0, 0.2, 0.32 ) * smoothstep( 0.7, 1.0, heat ) ) * 0.72;
-	} else if ( vK.x < 1.5 ) {
+	} else if ( vK.x < 1.5 || vK.x > 3.5 ) {
 		float d = max( 0.0, 1.0 - 2.0 * length( q ) );
 		col = vec3( 1.0, 0.36, 0.09 ) * d * d * d * 0.42 * vA;
 	} else {
@@ -90,7 +79,28 @@ void main() {
 	gl_FragColor = vec4( col, 1.0 );
 	#include <colorspace_fragment>
 }`,
-  }));
+  });
+}
+
+// fires: [{ x, y, z, s, candle }] (s: width of the fire in metres; candle: one small flame, no embers); dust: { n, color, box } motes that stay round your eyes
+export function createAir(parent, fires, dust = null) {
+  const at = [], kind = [];   // a quad each: place + size, and [what, seed, seed, seed]
+  let sd = 1;
+  const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+  for (const f of fires) {
+    if (f.candle) { at.push([f.x, f.y - 0.01, f.z, f.s]); kind.push([0, r(), r(), r()]); continue; }
+    at.push([f.x, f.y + f.s * 0.5, f.z, f.s * 4.6]); kind.push([1, r(), r(), r()]);
+    for (let i = 0; i < 3; i++) { const a = i * 2.1 + r(); at.push([f.x + Math.cos(a) * f.s * 0.17, f.y - 0.03, f.z + Math.sin(a) * f.s * 0.17, f.s * (0.85 + r() * 0.35)]); kind.push([0, r(), r(), r()]); }
+    for (let i = 0; i < 7; i++) { at.push([f.x, f.y + 0.1, f.z, f.s]); kind.push([2, r(), r(), r()]); }
+  }
+  for (let i = 0; i < (dust?.n ?? 0); i++) { at.push([0, 0, 0, 0.006 + r() * 0.009]); kind.push([3, r(), r(), r()]); }
+  const g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1);
+  g.index = q.index; g.attributes.position = q.attributes.position; g.attributes.uv = q.attributes.uv;
+  g.setAttribute('aAt', new THREE.InstancedBufferAttribute(new Float32Array(at.flat()), 4));
+  g.setAttribute('aKind', new THREE.InstancedBufferAttribute(new Float32Array(kind.flat()), 4));
+  g.instanceCount = at.length;
+  const mat = flameMaterial(dust), U = mat.uniforms;
+  const m = new THREE.Mesh(g, mat);
   m.frustumCulled = false; m.renderOrder = 5; m.userData.noShadow = true;
   parent.add(m);
   return (dt, eye) => { U.t.value += dt; if (eye) U.eye.value.copy(eye); g.instanceCount = FX.value > 0 ? at.length : at.length - (dust?.n ?? 0); };

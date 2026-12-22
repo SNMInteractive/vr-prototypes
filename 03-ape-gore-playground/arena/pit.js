@@ -180,10 +180,11 @@ export function buildPit(parent) {
   const P = (kind, x, y, z) => pads.push({ kind, pos: new THREE.Vector3(x, y, z) });
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   four((q) => {
-    let p = turn(q, 0, -15); P('sword', p[0], 0, p[1]);
+    let p = turn(q, 0, -15); P(q % 2 ? 'katana' : 'sword', p[0], 0, p[1]);
     p = turn(q, 11.6, -12.2); P(q % 2 ? 'axe' : 'pistol', p[0], 0, p[1]);
     p = turn(q, 17, -17); P(q % 2 ? 'pistol' : 'axe', p[0], 0, p[1]);
     p = turn(q, -15, -21.5); P('pistol', p[0], LOW.h, p[1]);
+    p = turn(q, 5.2, -9.4); P('molotov', p[0], 0, p[1]);
     p = turn(q, 16, -1.6); spawns.push(V(p[0], 0, p[1]));
     p = turn(q, -13, -17.6); spawns.push(V(p[0], 0, p[1]));
     p = turn(q, 0, -21.6); spawns.push(V(p[0], 0, p[1]));

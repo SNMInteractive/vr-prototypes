@@ -1,6 +1,8 @@
-// The Arena's weapons and the bone fruit: what they look like, how they sit in your fist, what they do.
-//   sword, axe: swing them; the faster the edge moves, the deeper it cuts
+// The weapons (the Arena and the playground) and the Arena's bone fruit: what they look like, how they sit in your
+// fist, what they do.
+//   sword, katana, axe: swing them; the faster the edge moves, the deeper it cuts
 //   pistol, shotgun: trigger to fire; the plate on the back shows the shots left; empty, it only clicks
+//   molotov: throw it; the bottle breaks on what it hits and burns there (fire.js)
 // Models are made here from simple shapes in the game's chunky style (no files). In a model's own frame the
 // guns point down -z with their top up +y, the blades stand up +y with the cutting edge toward +x, and the
 // origin is the middle of the fist.
@@ -8,14 +10,20 @@ import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { NOISE } from '../look/textures.js';
 
-export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone'];   // (their numbers go over the net)
+export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov'];   // (their numbers go over the net)
 export const SPEC = {
-  // melee: dmg [slow, fast] at speeds [slow, fast] (m/s of the blade), cool: s before the same ape can be hit again
-  sword: { name: 'SWORD', melee: true, dmg: [30, 58], speed: [1.9, 5.5], cool: 0.4, blade: [0.1, 0.68], push: 1.2 },
-  axe: { name: 'AXE', melee: true, dmg: [44, 85], speed: [2.4, 6.0], cool: 0.6, blade: [0.36, 0.58], push: 2.2 },
+  // melee: dmg [slow, fast] at speeds [slow, fast] (m/s of the blade), cool: s before the same ape can be hit again,
+  // blade: from, to (m up the weapon), edge, tip: how far forward the edge and the point are, sever: m/s that takes a limb
+  // off a body (flesh.js), pitch: of its swing
+  sword: { name: 'SWORD', melee: true, dmg: [30, 58], speed: [1.9, 5.5], cool: 0.4, blade: [0.1, 0.68], push: 1.2, sever: 3.6 },
+  axe: { name: 'AXE', melee: true, dmg: [44, 85], speed: [2.4, 6.0], cool: 0.6, blade: [0.36, 0.58], edge: 0.12, push: 2.2, sever: 3.4, pitch: 0.8, blunt: true },
+  // the katana: longer and quicker than the sword, takes less of a swing, cuts cleaner
+  katana: { name: 'KATANA', melee: true, dmg: [32, 64], speed: [1.7, 5.0], cool: 0.32, blade: [0.1, 0.84], tip: -0.036, push: 0.9, sever: 2.7, pitch: 1.35 },
   // guns: dmg per pellet, spread (rad), wait between shots (s), shots, reach (m), near: full damage up to here (m)
   pistol: { name: 'PISTOL', dmg: 27, pellets: 1, spread: 0.008, wait: 0.26, ammo: 6, reach: 60, near: 60, push: 0.8, muzzle: 0.27, kick: 0.2 },
   shotgun: { name: 'SHOTGUN', dmg: 13, pellets: 8, spread: 0.075, wait: 0.8, ammo: 4, reach: 30, near: 5, push: 3.2, muzzle: 0.42, kick: 0.42 },
+  // breaks: m/s into something that breaks it, throw: x your hand's speed, rag: m up to the burning end
+  molotov: { name: 'MOLOTOV', breaks: 2.2, throw: 1.4, rag: 0.175, push: 0 },
   fruit: { name: 'BONE FRUIT' },
   bone: { name: 'BROKEN BONE', push: 1.1 },   // sticking out of a torn-off part (gore/duel.js): not a thing you pick up by itself
 };
@@ -30,10 +38,11 @@ function part(geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   g.deleteAttribute('uv');
   return toCreasedNormals(g, 1);   // round things smooth, corners sharp
 }
-// a blade: cross-sections going up, each [y, x of the back, x of the edge, half thickness]; sharp along the edge
+// a blade: cross-sections going up, each [y, x of the back, x of the edge, half thickness, where its ridge is (0.62
+// of the way to the edge)]; sharp along the edge
 function blade(rows, color, edgeColor) {
   const pos = [], col = [], c = new THREE.Color(color), e = new THREE.Color(edgeColor);
-  const ring = ([y, b, f, t]) => { const m = b + (f - b) * 0.62; return [[b, y, t * 0.7], [m, y, t], [f, y, 0], [m, y, -t], [b, y, -t * 0.7]]; };
+  const ring = ([y, b, f, t, w = 0.62]) => { const m = b + (f - b) * w; return [[b, y, t * 0.7], [m, y, t], [f, y, 0], [m, y, -t], [b, y, -t * 0.7]]; };
   const tri = (p, q, r, k) => { for (const v of [p, q, r]) { pos.push(...v); col.push(...(k ? e : c).toArray()); } };
   for (let i = 0; i < rows.length - 1; i++) {
     const A = ring(rows[i]), Z = ring(rows[i + 1]);
@@ -62,6 +71,33 @@ const BUILD = {   // kind -> { metal: [parts], matte: [parts] }
     for (let i = 0; i < 6; i++) matte.push(part(new THREE.TorusGeometry(0.0178, 0.0035, 4, 9), WOOD2, 0, -0.06 + i * 0.022, 0, Math.PI / 2 + 0.25));
     for (const s of [-1, 1]) matte.push(part(cyl(0.012, 0.017, 0.085, 7), BONE, s * 0.045, 0.077, 0, 0, 0, s * 1.35), part(new THREE.SphereGeometry(0.0175, 7, 6), BONE, s * 0.088, 0.097, 0.007), part(new THREE.SphereGeometry(0.0175, 7, 6), BONE, s * 0.09, 0.083, -0.007));
     return { metal, matte };
+  },
+  katana() {   // a long bow of a blade with a wavy temper line, an iron guard with teeth in it, a bone grip bound in black
+    const rows = [], N = 22, bow = (y) => -0.078 * (y - 0.1) ** 2;
+    for (let i = 0; i <= N; i++) { const u = i / N, y = 0.1 + 0.69 * u, w = 0.0355 - 0.007 * u; rows.push([y, bow(y) - w * 0.5, bow(y) + w * 0.5, 0.0052 - 0.0016 * u, 0.56 + 0.1 * Math.sin(i * 1.9) * (i % 3 ? 1 : 0.4)]); }
+    rows.push([0.82, bow(0.82) - 0.0135, bow(0.82) + 0.006, 0.003, 0.5], [0.846, bow(0.846) - 0.012, bow(0.846) - 0.0085, 0.001, 0.5]);
+    const metal = [blade(rows, 0x9aa0a8, 0xf4f8fa), part(bx(0.0395, 0.03, 0.0135), BRASS, 0.0005, 0.098, 0), part(cyl(0.044, 0.044, 0.0075, 8).scale(1, 1, 0.86), 0x23252a, 0, 0.0785, 0), part(cyl(0.0475, 0.0475, 0.004, 8).scale(1, 1, 0.86), DARK, 0, 0.0785, 0),
+      part(cyl(0.0185, 0.0175, 0.018, 10).scale(1.12, 1, 0.86), BRASS, 0, 0.066, 0), part(cyl(0.0185, 0.0165, 0.022, 10).scale(1.12, 1, 0.86), 0x23252a, 0, -0.142, 0)];
+    const matte = [part(cyl(0.0168, 0.0162, 0.2, 10).scale(1.12, 1, 0.86), BONE, 0, -0.037, 0)];
+    for (let i = 0; i < 9; i++) for (const s of [-1, 1]) matte.push(part(new THREE.TorusGeometry(0.0172, 0.0034, 4, 10).scale(1.12, 0.86, 1.5), 0x1c1a1e, 0, 0.049 - i * 0.0215, 0, Math.PI / 2 + s * 0.42));   // the binding, crossing over itself
+    for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283 + 0.52; matte.push(part(new THREE.ConeGeometry(0.0072, 0.02, 5), BONE, Math.cos(a) * 0.0535, 0.0785, Math.sin(a) * 0.046, 0, -a, -Math.PI / 2)); }
+    matte.push(part(cyl(0.0028, 0.0028, 0.05, 5), 0x9c1c20, 0.013, -0.172, 0.006, 0, 0, 0.35), part(cyl(0.0028, 0.0028, 0.045, 5), 0x9c1c20, 0.011, -0.17, -0.007, 0.3, 0, 0.2), part(cyl(0.0035, 0.009, 0.03, 6), 0x7c1418, 0.0225, -0.206, 0.006, 0, 0, 0.25), part(cyl(0.0035, 0.008, 0.026, 6), 0x7c1418, 0.0165, -0.202, -0.014, 0.25, 0, 0.15));
+    return { metal, matte };
+  },
+  molotov() {   // a squat bottle with fuel in it, a skull scrawled on its torn label, a rag stuffed in the neck
+    const prof = [[0, -0.078], [0.03, -0.078], [0.0365, -0.071], [0.0375, -0.06], [0.0375, 0.022], [0.034, 0.042], [0.0225, 0.062], [0.0148, 0.076], [0.0138, 0.1], [0.0176, 0.103], [0.0176, 0.112], [0.0135, 0.114]];
+    const g = part(new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 16), 0x3f6a34), p = g.attributes.position, c = g.attributes.color, a = new THREE.Color(0x8a4a12), b = new THREE.Color(0x3f6a34), k = new THREE.Color();
+    for (let i = 0; i < p.count; i++) { k.copy(a).lerp(b, THREE.MathUtils.smoothstep(p.getY(i), 0.0, 0.03)); c.setXYZ(i, k.r, k.g, k.b); }   // the fuel shows amber through the green glass
+    const label = part(new THREE.CylinderGeometry(0.0382, 0.0382, 0.05, 12, 1, true, -1.15, 2.3), 0xd8c8a0, 0, -0.026, 0);
+    const lp = label.attributes.position;
+    for (let i = 0; i < lp.count; i++) if (lp.getY(i) < -0.04) lp.setY(i, lp.getY(i) + 0.007 * Math.sin(lp.getX(i) * 260));   // (torn along the bottom)
+    const on = (geo, color, u, y) => part(geo, color, Math.sin(u) * 0.0388, y, Math.cos(u) * 0.0388, 0, u, 0), ink = 0x2a1410;
+    const matte = [label, on(new THREE.CircleGeometry(0.0145, 10), ink, 0, -0.02), on(bx(0.015, 0.012, 0.0006), ink, 0, -0.036)];
+    for (const s of [-1, 1]) matte.push(on(new THREE.CircleGeometry(0.0042, 7), 0xd8c8a0, s * 0.15, -0.021).translate(0, 0, 0.0009), on(bx(0.0016, 0.008, 0.0006), 0xd8c8a0, s * 0.09, -0.038).translate(0, 0, 0.0009));
+    const RAG = 0xc4b494, SOOT = 0x2c2420;
+    matte.push(part(cyl(0.0125, 0.0115, 0.03, 7), RAG, 0, 0.121, 0), part(cyl(0.007, 0.0135, 0.03, 6), RAG, 0.002, 0.148, 0.001, 0.12, 0, -0.18), part(cyl(0.0035, 0.0072, 0.024, 5), SOOT, 0.0065, 0.17, -0.001, -0.1, 0, -0.3),
+      part(bx(0.014, 0.05, 0.003), RAG, 0.018, 0.108, 0.004, 0, 0.3, 0.3), part(bx(0.012, 0.036, 0.003), RAG, -0.015, 0.112, -0.006, 0.1, -0.4, -0.42));
+    return { metal: [], matte, glass: [g] };
   },
   axe() {   // a bearded axe on a crooked haft, a bone spike at its back
     const metal = [];
@@ -131,13 +167,15 @@ export function createWeapons(G) {
   const metalMat = weather(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.7, roughness: 0.36, envMap: G.envMap ?? null, envMapIntensity: 1.9 }), true);
   const matteMat = weather(new THREE.MeshLambertMaterial({ vertexColors: true }), false);
   const fruitMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x7a1408 });
+  const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.08, envMap: G.envMap ?? null, envMapIntensity: 2.4, emissive: 0x140a02 });
   const geo = {};
-  for (const k of KINDS) if (BUILD[k]) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte) }; }
+  for (const k of KINDS) if (BUILD[k]) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte), glass: b.glass ? mergeGeometries(b.glass) : null }; }
   function make(kind) {
     const g = new THREE.Group();
     g.name = `Arena_${kind}`;
     if (geo[kind].metal) g.add(new THREE.Mesh(geo[kind].metal, metalMat));
     g.add(new THREE.Mesh(geo[kind].matte, kind === 'fruit' ? fruitMat : matteMat));
+    if (geo[kind].glass) g.add(new THREE.Mesh(geo[kind].glass, glassMat));
     g.userData.kind = kind;
     return g;
   }
@@ -149,8 +187,8 @@ export function createWeapons(G) {
   // how a weapon is turned in the grip's frame; guns: the barrel's rise and its turn to the side (rad)
   function gripQuat(kind, out, tilt = GUN_TILT, side = 0) {
     if (kind === 'fruit') return out.copy(FRUIT_Q);
-    if (SPEC[kind].melee) {   // blade up out of the fist leaning forward, its edge forward
-      const s = Math.sin(BLADE_TILT), c = Math.cos(BLADE_TILT);
+    if (SPEC[kind].melee || kind === 'molotov') {   // blade (or bottle) up out of the fist leaning forward, its edge forward
+      const lean = SPEC[kind].melee ? BLADE_TILT : 0.08, s = Math.sin(lean), c = Math.cos(lean);
       _m.makeBasis(_x.set(0, -c, s), _y.set(0, -s, -c), _z.set(1, 0, 0));
     } else {
       const s = Math.sin(tilt), c = Math.cos(tilt), a = Math.sin(side), b = Math.cos(side);
@@ -235,7 +273,7 @@ export function createWeapons(G) {
     for (const f of flashes) flashI.setMatrixAt(n++, _m.compose(f.p, f.q, _s.setScalar(f.s * (1 - f.t / 0.07 * 0.6))));
     flashI.count = n; flashI.instanceMatrix.needsUpdate = true;
   }
-  return { make, gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, mats: [metalMat, matteMat, fruitMat] };
+  return { make, has: (kind) => !!geo[kind], gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, mats: [metalMat, matteMat, fruitMat, glassMat] };
 }
 
 // ---------- sounds: tones and thumps (Shady: no windy, hissing sounds) ----------
@@ -249,6 +287,17 @@ export function weaponSounds(buf, SND) {
   SND.swing = buf(0.2, (t) => { const u = t / 0.2; return Math.sin(Math.PI * u) ** 2 * Math.sin(TAU * (150 * t + 420 * t * t)) * 0.5; });   // a low tone rising: the blade's weight, not air
   SND.clang = buf(0.6, (t) => (Math.sin(TAU * 1270 * t) * 0.5 + Math.sin(TAU * 1913 * t) * 0.35 + Math.sin(TAU * 2740 * t) * 0.25) * Math.exp(-t * 11) * Math.min(1, t * 2000), 0.6);
   SND.cut = buf(0.3, (t) => Math.sin(TAU * (130 * t - 130 * t * t)) * Math.exp(-t * 24) + (t > 0.02 ? Math.sin(TAU * (620 * (t - 0.02) - 1500 * (t - 0.02) ** 2)) * Math.exp(-(t - 0.02) * 26) * 0.5 : 0), 0.85);
+  SND.slice = buf(0.34, (t) => (Math.sin(TAU * (900 * t - 1100 * t * t)) * Math.exp(-t * 34) * 0.55 + Math.sin(TAU * (210 * t - 190 * t * t)) * Math.exp(-t * 20)) * Math.min(1, t * 1500), 0.85);   // clean through: a bright glide over a wet drop
+  SND.shing = buf(0.9, (t) => { const e = Math.min(1, t * 40) * Math.exp(-t * 5.5); return e * (Math.sin(TAU * (1850 * t + 260 * t * t)) * 0.4 + Math.sin(TAU * (2790 * t + 300 * t * t)) * 0.28 + Math.sin(TAU * 4130 * t) * 0.12 * Math.exp(-t * 6)); }, 0.5);
+  // the molotov: its rag catching, the bottle breaking (a handful of glassy pings), the fire taking hold, burning
+  const pings = (n, spread, lo, hi, dec, seed) => { const g = []; let q = seed; const rn = () => ((q = (q * 9301 + 49297) % 233280) / 233280); for (let i = 0; i < n; i++) g.push([rn() ** 1.7 * spread, lo + rn() * (hi - lo), dec * (0.7 + rn() * 0.8), 0.4 + rn() * 0.6]); return g; };
+  const ring = (g, t) => { let v = 0; for (const [t0, f, d, a] of g) { const u = t - t0; if (u > 0 && u * d < 9) v += Math.sin(TAU * f * u) * Math.exp(-u * d) * a * Math.min(1, u * 4000); } return v; };
+  const gl = pings(26, 0.32, 1900, 5600, 34, 7), po = pings(9, 0.3, 180, 620, 70, 3);
+  SND.light = buf(0.45, (t) => ring(po, t) * 0.6 + Math.sin(TAU * (90 * t + 160 * t * t)) * Math.sin(Math.PI * Math.min(1, t / 0.4)) ** 2 * 0.5, 0.6);
+  SND.glass = buf(0.75, (t) => ring(gl, t) * 0.4 + Math.sin(TAU * (260 * t - 300 * t * t)) * Math.exp(-t * 38) * 0.8, 0.9);
+  SND.whoomp = buf(1.1, (t) => { const e = Math.min(1, t * 22) * Math.exp(-t * 3.6); return e * (Math.sin(TAU * (58 * t - 12 * t * t)) + 0.6 * Math.sin(TAU * (87 * t - 20 * t * t)) + 0.35 * Math.sin(TAU * 131 * t) * (0.6 + 0.4 * Math.sin(TAU * 13 * t))); }, 0.95);
+  const cr = pings(46, 1, 240, 1300, 120, 11).map((g, i) => [(i + 0.5) / 46 * 2.7 + g[0] * 0.05, g[1], g[2], g[3]]);
+  SND.burning = buf(2.8, (t) => ring(cr, t) * 0.7 + (Math.sin(TAU * 50 * t) * 0.16 + Math.sin(TAU * 75 * t) * 0.1) * (0.7 + 0.3 * Math.sin(TAU * t / 1.4)), 0.7);   // (loops: crackles over a low rumble)
   SND.mark = buf(0.09, (t) => Math.sin(TAU * 1500 * t) * Math.exp(-t * 55) * 0.6);                 // you hit someone
   SND.killmark = buf(0.4, (t) => (Math.sin(TAU * 740 * t) * Math.exp(-t * 14) + (t > 0.09 ? Math.sin(TAU * 1110 * (t - 0.09)) * Math.exp(-(t - 0.09) * 11) : 0)) * 0.5);
   SND.horn = buf(1.6, (t) => { const e = Math.min(1, t * 9) * Math.min(1, (1.6 - t) * 2.4), v = 1 + 0.004 * Math.sin(t * 34); return e * (Math.sin(TAU * 147 * v * t) + 0.6 * Math.sin(TAU * 220.5 * v * t) + 0.42 * Math.sin(TAU * 294 * v * t) + 0.2 * Math.sin(TAU * 441 * v * t)) * 0.34; });

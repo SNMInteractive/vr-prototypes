@@ -2,12 +2,14 @@
 // specific places you die immediately"). The bone sticking out of a torn-off part goes into another player's ape
 // like it goes into a dummy. In the heart, throat or head: dead at once. Anywhere else it hurts: three or so body
 // stabs kill. Dead, your body drops where you were with the wound in it, and a few seconds later you are back.
+// Weapons (weapons/playground.js: katana, sword, axe, guns, fire) hit the same way: takeHit with w, the weapon.
 //
 // Your own game decides what you hit (message 'p'), the ape that is hit keeps its own health and says when it died
 // ('d'). This is for the playground; in an Arena match the hit goes through the Arena's own health and points
 // (HOOKS.stabbing). On Bonegrin's map apes don't kill each other: only Bonegrin does.
 import * as THREE from 'three';
 import { createHud } from '../baboon/hud.js';
+import { SPEC } from '../weapons/models.js';
 
 export const HIT = { hp: 100, body: 38, head: 48, hand: 16, dead: 4, safe: 2, regenWait: 7, regen: 8, cool: 0.45 };
 // an ape's shape round its eyes (as in baboon/hunt.js GRAB, m), and the spots that kill: from the eyes, turned with
@@ -98,29 +100,32 @@ export function createDuel(G, D) {
   function takeHit(d, from) {
     if (G.currentMap !== 'playground' || me.dead || me.safe > 0) return;
     me.hp -= d.n; me.hurt = 0;
-    flash(d.s ? 0.85 : 0.5);
-    for (const h of G.hands) G.pulse(h, 1, d.s ? 350 : 130);
-    G.velocity.addScaledVector(_v.fromArray(d.d), 1.3);
+    const burn = d.w === 'molotov';
+    flash(d.s ? 0.85 : burn ? 0.28 : d.w ? Math.min(0.6, 0.2 + d.n / 150) : 0.5);
+    if (!burn) for (const h of G.hands) G.pulse(h, 1, d.s ? 350 : 130);
+    G.velocity.addScaledVector(_v.fromArray(d.d), d.w ? SPEC[d.w].push : 1.3);
     if (me.hp <= 0) die(d, from);
-    else say('YOU WERE STABBED', d.p === 'head' ? 'THAT WAS CLOSE' : '', 1.6, '#ff6a4a');
+    else if (!d.w) say('YOU WERE STABBED', d.p === 'head' ? 'THAT WAS CLOSE' : '', 1.6, '#ff6a4a');
   }
   const WHERE = { heart: 'IN THE HEART', throat: 'IN THE THROAT', brain: 'IN THE HEAD' };
   function die(d, from) {
     me.dead = true; me.t = 0;
     const eye = G.camera.getWorldPosition(new THREE.Vector3()), yaw = yawOf(G.camera.getWorldQuaternion(_hq)), id = ID + (myNr() % 1000) * 100 + (me.n++ % 100);
-    const msg = { k: 'd', id, a: arr(eye), y: Math.round(yaw * 100), at: d.a, d: d.d, s: d.s, p: d.p, c: G.myColor, by: from };
+    const msg = { k: 'd', w: d.w, id, a: arr(eye), y: Math.round(yaw * 100), at: d.a, d: d.d, s: d.s, p: d.p, c: G.myColor, by: from };
     for (const h of G.hands) G.release(h);
     corpse(msg);
     D.send(msg);
     G.setPlayerLook({ visible: false });
     G.HOOKS.stun = HIT.dead;
-    G.HOOKS.onGrab = noGrab;
-    say(`APE ${from} KILLED YOU`, d.s ? `STABBED ${WHERE[d.s]}` : 'STABBED TO DEATH', HIT.dead, '#ff4a30');
+    say(from === myNr() || from < 0 ? 'YOU DIED' : `APE ${from} KILLED YOU`, how(d), HIT.dead, '#ff4a30');
   }
-  const noGrab = () => true;   // (the dead pick nothing up)
-  const letGrab = () => { if (G.HOOKS.onGrab === noGrab) G.HOOKS.onGrab = null; };
+  function how(d) {
+    if (!d.w) return d.s ? `STABBED ${WHERE[d.s]}` : 'STABBED TO DEATH';
+    if (d.w === 'molotov') return 'BURNED TO DEATH';
+    if (!SPEC[d.w].melee) return d.p === 'head' ? 'SHOT IN THE HEAD' : `SHOT WITH A ${SPEC[d.w].name}`;
+    return d.p === 'head' ? 'LOST THE HEAD' : d.p === 'body' ? 'CUT IN HALF' : 'LOST AN ARM AND ALL THE BLOOD';
+  }
   function comeBack() {
-    letGrab();
     Object.assign(me, { dead: false, hp: HIT.hp, safe: HIT.safe, hurt: 99 });
     G.HOOKS.stun = 0;
     redOut.visible = false;
@@ -135,7 +140,8 @@ export function createDuel(G, D) {
     b.obj.updateMatrixWorld(true);
     const hp = b.pieces.find((p) => p.name === 'head_L'), y = hp.node.getWorldPosition(_v).y;
     b.obj.position.y += eye.y - 0.02 - y;
-    woundIt(b, { a: d.at, d: d.d, p: d.p, s: d.s });
+    if (d.w) G.flesh.finish(b, d.w, d.p, V(d.at), V(d.d).lengthSq() > 0.01 ? V(d.d).normalize() : new THREE.Vector3(0, 0, 1));
+    else woundIt(b, { a: d.at, d: d.d, p: d.p, s: d.s });
   }
   // the wound that killed them, in the nearest skin of the part they were stabbed in; it bleeds, and the body goes limp
   function woundIt(b, { a, d, p, s }) {
@@ -158,7 +164,7 @@ export function createDuel(G, D) {
       gone.set(from, HIT.dead);
       G.NET.setRemoteLook?.(from, { hidden: true });
       corpse(d);
-      if (d.by === myNr()) say(`YOU KILLED APE ${from}`, d.s ? `STABBED ${WHERE[d.s]}` : '', 2.2, '#ffd070');
+      if (d.by === myNr()) say(`YOU KILLED APE ${from}`, d.w || d.s ? how(d) : '', 2.2, '#ffd070');
     }
   }
   function step(dt) {
@@ -175,12 +181,11 @@ export function createDuel(G, D) {
     if (me.hurt > HIT.regenWait) me.hp = Math.min(HIT.hp, me.hp + HIT.regen * dt);
   }
   function reset() {   // another map: alive and well
-    letGrab();
     if (me.dead) { G.HOOKS.stun = 0; G.setPlayerLook({ visible: true }); }
     Object.assign(me, { hp: HIT.hp, dead: false, t: 0, safe: 0, hurt: 99 });
     for (const nr of gone.keys()) G.NET.setRemoteLook?.(nr, {});
     gone.clear();
     hide();
   }
-  return { me, gone, step, fromNet, find, takeHit, corpse, woundIt, WHERE, HIT };
+  return { me, gone, say, step, fromNet, find, takeHit, corpse, woundIt, WHERE, HIT };
 }

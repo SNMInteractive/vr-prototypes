@@ -11,7 +11,7 @@
 // The Arena's checks put two clients in a pretend headset (IWER, Meta's WebXR emulator), so their hands, grips and
 // triggers are the real path: npm pack iwer@2.9.2, unpack it, and give IWER_JS=<that folder>/package/build/iwer.min.js
 // (without it they are skipped). ARENA_ONLY=1 runs only those. GORE_ONLY=1 runs only the checks of gore/ (slow tears,
-// organs, the heart, guts, deadly stabs, stabbed players).
+// organs, the heart, guts, deadly stabs, stabbed players). WEAPONS_ONLY=1: only the playground's weapons (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const ROOT = process.env.APP_ROOT || path.join(__dirname, '../../03-ape-gore-playground');
@@ -128,9 +128,12 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
 
 const dead = (p, id) => p.evaluate((d) => window.__proto.bodies.find((x) => x.ape?.id === d)?.ape.dead === true, id);
 // gore/: what A does to the dummies and to B, as B sees it, and what someone who joins A's room by code gets
+// a page that has just opened stands still for seconds while its shaders are built (no GPU here): wait until it draws
+const settled = (p) => p.evaluate(() => new Promise((done) => { const gl = window.__net.G.renderer.getContext(), px = new Uint8Array(4); let last = performance.now(), n = 0; const end = last + 25000; const f = () => { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t = performance.now(); n = t - last < 300 ? n + 1 : 0; last = t; if (n > 7 || t > end) done([n, Math.round(t - end + 25000)]); else requestAnimationFrame(f); }; f(); }));
 async function goreChecks(A, B) {
   for (const P of [A, B]) await P.evaluate(() => { window.__net.G.scene.traverse((o) => { if (o.isMesh) o.frustumCulled = true; }); window.__net.G.renderer.setPixelRatio(0.25); window.__net.G.world.visible = false; });   // (frames often enough)
   const until = (p, f, arg, ms = 12000) => p.waitForFunction(f, arg, { timeout: ms }).then(() => true, () => false);
+  console.log('  settled', JSON.stringify(await Promise.all([A, B].map(settled))));
   // a slow tear: B sees it half way, then the halves apart
   await A.evaluate(() => { const P = window.__proto; P.tearing.auto(P.bodies.find((x) => x.ape?.id === 1), 0.36, 4); });
   const half = await until(B, () => { const P = window.__proto, T = P.tearing.tears[0]; return T && T.yt - T.yb > 0.15 && T.yt - T.yb < 0.85 && P.bodies.filter((x) => x.ape?.id === 1).length === 1; });
@@ -242,6 +245,101 @@ async function enterVR(p) {
   await p.waitForFunction(() => window.__net.G.hands.every((h) => h.source), null, { timeout: 20000 });
   await p.evaluate(() => X.frames(4));
 }
+// ---------- the playground's weapons: two apes in pretend headsets, the rack, the dummies, each other ----------
+// On top of X: X.w (the weapons), X.turn(side, up, edge) (how a blade is held: where it points, where its edge faces),
+// X.sweep(side, from, to, ms, turns, after) moves a hand along a line, X.dummy(id) its bodies.
+const WEAPON_HELP = `Object.assign(X, (() => {
+  const P = window.__proto, V = X.V, T = P.G.camera.quaternion.constructor, M = P.G.camera.matrixWorld.constructor;
+  const body = () => P.playerBody.getWorldQuaternion(new T()), hold = (side) => X.w.hands[side === 'left' ? 'L' : 'R'];
+  // the controller's turn (in your space) that gives what you hold this turn in the world
+  const toC = (side, q) => { const H = hold(side), c = window.__xr.controllers[side], cq = new T(c.quaternion.x, c.quaternion.y, c.quaternion.z, c.quaternion.w); const off = body().multiply(cq).invert().multiply(H.h.grip.getWorldQuaternion(new T())); return body().invert().multiply(q.clone().multiply(H.mesh.quaternion.clone().invert())).multiply(off.invert()); };
+  const turn = (side, up, edge) => { const u = V(up).normalize(), e = V(edge); e.addScaledVector(u, -e.dot(u)).normalize(); return toC(side, new T().setFromRotationMatrix(new M().makeBasis(e, u, e.clone().cross(u)))); };
+  const point = (side, dir) => { const z = V(dir).normalize().negate(), x = V([0, 1, 0]).cross(z).normalize(); return toC(side, new T().setFromRotationMatrix(new M().makeBasis(x, z.clone().cross(x), z))); };
+  const set = (side, q) => window.__xr.controllers[side].quaternion.set(q.x, q.y, q.z, q.w);
+  const sweep = async (side, from, to, ms, turns = null, after = 0) => {
+    const c = window.__xr.controllers[side], w = hold(side).h.grip.getWorldPosition(V([0, 0, 0]));
+    await X.hand(side, [w.x, 2.4, w.z]);   // (there over their heads: a blade cuts what it passes)
+    if (turns) { set(side, turns[0]); await X.frames(2); }
+    await X.hand(side, [from[0], 2.4, from[2]]); await X.hand(side, from); await X.frames(6);
+    const p0 = V([c.position.x, c.position.y, c.position.z]), d = V(to).sub(V(from)).applyQuaternion(body().invert()), t0 = performance.now();
+    for (;;) { const k = Math.min(1, (performance.now() - t0) / ms); c.position.set(p0.x + d.x * k, p0.y + d.y * k, p0.z + d.z * k); if (turns) set(side, turns[0].clone().slerp(turns[1], k)); if (after && k > after) { after = 0; window.__xr.controllers[side].updateButtonValue('squeeze', 0); } await X.frames(1); if (k >= 1) break; }
+    await X.frames(2);
+  };
+  const take = async (kind, side = 'right') => {   // off the rack, with the grip
+    const i = X.w.pads.findIndex((p) => p.kind === kind && p.t <= 0), p = X.w.pads[i]?.pos;
+    if (!p) return null;
+    await X.head(p.x + 1, 0, p.z, [-1, 0]); await X.hand(side, [p.x + 0.06, p.y, p.z]); await X.press(side, 'squeeze', 1);
+    return { i, kind: hold(side)?.kind, ammo: hold(side)?.ammo };
+  };
+  const at = (id, part) => P.bodies.filter((b) => b.ape?.id === id).flatMap((b) => b.pieces).find((q) => q.name === part).node.getWorldPosition(V([0, 0, 0]));
+  const shoot = async (side = 'right') => { await X.press(side, 'trigger', 1); await X.press(side, 'trigger', 0); };
+  const aim = async (side, from, to) => { const d = V(to).sub(V(from)); for (let i = 0; i < 2; i++) { set(side, point(side, d.toArray())); await X.frames(2); } const H = hold(side); H.mesh.updateWorldMatrix(true, false); await X.hand(side, V(from).add(H.h.grip.getWorldPosition(V([0, 0, 0]))).sub(V([0, 0.068, 0]).applyMatrix4(H.mesh.matrixWorld)).toArray()); };
+  return { turn, point, sweep, take, at, shoot, aim, get w() { return P.armory.debug; }, dummy: (id) => P.bodies.filter((b) => b.ape?.id === id).map((b) => ({ parts: b.pieces.map((q) => q.name), dead: !!b.ape.dead, stands: !!b.pinned, wounds: b.pieces.reduce((n, q) => n + (q.shapes?.length ?? 0), 0), black: Math.max(...b.pieces.map((q) => q.charred ?? 0)), fire: b.pieces.some((q) => q.fire?.left > 0) })) };
+})()); Object.defineProperty(X, 'w', { get: () => window.__proto.armory.debug });`;
+async function weaponChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the checks of the playground\'s weapons are skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
+  const [A, B] = [await openClient(browser, 'A', undefined, iwer), await openClient(browser, 'B', undefined, iwer)];
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP); }
+  const until = (p, fn, arg = null, ms = 8000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  const both = async (fn, arg = null, ms = 8000) => (await Promise.all([A, B].map((p) => until(p, fn, arg, ms)))).every(Boolean);
+  const nr = (p) => p.evaluate(() => window.__net.net.myNr);
+  const nA = await nr(A), nB = await nr(B);
+  await B.evaluate(() => X.head(2.6, 0, 3.4, [-1, -1]));
+  // the rack: A takes the katana
+  const took = await A.evaluate(() => X.take('katana'));
+  const seen = await until(B, ([n, i]) => X.w.theirs.get(n)?.R?.kind === 'katana' && X.w.pads[i].t > 0, [nA, took?.i]);
+  const at = await B.evaluate((n) => { const m = X.w.theirs.get(n)?.R?.mesh; return m ? m.position.distanceTo(window.__net.remotes.players.get(n).hands.R) : 9; }, nA);
+  ok(took?.kind === 'katana' && seen && at < 0.06, 'A takes the katana off the rack: B sees it in A\'s hand and its hooks empty');
+  // down on dummy 0's left arm: the forearm comes off, the dummy stays on its feet
+  await A.evaluate(async () => { const e = X.at(0, 'forearm_L'); await X.head(e.x, 0, e.z + 1.1, [0, -1]); await X.sweep('right', [e.x, 0.95, e.z + 0.45], [e.x, 0.08, e.z + 0.45], 280, [X.turn('right', [0, 0.6, -1], [0, -1, 0]), X.turn('right', [0, -0.4, -1], [0, -1, 0])]); });
+  const cut = await both(() => { const d = X.dummy(0), rest = d.find((b) => b.parts.includes('torso_L')); return d.length === 2 && rest.stands && !rest.dead && !rest.parts.includes('hand_L') && rest.parts.includes('hand_R'); });
+  ok(cut, `a cut through the arm takes the hand off, on both screens, and the dummy stays standing (${JSON.stringify(await B.evaluate(() => X.dummy(0).map((b) => b.parts.length)))} parts)`);
+  // across dummy 1's neck: its head falls
+  await A.evaluate(async () => { const t = X.at(1, 'head_L'); await X.head(0, 0, t.z + 1.3, [0, -1]); await X.sweep('right', [0.45, 0.62, t.z + 0.65], [-0.45, 0.62, t.z + 0.65], 240, [X.turn('right', [0.2, 0, -1], [-1, 0, 0]), X.turn('right', [-0.4, 0, -1], [-1, 0, 0])]); });
+  const head = await both(() => { const d = X.dummy(1), h = d.find((b) => b.parts.includes('head_L')); return d.length === 2 && !h.parts.includes('torso_L') && d.every((b) => b.dead || b === h) && d.find((b) => b.parts.includes('torso_L')).dead; });
+  ok(head, 'a cut through the neck takes the head off, and it is dead on both screens');
+  // the katana dropped; a pistol shot in dummy 2's belly leaves a hole for both
+  await A.evaluate(() => X.press('right', 'squeeze', 0));
+  const gun = await A.evaluate(() => X.take('pistol'));
+  const n0 = await B.evaluate(() => X.dummy(2)[0].wounds);
+  await A.evaluate(async () => { const t = X.at(2, 'torso_L'); await X.head(t.x, 0, t.z + 1.7, [0, -1]); await X.aim('right', [t.x + 0.03, 0.6, t.z + 1.3], [t.x + 0.03, 0.36, t.z]); await X.shoot(); });
+  ok(gun?.kind === 'pistol' && await both((n) => X.dummy(2)[0].wounds > n, n0) && await A.evaluate(() => X.w.hands.R.ammo) === 5, 'a pistol shot leaves its hole in a dummy on both screens');
+  // A shoots B in the chest until it drops: a whole body with the holes in it, and B is back a few seconds later
+  await B.evaluate(async () => { await X.head(1.6, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.25, 1.25, 0.45); window.__xr.controllers.right.position.set(0.25, 1.25, 0.45); window.__proto.duel.me.safe = 0; await X.frames(6); });
+  await A.evaluate(() => X.head(-0.4, 0, 3.6, [1, 0]));
+  await sleep(600);
+  let shots = 0;
+  for (; shots < 5 && !(await B.evaluate(() => window.__proto.duel.me.dead)); shots++) {
+    const saw = await A.evaluate(async (n) => { const s = X.w.shapesOf(n).find((x) => x.part === 'body'); if (!s) return false; const t = s.a.clone().lerp(s.b, 0.4).toArray(); await X.aim('right', [t[0] - 1.3, t[1], t[2]], t); await X.shoot(); return true; }, nB);
+    if (!saw) console.log('  A doesn\'t see B');
+    await sleep(350);
+  }
+  const dead = await until(B, () => window.__proto.duel.me.dead, null, 3000);
+  const holes = await both(() => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8 && b.pieces.some((q) => q.shapes?.length)));
+  ok(dead && shots === 4 && holes, `A shoots B: dead after ${shots} shots in the chest, its body with the holes in it on both screens`);
+  ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100, null, 7000), 'B is back a few seconds later');
+  // a molotov thrown at dummy 3: fire there for both, it burns to death; B steps in it and burns too
+  await A.evaluate(() => X.press('right', 'squeeze', 0));
+  const bottle = await A.evaluate(() => X.take('molotov'));
+  await A.evaluate(async () => { const t = X.at(3, 'torso_L'); await X.head(t.x + 0.4, 0, t.z + 2.4, [0, -1]); const f = [t.x + 0.05, 1.15, t.z + 2.2]; await X.sweep('right', f, [t.x + 0.05, 1.2, t.z + 1.5], 200, null, 0.55); });
+  const fires = await both(() => X.w.fires.pools.length === 1);
+  const p = await Promise.all([A, B].map((q) => q.evaluate(() => X.w.fires.pools[0]?.p.toArray())));
+  ok(bottle?.kind === 'molotov' && fires && Math.hypot(...p[0].map((v, i) => v - p[1][i])) < 0.02, 'a thrown molotov breaks and burns in the same place for both');
+  const burns = await both(() => X.dummy(3).some((b) => b.fire), null, 5000);
+  await B.evaluate(async (c) => { await X.head(c[0], c[1], c[2] + 0.1, [0, -1]); }, p[0]);
+  const hot = await until(B, () => window.__proto.duel.me.hp < 90, null, 4000), onA = await until(A, (n) => (window.__net.remotes.players.get(n)?.aw ?? 0) & 1024, nB, 3000);
+  await B.evaluate(() => X.head(2.6, 0, 3.4, [-1, -1]));
+  ok(hot && onA, `standing in the fire hurts, and A sees B burn (B has ${await B.evaluate(() => Math.round(window.__proto.duel.me.hp))} of 100)`);
+  ok(burns && await both(() => { const d = X.dummy(3); return d.every((b) => b.dead) && d.some((b) => b.black > 0.5); }, null, 12000), 'the dummy catches fire, blackens and dies on both screens');
+  // someone who comes in later is told what lies about (B asks for it again); a reset clears it all for both
+  await B.evaluate(() => { X.w.clearItems(); for (const p of X.w.pads) p.t = 0; window.__net.G.NET.sendGame({ k: 'hi' }, [window.__net.G.NET.roster().master]); });
+  const again = await until(B, () => ['katana', 'pistol'].every((k) => [...X.w.items.values()].some((i) => i.kind === k)));
+  await A.evaluate(() => { window.__proto.resetDummies(); window.__net.G.NET.onReset(window.__net.G.NET.lookSeed); });   // (the Y button)
+  ok(again && await both(() => !X.w.items.size && !X.w.fires.pools.length && [0, 1, 2, 3].every((i) => X.dummy(i).length === 1 && !X.dummy(i)[0].dead && !X.dummy(i)[0].wounds)), 'someone coming in later gets the weapons on the floor; a reset clears weapons, wounds and all');
+  for (const q of [A, B]) { leave(q); await q.close(); }
+}
+
 async function arenaChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the Arena checks are skipped)'); return; }
   const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
@@ -306,9 +404,9 @@ async function arenaChecks(browser) {
   for (let i = 0; i < 4 && !(await B.evaluate(() => X.d.me.dead)); i++) { await aim('body'); await shoot(); await sleep(150); }
   const died = await until(B, () => X.d.me.dead, 3000);
   await sleep(500);
-  const corpse = (p) => p.evaluate(() => window.__proto.bodies.filter((b) => b.ape?.id >= 500000).length);
+  const holed = (p) => until(p, () => window.__proto.bodies.some((b) => b.ape?.id >= 500000 && b.ape.dead && b.pieces.some((q) => q.shapes?.length)), 3000);
   const sc = await B.evaluate(() => X.d.game.sc);
-  ok(died && sc[nA]?.[0] === 1 && sc[nB]?.[1] === 1 && await corpse(A) >= 2 && await corpse(B) >= 2, `4 shots kill: 1 point for A, a death for B, a torn body on both screens (${JSON.stringify(sc)})`);
+  ok(died && sc[nA]?.[0] === 1 && sc[nB]?.[1] === 1 && await holed(A) && await holed(B), `4 shots kill: 1 point for A, a death for B, a body with the holes in it on both screens (${JSON.stringify(sc)})`);
   const back = await until(B, () => !X.d.me.dead && X.d.me.hp === 100, 7000);
   ok(back && await B.evaluate(() => { const c = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])); return X.d.area.spawns.some((s) => Math.hypot(s.x - c.x, s.z - c.z) < 1.2); }), 'B is back at a spawn a few seconds later, whole');
   // A lets go: the pistol lies there for both; an empty gun clicks
@@ -414,6 +512,7 @@ async function arenaChecks(browser) {
 (async () => {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
+  if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');
   const B = await openClient(browser, 'B');
   await sleep(500);
@@ -804,6 +903,7 @@ async function arenaChecks(browser) {
   ok(back.scale === 1 && back.rip && back.apes >= 5, 'the baboon is an ape again, the dummies are back');
   await A.screenshot({ path: path.join(OUT, 'A-desktop.png') });
   for (const p of [A, B, C]) { leave(p); await p.close(); }
+  await weaponChecks(browser);
   await arenaChecks(browser);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

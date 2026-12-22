@@ -157,7 +157,7 @@ export function buildArenaLobby(parent, maps) {
   for (const y of [0.55, 1.65]) box2(R.x1 - 0.14, y - 0.04, 1.95, R.x1 - 0.1, y + 0.04, 5.95, M.iron, false);
   shade(R.x1 - 0.24, 3.95, 0.4, 3.9);
   const rackSign = place(sign([{ text: 'TRY THEM OUT', size: 62, color: '#ffd77a' }, { text: 'GRIP: HOLD   TRIGGER: SHOOT', size: 34 }], 2.7, 0.6), R.x1 - 0.03, 2.1, 3.95, FACE.west);
-  const pads = [['sword', 2.5], ['axe', 3.45], ['pistol', 4.45], ['shotgun', 5.4]].map(([kind, z]) => ({ kind, pos: new THREE.Vector3(R.x1 - 0.3, 0.56, z), wait: 4, still: true }));
+  const pads = [['sword', 2.35], ['katana', 3.0], ['axe', 3.7], ['pistol', 4.35], ['shotgun', 4.95], ['molotov', 5.55]].map(([kind, z]) => ({ kind, pos: new THREE.Vector3(R.x1 - 0.3, 0.56, z), wait: 4, still: true }));
 
   // ---- the board of who is here (west wall), the rules (south wall), the computer ----
   const scores = place(sign([], 3.4, 1.9, { bg: '#140c08' }), R.x0 + 0.05, 2.35, 0, FACE.east);

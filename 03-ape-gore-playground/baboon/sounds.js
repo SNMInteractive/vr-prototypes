@@ -1,21 +1,33 @@
 // The monster modes' sounds, all made from tones (no files), and a small pool of positional voices to play them:
-// createSounds(G) gives { SND, buf, sound(name, pos, volume, rate, refDistance) }. Used by the Bonegrin game
-// (baboon/game.js) and the Arena (arena/), which adds its weapons' sounds to SND.
+// createSounds(G, { monster: false } without the monster's own) gives { SND, buf, sound(name, pos, volume, rate, refDistance) }. Used by the Bonegrin game
+// (baboon/game.js), the Arena (arena/) and the playground's weapons; weapons/models.js adds the weapons' sounds to SND.
 import * as THREE from 'three';
 
-export function createSounds(G) {
+export function createSounds(G, { monster = true, later = false } = {}) {
   // ---------- sound: made from tones (no files) ----------
   // Shady (Dec 12): "remove the windy sounds ... when going into the Bonegrin mode". The roar, breath, sting
   // and whoosh had filtered noise in them (a hiss, like wind); they are tones now. Only the steps and the
   // bonk keep a few ms of noise for their attack (a knock, not a hiss).
   const ctx = G.listener.context;
+  const jobs = [];
   const buf = (sec, fn, peak = 0) => {   // peak: scaled to this loudest sample (0: as made)
     const b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * sec), ctx.sampleRate), d = b.getChannelData(0);
-    let lp = 0, lp2 = 0, m = 0;
-    for (let i = 0; i < d.length; i++) { const t = i / ctx.sampleRate, n = Math.random() * 2 - 1; lp += (n - lp) * 0.05; lp2 += (n - lp2) * 0.3; d[i] = fn(t, n, lp, lp2); m = Math.max(m, Math.abs(d[i])); }
-    if (peak && m > 0) for (let i = 0; i < d.length; i++) d[i] *= peak / m;
+    let lp = 0, lp2 = 0, m = 0, i = 0;
+    const make = (until) => {   // (some of it; true when it is done)
+      while (i < d.length) {
+        const t = i / ctx.sampleRate, n = Math.random() * 2 - 1;
+        lp += (n - lp) * 0.05; lp2 += (n - lp2) * 0.3;
+        d[i] = fn(t, n, lp, lp2); m = Math.max(m, Math.abs(d[i]));
+        if ((++i & 255) === 0 && performance.now() > until) return false;
+      }
+      if (peak && m > 0) for (let k = 0; k < d.length; k++) d[k] *= peak / m;
+      return true;
+    };
+    if (later) jobs.push(make); else make(Infinity);
     return b;
   };
+  // later: the sounds are made a little every frame instead of all at once (silent until then), so nothing stops
+  const work = (ms = 1.5) => { if (!jobs.length) return; const until = performance.now() + ms; while (jobs.length && jobs[0](until)) jobs.shift(); };
   const TAU = 2 * Math.PI;
   function footfall(seed, o) {
     let r = seed * 9301 + 49297;
@@ -42,7 +54,7 @@ export function createSounds(G) {
       return v;
     }, 0.8);
   }
-  const SND = {
+  const SND = !monster ? {} : {
     // A heavy foot coming down on mud (Shady, Dec 14: "make a better sound for the footstep"; before that the
     // old boom was "metallic and loud"): a weighty body thump, the soft slap of the sole, a little crunch of
     // dirt and grit under it and a short wet squelch as it settles. Four takes, picked at random, so a walk
@@ -125,5 +137,5 @@ export function createSounds(G) {
     a.setVolume(vol);
     a.play();
   }
-  return { SND, buf, sound };
+  return { SND, buf, sound, work };
 }

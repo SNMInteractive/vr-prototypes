@@ -5,7 +5,7 @@
 // terminal next to spawn (terminal.js) joins a room by number code.
 //
 // The game (index.html) hands over what this needs in one object (G) and calls NET.step every frame.
-// Its hooks: NET.onRip(dummyId, partA, partB) after a local tear, NET.onReset(seed) after Y,
+// Its hooks: NET.onRip(dummyId, partA, partB, cut) after a local tear, NET.onReset(seed) after Y,
 // NET.lookSeed (which coat each dummy gets), body.netHeld (another player moves this body).
 // Dummies are ragdolls: a moved body sends its root pose plus every part's pose (G.ragNetPose), and the
 // other players ease theirs to it (G.ragNetApply), so the arms and head they see swing the same way.
@@ -19,7 +19,7 @@ import { createTerminal } from './terminal.js';
 import { bracket, nlerpQ } from './smooth.js';
 
 const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app (free plan: 20 players online at once)
-const APP_VERSION = 'ape-playground-2';                   // only clients with the same version meet (2: integer messages with sender clock)
+const APP_VERSION = 'ape-playground-3';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20 };
@@ -68,7 +68,7 @@ export async function startNet(G) {
   const remotes = createRemoteApes(G);
   let client = null, LBC = null, Photon = null;
   let pubIndex = 1, wantCode = null, retry = 0, retryTimer = null;
-  let ripLog = [];                    // [dummyId, partA, partB] since the last reset: replayed by late joiners
+  let ripLog = [];                    // [dummyId, partA, partB, 1 if a weapon cut it] since the last reset: replayed by late joiners
   let goreLog = [];                   // and after them: half torn bodies, organs taken out, opened bellies, the dead (gore/)
   const owned = new Map();            // bodies this client moves for everyone: body -> last time held (s)
   let sendTimer = 0, now = 0;
@@ -215,12 +215,12 @@ export async function startNet(G) {
   const findBody = (d, part) => G.bodies.find((b) => (b.organ ? b.organ.id === d && b.organ.name === part : b.ape?.id === d && b.pieces?.some((p) => p.name === part)));
   const keyOf = (b) => (b.organ ? [b.organ.id, b.organ.name] : [b.ape.id, b.pieces[0].name]);
   const heldHere = (b) => G.hands.some((h) => h.held === b);
-  function applyRip(d, a, bName, quiet) {
+  function applyRip([d, a, bName, cut], quiet) {
     const b = findBody(d, a);
     if (!b) return false;
     const pA = b.pieces.find((p) => p.name === a), pB = b.pieces.find((p) => p.name === bName);
     if (!pA || !pB) return false;
-    return G.ripApe(b, null, null, pA, pB, { remote: true, quiet });
+    return G.ripApe(b, null, null, pA, pB, { remote: true, quiet, cut: !!cut });
   }
   // v: the body's root pose (7, metres); links: its ragdoll's link poses (7 each, see ragNetPose), if sent
   function placeBody(b, v, sleep, links = null) {
@@ -235,7 +235,7 @@ export async function startNet(G) {
   const rootOf = (e) => decode7(e.slice(2, 9));
   const linksOf = (e) => decode7(e, 10);
   const ragPose = (b) => (b.rag ? encode7(G.ragNetPose(b)) : []);
-  NET.onRip = (d, a, b) => { ripLog.push([d, a, b]); send(EV.RIP, [d, a, b]); };
+  NET.onRip = (d, a, b, cut = 0) => { const r = cut ? [d, a, b, 1] : [d, a, b]; ripLog.push(r); send(EV.RIP, r); };
   // a bone stabbed in or pulled out, or a part left stuck in a body (index.html stepStabs / netStab)
   NET.onStab = (msg) => send(EV.STAB, { ...msg, t: clock() });
   // a body you move without holding it (a body your stuck bone drags): your updates move it for everyone
@@ -287,7 +287,7 @@ export async function startNet(G) {
       remotes.push(from, data);   // (sets this player's clock, also for the bodies below)
       if (data.b) for (const e of data.b) bodyUpdate(from, e, (data.t ?? 0) / 1000);
     } else if (code === EV.RIP) {
-      if (applyRip(data[0], data[1], data[2], false)) ripLog.push(data);
+      if (applyRip(data, false)) ripLog.push(data);
     } else if (code === EV.RESET) {
       NET.lookSeed = data;
       ripLog = []; goreLog = [];
@@ -301,7 +301,7 @@ export async function startNet(G) {
       G.resetDummies();
       owned.clear();
       ripLog = []; goreLog = [];
-      for (const r of data.rips || []) if (applyRip(r[0], r[1], r[2], true)) ripLog.push(r);
+      for (const r of data.rips || []) if (applyRip(r, true)) ripLog.push(r);
       for (const g of data.gore || []) { logGore(g); G.netGore?.(g, from, true); }
       for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, rootOf(e), true, linksOf(e)); }
       if (data.radio) NET.onRadio?.(data.radio);   // the lobby boombox: its track and where it is
@@ -399,7 +399,7 @@ export async function startNet(G) {
     if (G.myCosmetics) msg.cos = G.myCosmetics;
     const sc = G.scannerPose?.();   // the Bonegrin scanner in your hand (baboon/scanner.js): which hand, its tilt
     if (sc) msg.sc = sc;   // what your ape wears (cosmetics.js bits)
-    const aw = G.arenaPose?.();   // the Arena: the weapons in your hands (arena/game.js)
+    const aw = G.weaponPose?.();   // the weapons in your hands, in the Arena and the playground (weapons/arms.js)
     if (aw) msg.aw = aw;
     for (const h of G.hands) {   // hands (world): the baboon game poses a baboon from them (wrists too) and catches apes by them
       const o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
