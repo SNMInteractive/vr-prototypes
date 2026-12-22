@@ -440,7 +440,15 @@ export async function createArenaGame(G) {
     const dir = new THREE.Vector3().fromArray(d.d), at = new THREE.Vector3().fromArray(d.a);
     bleed(at, dir, d.n);
     sound('cut', at, 1.1, 1, 2.5);
+    if (KINDS[d.w] === 'bone') { G.playSound('crunch', at, d.s ? 1.3 : 0.6, d.s ? 0.85 : 1.1); me.stab = d; }
     takeHit(d.v, from, d.n, d.p, KINDS[d.w], dir);
+  }
+
+  // a broken bone in your hand went into an ape (gore/duel.js worked out where): it counts like any weapon's hit
+  function stabPlayer(m, at, dir, h) {
+    if (!clear(G.camera.getWorldPosition(_eye), at)) return;
+    mark(h, !!m.s || m.p === 'head');
+    send({ k: 'hit', v: m.v, n: m.v === game.bg ? Math.min(m.n, 70) : m.n, p: m.p, w: KINDS.indexOf('bone'), s: m.s, d: arr(dir), a: arr(at) });
   }
 
   function stepHands(dt) {
@@ -475,13 +483,14 @@ export async function createArenaGame(G) {
   function die(by, kind, part) {
     if (me.dead) return;
     const head = G.camera.getWorldPosition(new THREE.Vector3()), yaw = r2(hunt.headYaw(G.camera.getWorldQuaternion(_q)));
-    const tear = part === 'head' || part === 'L' || part === 'R' ? part : 'body', id = 500000 + myNr() * 1000 + (corpseN++ % 1000), p = arr(head);
+    const st = kind === 'bone' ? me.stab : null;   // stabbed: the body stays whole, with the wound in it
+    const tear = st ? 'stab' : part === 'head' || part === 'L' || part === 'R' ? part : 'body', id = 500000 + myNr() * 1000 + (corpseN++ % 1000), p = arr(head);
     const lostArm = hunt.lost.get(myNr())?.[tear];
-    hunt.makeCorpse(id, head, yaw, G.myColor, lostArm ? 'body' : tear, myNr());
+    hunt.makeCorpse(id, head, yaw, G.myColor, lostArm ? 'body' : tear, myNr(), st);
     pruneCorpses();
-    send({ k: 'died', by, w: KINDS.indexOf(kind ?? ''), p: lostArm ? 'body' : tear, id, a: p, y: yaw });
+    send({ k: 'died', by, w: KINDS.indexOf(kind ?? ''), p: lostArm ? 'body' : tear, id, a: p, y: yaw, ...(st ? { st: { a: st.a, d: st.d, p: st.p, s: st.s } } : {}) });
     if (isMaster()) score(by, myNr());
-    fall(by, kind ? `KILLED YOU WITH ${kind === 'axe' ? 'AN' : 'A'} ${SPEC[kind].name}` : 'LEFT YOU TO BLEED OUT');
+    fall(by, st?.s ? `STABBED YOU ${G.duel.WHERE[st.s]}` : kind ? `KILLED YOU WITH ${kind === 'axe' ? 'AN' : 'A'} ${SPEC[kind].name}` : 'LEFT YOU TO BLEED OUT');
   }
   // the part of dying that is the same however it came
   function fall(by, how) {
@@ -499,7 +508,7 @@ export async function createArenaGame(G) {
     say(by === myNr() || by < 0 ? 'YOU DIED' : label(by), by === myNr() || by < 0 ? '' : how, T.dead, '#ff4a30');
   }
   function onDied(d, from) {
-    hunt.makeCorpse(d.id, _v.fromArray(d.a).clone(), d.y, coatOf(from), d.p, from);
+    hunt.makeCorpse(d.id, _v.fromArray(d.a).clone(), d.y, coatOf(from), d.p, from, d.st);
     hunt.holds.delete(from);
     hunt.clearLost(from);
     pruneCorpses();
@@ -919,6 +928,8 @@ export async function createArenaGame(G) {
   return {
     root, areas, enter, leave, step, afterNet, onMessage, onGrab, onRelease,
     canRip: () => !active || hunt.on,
+    // stabbing with a bone (gore/duel.js): only in a match, not as Bonegrin, and he is bigger to hit
+    stabbing: { hit: stabPlayer, on: () => fighting() && !me.dead && !hunt.on, safe: untouchable, big: (nr) => nr === game.bg },
     noRespawn: () => active && area !== lobby,   // (the left stick would be a way out of every fight)
     handGrip: (h) => { const H = hands[h.source ? handSide(h) : 'L']; return H?.h === h ? (H.kind === 'fruit' ? GRIPS.fruit : SPEC[H.kind].melee ? GRIPS.melee : GRIPS.gun) : null; },
     torchHand: () => (hands.R && !hands.L ? G.hands.find((h) => h.handedness === 'left') ?? null : null),
