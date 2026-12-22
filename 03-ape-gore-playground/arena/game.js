@@ -472,7 +472,7 @@ export async function createArenaGame(G) {
       G.NET.setRemoteLook?.(nr, gone(nr) ? { hidden: true } : {});
       looked.add(nr);
     }
-    arms.stepTheirs(gone);
+    arms.stepTheirs(gone, stepDt);
   }
   // sent with your pose (net.js 'aw'): what your hands hold, and how you are
   const pose = () => (active ? arms.code() + (me.dead ? AW.dead : 0) + (me.safeT > 0 && area !== lobby ? AW.safe : 0) + (fire.me.on ? AW.burn : 0) : 0);

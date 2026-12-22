@@ -171,6 +171,19 @@ const COLOUR = `
   float gLow = 1.0 - smoothstep( 0.2, 0.46, gHeight + 0.14 * ( 1.0 - gFar ) * sin( vGuv.x * 9.0 + sin( vGuv.y * 7.0 ) * 1.7 ) );
   float gBlood = gT > 2.5 ? gLow * 0.55 : gLow * 0.8;
   gBlood = max( gBlood, smoothstep( 0.0, 0.35, ( 1.0 - vGk.z ) * 1.35 - gHeight * 0.55 ) );
+  // and lies over all of it in sheets that ran together, so a face is never the same all over
+  if ( goreLow < 0.5 ) {
+    float gWn = textureGrad( goreMap, vec3( vGuv.yx * vec2( 0.29, 0.21 ) + 0.13, 0.0 ), gDx.yx * vec2( 0.29, 0.21 ), gDy.yx * vec2( 0.29, 0.21 ) ).a;
+    float gWash = smoothstep( 0.44, 0.56, gWn + 0.1 * ( 0.5 - gHeight ) + 0.13 * ( 1.0 - vGk.z ) );
+    // the pale things (fat, bone, brain, the organs) are never clean: a thin red film that gathers in the folds
+    if ( gT > 1.5 ) {
+      vec2 gFu = vec2( 0.93, 1.21 );
+      float gFn = textureGrad( goreMap, vec3( vGuv * gFu + 0.37, 0.0 ), gDx * gFu, gDy * gFu ).a, gThin = smoothstep( 0.36, 0.56, gWn * 0.5 + gFn * 0.5 + 0.16 * ( 0.5 - gHeight ) );
+      gCol = mix( gCol, gCol * vec3( 0.74, 0.25, 0.22 ) + vec3( 0.022, 0.0, 0.0005 ), 0.3 + 0.6 * gThin );
+      gBlood = max( gBlood, 0.72 * smoothstep( 0.5, 0.6, gFn * 0.62 + gWn * 0.38 + 0.1 * ( 0.5 - gHeight ) ) );
+    }
+    gBlood = max( gBlood, gWash * ( gT < 2.5 ? 0.92 : gOrgan ? 0.55 : gT < 4.5 ? 0.6 : 0.7 ) );
+  }
   gCol = mix( gCol, gCol * vec3( 0.36, 0.05, 0.05 ) + vec3( 0.03, 0.0003, 0.0008 ), gBlood * ( 0.8 + 0.2 * gHeight ) );
   gFilm = mix( gFilm, 1.15, gBlood );
   gFlat = max( gFlat, gBlood * 0.75 );

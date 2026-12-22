@@ -263,7 +263,7 @@ export function createArmory(G) {
       if (bone || hid.has(nr)) G.NET.setRemoteLook?.(nr, bone ? { hidden: true } : {});
       if (bone) hid.add(nr); else hid.delete(nr);
     }
-    arms.stepTheirs(untouchableHands);
+    arms.stepTheirs(untouchableHands, dt);
     fire.step(dt);
   }
   const hid = new Set();

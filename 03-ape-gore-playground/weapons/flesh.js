@@ -221,6 +221,7 @@ export function createFlesh(D) {
   // blood soaked into the fur round some points (in the part's frame)
   function stain(tp, pts, r) {
     const c = tp.kit.center;
+    D.spatter.hurt(tp, pts, r * 0.62, Math.min(1, 0.3 + pts.length * 0.08));
     for (const mesh of tp.node.children) {
       const g = mesh.geometry;
       if (!mesh.isSkinnedMesh || !g.attributes.color) continue;
@@ -264,6 +265,7 @@ export function createFlesh(D) {
     const hole = V(e, 2), n = V(e, 5).normalize(), u = V(e, 8), len = e[11] / 1000, wide = e[12] / 1e4, seed = Math.abs((e[2] * 7 + e[3] * 13 + e[4] * 3) % 97) / 97;
     tp.node.updateWorldMatrix(true, false);
     const at = tp.node.localToWorld(_q.copy(hole)).clone(), out = n.clone().transformDirection(tp.node.matrixWorld);
+    fresh.push({ at, k: what <= 1 ? 0.3 : 0.4 + 0.4 * k });
     if (what <= 1) {
       if (what || !e[11]) addHole(tp, hole, n, wide, seed);   // (len 1: straight into an open cut, no skin there)
       const way = u.lengthSq() > 0.5 ? u.clone().transformDirection(tp.node.matrixWorld) : axis;   // (this pellet's own way)
@@ -520,6 +522,7 @@ export function createFlesh(D) {
     const at = S.tp.node.localToWorld(_q.copy(S.hole)).clone(), out = S.n.clone().transformDirection(S.tp.node.matrixWorld);
     D.emitBlood(at, out, torn ? 60 : 38, torn ? 3 : 2.4, torn ? 0.8 : 0.45);
     D.playSound('squish', at, 0.9, torn ? 0.7 : 0.9);
+    fresh.push({ at, k: 0.8 });
     D.pulse(H.h, 0.6, 50);
     if (torn) D.wounds.stabbed(T, S.tp, S.hole, S.n, 1, null);
   }
@@ -707,8 +710,10 @@ export function createFlesh(D) {
     if (mine(by)) { D.send({ k: 'k', d: b.ape.id, p: b.pieces.find((p) => p.kind === 'torso')?.name ?? b.pieces[0].name, s: 'burnt' }); D.NET.ownBody?.(b); }
   }
 
+  const fresh = [];            // this frame's wounds { at, k }: what is close to them gets bloody (arms.js)
   function step(dt) {
+    fresh.length = 0;
     burning = Math.max(0, burning - dt);
   }
-  return { bodies, joined, ray, exitOf, through, addShape, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, get lit() { return burning > 0; }, CUT, GUN };
+  return { bodies, joined, ray, exitOf, through, addShape, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
 }

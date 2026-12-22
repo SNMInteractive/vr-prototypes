@@ -34,7 +34,7 @@ const smooth = THREE.MathUtils.smoothstep, clamp = THREE.MathUtils.clamp, lerp =
 const rnd = (a, b) => a + Math.random() * (b - a);
 const yOf = (k) => Y0 + k * H;
 
-// D: what it needs of the game (index.html): scene, M, emitBlood, playSound, pulse, spawnGib, bodyOfPiece,
+// D: what it needs of the game (index.html): scene, M, spatter (blood on skin), emitBlood, playSound, pulse, spawnGib, bodyOfPiece,
 // openFace(joint), ripApe, BLOOD_STAIN, gravity(), send(msg)
 export function createTearing(D) {
   const { scene } = D;
@@ -65,15 +65,19 @@ export function createTearing(D) {
 
   // ---------- getting a body part ready ----------
   // the skin follows two of the points (or the part across a joint, as before)
-  function skinAttrs(kit, i, k0, slots) {
+  function skinAttrs(kit, i, k0, k1, slots) {
     kit.peelSkin ??= [];
     if (kit.peelSkin[i]) return kit.peelSkin[i];
     const g = kit.meshes[i].geo, pos = g.attributes.position, si0 = g.attributes.skinIndex, sw0 = g.attributes.skinWeight, n = pos.count;
     const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    // the arm hangs on one point (joinSeams): the skin that runs into it turns to that one too, or it would come open there
+    const arm = kit.slots.indexOf('shoulder') + 1, cap = arm && kit.caps.find((q) => q.joint === 'shoulder'), kA = arm ? clamp(Math.round((cap.origin.y - Y0) / H) - k0, 0, k1 - k0) : 0;
     for (let v = 0; v < n; v++) {
       const u = clamp((pos.getY(v) - Y0) / H, 0, N - 1.001), k = u | 0, f = u - k, own = sw0.getX(v);
       si[v * 4] = 1 + slots + k - k0; si[v * 4 + 1] = si0.getY(v); si[v * 4 + 2] = 2 + slots + k - k0;
-      sw[v * 4] = own * (1 - f); sw[v * 4 + 1] = sw0.getY(v); sw[v * 4 + 2] = own * f;
+      const to = arm && si0.getY(v) === arm ? smooth(sw0.getY(v), 0, 0.42) : 0;
+      si[v * 4 + 3] = 1 + slots + kA;
+      sw[v * 4] = own * (1 - f) * (1 - to); sw[v * 4 + 1] = sw0.getY(v); sw[v * 4 + 2] = own * f * (1 - to); sw[v * 4 + 3] = own * to;
     }
     return (kit.peelSkin[i] = { si: new THREE.Uint16BufferAttribute(si, 4), sw: new THREE.BufferAttribute(sw, 4) });
   }
@@ -88,7 +92,7 @@ export function createTearing(D) {
     let i = 0;
     for (const m of kids) {
       if (m.isSkinnedMesh) {
-        const at = skinAttrs(p.kit, i++, k0, p.kit.slots.length), geo = m.geometry.clone();
+        const at = skinAttrs(p.kit, i++, k0, k1, p.kit.slots.length), geo = m.geometry.clone();
         geo.setAttribute('skinIndex', at.si); geo.setAttribute('skinWeight', at.sw);
         geo.userData = { ...geo.userData, shared: false };   // (a clone shares its userData with what it was made from)
         if (!m.geometry.userData.shared) m.geometry.dispose();
@@ -242,6 +246,36 @@ export function createTearing(D) {
       const b = D.bodyOfPiece(p), L = b?.rag?.linkByPiece.get(p);
       if (L) for (const J of b.rag.joints) if (J.kind === 'shoulder' && J.A === L && J.B.parts[0].piece.side === p.side) bend(side, J.anchor.x, J.anchor.y, J.anchor.z, J.rA).sub(L.cm);
     }
+  }
+
+  // a dummy still on its spot (it tears by itself: a click on the page) has no ragdoll that keeps its arms on: they bend at
+  // the elbow here as the shoulder moves, the hand stays where it is, or comes along when it can't reach any more
+  const _s0 = new THREE.Vector3(), _s1 = new THREE.Vector3(), _e0 = new THREE.Vector3(), _e1 = new THREE.Vector3(), _w0 = new THREE.Vector3(), _w1 = new THREE.Vector3(), _pq = new THREE.Quaternion(), _rot = new THREE.Quaternion();
+  function bendArms(T, b) {
+    for (const t of T.pieces) {
+      if (t.kind !== 'torso') continue;
+      const J = (kind) => b.rag.joints.find((j) => j.kind === kind && j.B.parts[0].piece.side === t.side), sh = J('shoulder'), el = J('elbow'), wr = J('wrist');
+      if (!sh || !el) continue;
+      const parts = [el.A, el.B, wr?.B].filter(Boolean).map((L) => L.parts[0].piece);
+      const at = (p, v, out) => p.node.localToWorld(out.copy(v).sub(p.kit.center));
+      const A = (T.arms ??= {})[t.side] ??= { rest: parts.map((p) => ({ p, x: p.node.getWorldPosition(new THREE.Vector3()), q: p.node.getWorldQuaternion(new THREE.Quaternion()) })),
+        s: at(parts[0], sh.anchor, new THREE.Vector3()), e: at(parts[0], el.anchor, new THREE.Vector3()), w: at(parts[1], (wr ?? el).anchor, new THREE.Vector3()) };
+      if (!wr) A.w.copy(A.rest[1].x);
+      t.node.localToWorld(bend(t.peel.side, sh.anchor.x, sh.anchor.y, sh.anchor.z, _s1).sub(t.kit.center));
+      const up = A.s.distanceTo(A.e), fo = A.e.distanceTo(A.w), d = _s1.distanceTo(A.w), reach = Math.min(d, (up + fo) * 0.998);
+      _w1.copy(_s1).lerp(A.w, reach / d);
+      _w0.subVectors(_w1, _s1).divideScalar(reach);          // from the shoulder to the hand
+      const along = clamp((up * up - fo * fo + reach * reach) / (2 * reach), -up, up);
+      _e0.subVectors(A.e, _s1).addScaledVector(_w0, -_e0.dot(_w0)).normalize();     // the way the elbow points
+      _e1.copy(_s1).addScaledVector(_w0, along).addScaledVector(_e0, Math.sqrt(Math.max(0, up * up - along * along)));
+      A.rest.forEach(({ p, x, q }, i) => {
+        if (i < 2) _rot.setFromUnitVectors(_s0.subVectors(i ? A.w : A.e, i ? A.e : A.s).normalize(), _w0.subVectors(i ? _w1 : _e1, i ? _e1 : _s1).normalize()); else _rot.identity();
+        p.node.position.copy(_v.subVectors(x, i > 1 ? A.w : A.e).applyQuaternion(_rot).add(i > 1 ? _w1 : _e1));
+        p.node.parent.worldToLocal(p.node.position);
+        p.node.quaternion.copy(p.node.parent.getWorldQuaternion(_pq).invert()).multiply(_rot).multiply(q);
+      });
+    }
+    D.ragFromNodes(b);
   }
 
   // ---------- threads across the rip ----------
@@ -459,6 +493,7 @@ export function createTearing(D) {
     shape(T, held || !!T.auto || (T.net && T.net.age < 0.8), b, dt);
     if (moved) stainTo(T);
     for (const S of ['L', 'R']) applySide(T.sides[S], T.yb, T.yt);
+    if (b.pinned && !b.stand && b.rag) bendArms(T, b);
     drawThreads(T, dt);
     bleed(T, dt, moved);
     if (!T.net) { T.sendT -= dt; const msg = pack(T, b); if (T.sendT <= 0 && msg !== T.sent) { T.sendT = 0.1; T.sent = msg; D.send({ k: 't', d: b.ape.id, p: T.pieces[0].name, y: JSON.parse(msg) }); } }
@@ -470,10 +505,21 @@ export function createTearing(D) {
   const pack = (T) => JSON.stringify([T.yt, T.yb, T.gy, T.pull].map((v) => Math.round(v * 1000)));
   function stitch(T, k) {   // a few threads give
     const y = Math.random() < 0.55 ? T.yt : T.yb, p = T.pieces.find((q) => q.side === 'L' && (y > 0.535) === (q.kind === 'head')) ?? T.pieces[0];
-    p.node.localToWorld(_v.set(-p.kit.center.x, y - p.kit.center.y, rnd(-0.08, 0.1)));
+    p.node.localToWorld(bend(p.peel.side, 0, y, rnd(-0.08, 0.1), _v).sub(p.kit.center));   // (at the end of the rip, on the flesh)
     D.playSound('tearstep', _v, 0.45 + 0.5 * k, 0.8 + 0.35 * Math.random() + 0.15 * k);
     if (T.hands) for (const h of T.hands) D.pulse(h, 0.6 + 0.4 * k, 35);
-    D.emitBlood(_v, _v2.set(0, 0.2, 1).applyQuaternion(p.node.getWorldQuaternion(_q)), 5 + 7 * k, 1.3, 0.9);
+    D.emitBlood(_v, _v2.set(rnd(-0.5, 0.5), 0.3, 1).applyQuaternion(p.node.getWorldQuaternion(_q)).normalize(), 12 + 16 * k, 1.4 + 0.7 * k, 0.9);
+    // it wells out over the skin on both sides of the rip and runs down
+    for (const q of T.pieces) {
+      const cap = q.kit.caps.find((c) => c.joint === 'mid');
+      if ((q.kind === 'head') !== (p.kind === 'head') || !cap || !q.skins) continue;
+      let best = null, bd = 0.03;
+      for (const o of cap.outline) { const oy = cap.origin.y + cap.u.y * o.x + cap.v.y * o.y, z = cap.origin.z + cap.u.z * o.x + cap.v.z * o.y, d = Math.abs(oy - y) - z * 0.5; if (d < bd) { bd = d; best = o; } }
+      if (!best) continue;
+      const a = cap.origin.clone().addScaledVector(cap.u, best.x).addScaledVector(cap.v, best.y);
+      D.spatter.mark(q, a, rnd(0.02, 0.036), 3, 0.95); D.spatter.mark(q, a, rnd(0.012, 0.022), 0, 0.95);
+      if (Math.random() < 0.7) D.spatter.run(q, a, rnd(0.08, 0.3), rnd(0.003, 0.0055));
+    }
     if (Math.random() < 0.16) D.spawnGib(_v, _v2.multiplyScalar(1.2).setY(1));
   }
   // where the points want to be: bowed out to the hands, down to nothing at the ends of the rip; once an end is
@@ -505,7 +551,7 @@ export function createTearing(D) {
   }
   function bleed(T, dt, moved) {
     if (T.age > 14 && !moved) return;
-    T.drip += dt * (moved ? 90 : 26 * Math.max(0.1, 1 - T.age / 14));
+    T.drip += dt * (moved ? 130 : 26 * Math.max(0.1, 1 - T.age / 14));
     while (T.drip >= 1) {
       T.drip -= 1;
       const p = T.pieces[(Math.random() * T.pieces.length) | 0], cap = p.kit.caps.find((c) => c.joint === 'mid'), q = cap.outline[(Math.random() * cap.outline.length) | 0], f = Math.random();

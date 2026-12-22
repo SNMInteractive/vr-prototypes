@@ -177,6 +177,7 @@ export function createArms(G, W, sound, X) {
     const yaw = r2(new THREE.Euler().setFromQuaternion(_q, 'YXZ').y), id = H.id ?? myNr() * 1000 + (uid++ % 1000), p = arr(_v), v = arr(_v2), b = X.flesh?.leave(H) ?? undefined;
     takeAway(S);
     const it = addItem(id, H.kind, H.ammo, p, v, yaw);
+    W.same(it.mesh, H.mesh);
     if (b) { it.in = b; X.flesh.lodged(b, it.mesh); }
     if (H.kind === 'molotov') { it.live = true; thrown(it); }
     send({ k: 'dw', i: id, w: KINDS.indexOf(H.kind), n: H.ammo, p, v, y: yaw, b });
@@ -203,6 +204,7 @@ export function createArms(G, W, sound, X) {
       const p = mesh.position.clone(), q = mesh.quaternion.clone();
       removeItem(id);
       const H = hold(h, kind, ammo, `i${id}`, id);
+      W.same(H.mesh, mesh);
       if (body) {   // it comes along with what it is in, turning into your fist
         h.grip.updateWorldMatrix(true, false);
         H.ease = { t: 0, p: h.grip.worldToLocal(p), q: h.grip.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q) };
@@ -370,7 +372,11 @@ export function createArms(G, W, sound, X) {
     if (kind === 'pistol') W.shell(_v.copy(o).addScaledVector(d, -0.22), _v2.crossVectors(d, UP).normalize());
     sound(kind, o, kind === 'shotgun' ? 1.8 : 1.3, 1, kind === 'shotgun' ? 6 : 4.5);
   }
-  function bleed(at, d, dmg) { G.emitBlood(at, _v2.copy(d).setY(d.y + 0.3).normalize(), Math.min(26, 5 + dmg * 0.25), 2.2, 1.1); }
+  function bleed(at, d, dmg) {
+    G.emitBlood(at, _v2.copy(d).setY(d.y + 0.3).normalize(), Math.min(26, 5 + dmg * 0.25), 2.2, 1.1);
+    G.spatter.hit(at, d, 0.013 + dmg / 4500, Math.min(1, dmg / 60));
+    X.flesh?.fresh.push({ at: at.clone(), k: 0.35 });
+  }
   function mark(h, head) { sound('mark', h.pos, 0.7, head ? 1.45 : 1, 2); G.pulse(h, 0.6, 40); }   // you hit someone
   function onShot(d, from) {
     const kind = KINDS[d.w];
@@ -459,7 +465,19 @@ export function createArms(G, W, sound, X) {
   const theirs = new Map();   // nr -> { L, R }: { kind, mesh }
   const _gp = new THREE.Vector3();
   function forget(nr) { const t = theirs.get(nr); t?.L?.mesh.removeFromParent(); t?.R?.mesh.removeFromParent(); theirs.delete(nr); }
-  function stepTheirs(none = null) {   // none(nr): that ape shows no weapons now
+  // whatever is held close to a fresh wound has blood on it, everyone's. It dries off again (s: DRY)
+  const DRY = 150, _wa = new THREE.Vector3(), _wb = new THREE.Vector3(), _wl = new THREE.Line3();
+  function bloody(H, dt) {
+    if (!H) return;
+    const g = H.mesh.userData.gore?.value, fresh = X.flesh?.fresh;
+    if (g?.x > 0) g.x = Math.max(0, g.x - dt / DRY);
+    if (!fresh?.length) return;
+    H.mesh.updateWorldMatrix(true, false);
+    _wl.set(_wa.setFromMatrixPosition(H.mesh.matrixWorld), _wb.set(0, SPEC[H.kind].blade?.[1] ?? 0.15, 0).applyMatrix4(H.mesh.matrixWorld));
+    for (const w of fresh) { const d = _wl.closestPointToPoint(w.at, true, _v).distanceTo(w.at); if (d < 0.4) W.stain(H.mesh, w.k * (1 - d / 0.4)); }
+  }
+  function stepTheirs(none = null, dt = 0) {   // none(nr): that ape shows no weapons now
+    bloody(hands.L, dt); bloody(hands.R, dt);
     const ps = X.players();
     for (const nr of [...theirs.keys()]) if (!ps.includes(nr)) forget(nr);
     for (const nr of ps) {
@@ -474,6 +492,7 @@ export function createArms(G, W, sound, X) {
         const m = t[S].mesh;
         m.position.copy(W.gripPos(kind, _gp)).applyQuaternion(p.handQ[S]).add(p.hands[S]).add(p.group.position);
         m.quaternion.copy(p.handQ[S]).multiply(W.gripQuat(kind, _gq));
+        bloody(t[S], dt);
         if (kind === 'molotov') X.fire.flame(rag(m), 0.11, nr * 2 + (S === 'L' ? 0 : 1));
       }
     }

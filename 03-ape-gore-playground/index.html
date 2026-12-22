@@ -51,7 +51,7 @@ import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
 import { buildLobby, uvWorld } from './lobby/lobby.js';
 import { createSurface, watchFrameRate } from './look/surface.js';
@@ -60,8 +60,11 @@ import { createAir, createBeams } from './look/fx.js';
 import { createBatches, HIDDEN } from './gore/batch.js';
 import { meat, paint, loadMeat, loadOrgans, reduceGore, MEAT, CUT, slices } from './gore/meat.js';
 import { faceShapes, stabHole, round } from './gore/face.js';
+import { createGibs } from './gore/gibs.js';
 import { createBlood } from './gore/blood.js';
 import { createSkins } from './gore/skins.js';
+import { createSpatter, CLEAN } from './gore/spatter.js';
+import { createDying } from './gore/dying.js';
 import { createTearing } from './gore/tear.js';
 import { createOrgans } from './gore/organs.js';
 import { createGuts } from './gore/guts.js';
@@ -1610,8 +1613,8 @@ function spawnTestScene() {
 
 // ---------- Blood in the air and on things (gore/blood.js) ----------
 const _up = new THREE.Vector3(0, 1, 0);
-const bloodHands = [];
-const blood = createBlood({ scene, hit: pointInCollider, gravity: () => P.gravity, low: () => settings.goreLow, walls: () => currentMap === 'playground',
+const bloodHands = [], _bEye = new THREE.Vector3();
+const blood = createBlood({ scene, get eye() { return camera.getWorldPosition(_bEye); }, hit: pointInCollider, gravity: () => P.gravity * 1.25, low: () => settings.goreLow, walls: () => currentMap === 'playground', touch: (...a) => spatter.touch(...a),
   hand(p, size) {   // a drop that hits your hand soaks into it
     for (const e of bloodHands) if (p.distanceToSquared(e.c) < 0.0064) { myHandSplat(e.S, p, 0.03 + size * 3, HAND_BLOOD.drop); return true; }
     return false;
@@ -1623,37 +1626,25 @@ function stepBlood(dt) {
   blood.step(dt);
 }
 
-// ---------- Gibs (meat chunks) ----------
-// Lumps torn out of the meat, a few shapes (radius about 1): muscle with a rind of fat, a bit of skin, a chip of bone in it.
-const GIB_GEOS = Array.from({ length: 7 }, (_, k) => {
-  const g = mergeVertices(new THREE.IcosahedronGeometry(1, 3).deleteAttribute('uv').deleteAttribute('normal')), P = g.attributes.position, n = P.count, uv = [], gk = [];
-  const wob = (v, f, s) => Math.sin(v.x * f + s) * Math.sin(v.y * f * 1.13 + s * 2.1) * Math.sin(v.z * f * 0.91 + s * 0.7), v = new THREE.Vector3(), rind = new THREE.Vector3().randomDirection();
-  for (let i = 0; i < n; i++) {
-    v.fromBufferAttribute(P, i);
-    const a = v.dot(rind), torn = 1 + 0.5 * wob(v, 2.3, k * 1.7) + 0.2 * wob(v, 5.3, k + 4) + 0.05 * wob(v, 11, k * 3), dark = Math.min(0.6, Math.max(0, (0.93 - torn) * 1.6));
-    uv.push((Math.atan2(v.z, v.x) * 0.9 + k) * 0.03, (v.y * 1.2 + v.x * 0.4) * 0.03);
-    gk.push(k === 6 ? (a > -0.2 ? MEAT.bone : MEAT.marrow) : a > 0.62 ? MEAT.fat : k % 2 ? MEAT.along : MEAT.across, 0, dark, 0.45 + 0.4 * Math.random());
-    v.multiplyScalar(k === 6 ? 0.8 + 0.5 * wob(v, 3, 2) : torn); P.setXYZ(i, v.x, v.y * (k % 3 ? 1 : 0.7), v.z);
+// ---------- Bits of meat (gore/gibs.js) ----------
+const gibbing = createGibs({ material: M.flesh, batches, makeBody, removeBody, blood, playSound }), gibs = gibbing.list, spawnGib = gibbing.spawn;
+// blood out of a fresh cut face w: round its rim, out of the middle, and after a blade that went v (m/s)
+function gush(w, k, v = null) {
+  const node = w.piece.node, n = _gn.copy(w.n).applyQuaternion(node.getWorldQuaternion(_gq)), c = _gc.set(0, 0, 0);
+  for (const p of w.pts) c.addScaledVector(p, 1 / w.pts.length);
+  node.localToWorld(c);
+  const go = v ? Math.min(1, v.length() / 4) : 0;
+  for (let i = 0; i < w.pts.length; i += 2) {
+    const p = node.localToWorld(_ga.copy(w.pts[i])), out = _gb.copy(p).sub(c); out.addScaledVector(n, -out.dot(n)); out.normalize();
+    p.addScaledVector(out, 0.018); out.multiplyScalar(0.95).addScaledVector(n, 0.4);
+    if (v) out.addScaledVector(v, 0.8 * go / v.length());
+    emitBlood(p, out.normalize(), 7 + 7 * k, 1.3 + 1.1 * k + 0.6 * go, 0.8);
   }
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('gk', new THREE.Float32BufferAttribute(gk, 4));
-  g.computeVertexNormals(); g.userData.shared = true;
-  return g;
-});
-const gibs = [];
-function spawnGib(pos, vel) {
-  if (gibs.length > 40) removeBody(gibs.shift());
-  const r = 0.015 + Math.random() * 0.025;
-  const mesh = new THREE.Mesh(GIB_GEOS[(Math.random() * GIB_GEOS.length) | 0], M.flesh);
-  mesh.scale.set(r, r * (0.6 + Math.random()), r);
-  mesh.position.copy(pos);
-  batches.add(mesh);
-  const b = makeBody(mesh, [new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 1, 0)], 'gib',
-                     { angK: 0, box: new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)) });
-  b.vel.copy(vel);
-  b.ang.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(14);
-  b.bleed = 1.5;
-  gibs.push(b);
+  emitBlood(c, n, 10 + 26 * k, 2.2 + 1.2 * k, 1.5);
+  spatter.shower(c, k); flesh.fresh.push({ at: c.clone(), k: 0.3 + 0.5 * k });   // on those who stand close, and what they hold
+  if (v) emitBlood(c, _gb.copy(v).normalize().addScaledVector(n, 0.25).normalize(), 12 + 22 * k, 1.8 + 1.7 * go, 0.8);   // off the blade's end
 }
+const _gn = new THREE.Vector3(), _gc = new THREE.Vector3(), _ga = new THREE.Vector3(), _gb = new THREE.Vector3();
 
 // ---------- Strands between torn parts: nerves, vessels, tendons, guts, the spinal cord ----------
 // Shady (Dec 12): "make it so the nerves come out with the body". Each strand is a soft rope (verlet points,
@@ -2119,11 +2110,12 @@ function stepBody(b, dt) {
     _m.decompose(b.obj.position, b.obj.quaternion, _s);
     if (holdAboveGround(b.samples, b.obj.position, b.obj.quaternion) > 0) b.obj.position.y += 0.0005;
     b.obj.updateMatrixWorld();
-    b.sleeping = false;
+    b.sleeping = false; b.stuck = null;
     return;
   }
   if (b.sleeping) return;
-  b.vel.y -= P.gravity * dt;
+  if (b.stuck && gibbing.slide(b, dt)) return;
+  b.vel.y -= P.gravity * (b.heavy ?? 1) * dt;
   b.vel.multiplyScalar(Math.max(0, 1 - 0.05 * dt));
   b.obj.position.addScaledVector(b.vel, dt);
   const w = b.ang.length();
@@ -2152,8 +2144,9 @@ function stepBody(b, dt) {
       playSound('splat', _cp, Math.min(1, -vn / 4) * (b.kind === 'gib' ? 0.4 : 1), b.kind === 'gib' ? 1.4 : 0.8);
       if (b.kind === 'organ') { b.hit = -vn; emitBlood(_cp, _cn, 6 - 4 * Math.max(vn, -4), 0.8, 1.2); }   // it slaps down wet (gore/organs.js flattens it)
     }
+    if (b.kind === 'gib' && vn < -0.4) gibbing.hit(b, _cp.addScaledVector(_cn, deepest), _cn, -vn);
     if (vn < 0) {
-      b.vel.addScaledVector(_cn, -1.2 * vn);
+      b.vel.addScaledVector(_cn, (b.kind === 'gib' ? -1.02 : -1.2) * vn);
       if (b.angK) b.ang.add(_t.crossVectors(_r.subVectors(_cp, b.obj.position), _cn).multiplyScalar(-vn * 1.2 * b.angK));
     }
   }
@@ -2190,16 +2183,18 @@ function stepBleeding(b, dt) {
       w.last.copy(_v);
     }
     const beat = 0.35 + 0.65 * Math.max(0, Math.sin(clock.elapsedTime * 7 + b.phase)) ** 2;
-    // a cut artery spurts with the heartbeat: a jet arcing out of the wound, weaker with every beat
-    const heart = clock.elapsedTime * (1.5 + 0.5 * strength) + b.phase;
-    if (Math.floor(heart) !== b.lastBeat) {
-      b.lastBeat = Math.floor(heart);
+    // out of a hole in the skin it keeps welling up and running down
+    if (strength > 0.2) for (const w of b.wounds) if (w.shot && Math.random() < dt * 0.9 * strength) spatter.run(w.piece, _v.copy(w.pts[(Math.random() * w.pts.length) | 0]).add(w.piece.kit.center), rnd(0.08, 0.3), rnd(0.003, 0.0052));
+    // a cut artery spurts with the heartbeat: a jet arcing out of the wound, swelling and dying, weaker with every beat
+    const heart = clock.elapsedTime * (1.5 + 0.5 * strength) + b.phase, sys = (heart % 1) / 0.45;
+    if (sys < 1 && strength > 0.12) {
+      const push = Math.sin(Math.PI * sys) ** 0.7;
       for (const w of b.wounds) {
-        if (!w.spurt || strength < 0.15) continue;
+        if (!w.spurt) continue;
         w.piece.node.localToWorld(_v.copy(w.artery ?? w.pts[0]));
-        _v2.copy(w.n).applyQuaternion(w.piece.node.getWorldQuaternion(_gq));
-        _v2.x += (Math.random() - 0.5) * 0.3; _v2.z += (Math.random() - 0.5) * 0.3; _v2.y += 0.15;
-        emitBlood(_v, _v2.normalize(), Math.round(16 * w.spurt * strength), (1.6 + 1.8 * strength) * (0.7 + 0.3 * w.spurt), 0.18);
+        if (Math.floor(heart) !== w.beat) { w.beat = Math.floor(heart); (w.lean ??= new THREE.Vector3()).set(rnd(-0.22, 0.22), 0.16, rnd(-0.22, 0.22)); if (strength > 0.4) emitBlood(_v, _v2.copy(w.n).applyQuaternion(w.piece.node.getWorldQuaternion(_gq)), 10 * w.spurt, 1.6 + strength, 0.5); }
+        _v2.copy(w.n).applyQuaternion(w.piece.node.getWorldQuaternion(_gq)).add(w.lean).normalize();
+        blood.jet(_v, _v2, (0.5 + 2.7 * strength) * push * (0.7 + 0.3 * w.spurt), 190 * dt * w.spurt * (0.4 + 0.6 * strength), 0.0024 + 0.0016 * strength, dt);
       }
     }
     b.bleedAcc += dt * (10 + 100 * strength) * beat * Math.min(2, b.wounds.length);
@@ -2465,19 +2460,23 @@ TONE_TEX.flipY = false; TONE_TEX.colorSpace = THREE.NoColorSpace; TONE_TEX.aniso
 // the body at the armpit, that reads as a crease; a torn joint gets its own cut faces). Otherwise they draw
 // as dark red flesh, for the inside of the mouth.
 // stain: the mesh has a per-vertex 'stain' (0..1 blood on it: your hands, see HAND BLOOD)
-function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, stain = false) {
+// bloodMap: what has landed on this ape (gore/spatter.js), laid out like the tone map
+function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, stain = false, bloodMap = null) {
   const mat = new THREE.MeshLambertMaterial({ color: fur, vertexColors: true, side: DS });
   mat.userData.skin = new THREE.Color(skin);
   mat.userData.skinHex = skin;
+  mat.userData.bloodMap = { value: bloodMap };
+  mat.userData.bloody = (map) => toneMat(mat.color.getHex(), mat.userData.skinHex, mouth, furInside, stain, map);
   const mouthCol = new THREE.Color(mouth);
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { furMap: { value: FUR_TEX }, skinMap: { value: SKIN_TEX }, toneMap: { value: TONE_TEX }, skinCol: { value: mat.userData.skin }, mouthCol: { value: mouthCol }, darkCol: { value: APE_DARK_COL } });
+    if (bloodMap) sh.uniforms.bloodMap = mat.userData.bloodMap;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 tone;\nattribute vec2 toneUv;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;' + (stain ? '\nvStain = stain;' : ''));
     if (stain) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stain;\nvarying float vStain;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
+      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\n' : '') + (bloodMap ? 'uniform sampler2D bloodMap;\nfloat bLay = 0.0, bOn = 0.0;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <map_fragment>', `
         vec3 tw = pow(abs(normalize(vTriN)), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
         vec3 furT = (texture2D(furMap, vTriP.zy * 7.0) * tw.x + texture2D(furMap, vTriP.xz * 7.0) * tw.y + texture2D(furMap, vTriP.xy * 7.0) * tw.z).rgb;
@@ -2509,7 +2508,19 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(BLOOD_DRY, vec3(0.105, 0.0025, 0.005), bIn) * (0.7 + 0.4 * furT.g), bS * 0.96);
           sk *= 1.0 - bS;
           aWet = max(aWet, bS * (0.35 + 0.65 * bIn)); aBump = furT - 0.78 + 0.7 * vec3(bN - 0.5, 0.0, 0.5 - bN);
-        } else diffuseColor.rgb *= vColor;`)
+        } else diffuseColor.rgb *= vColor;${bloodMap ? `
+        // what has landed on it and what runs down it: crisp, thin and red at the edge, dark where it is thick
+        bLay = gl_FrontFacing ? texture2D(bloodMap, vToneUv).r * step(0.5, vTone.z) : 0.0;
+        float bW = clamp(fwidth(bLay), 0.05, 0.25);
+        float bAsh = smoothstep(0.05, 0.22, max(vColor.r, max(vColor.g, vColor.b)));   // (burnt black with the fur under it)
+        bOn = smoothstep(0.3 - bW, 0.3 + bW, bLay + (furT.g - 0.78) * 0.3 * (1.0 - sk)) * step(0.02, bLay);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.27, 0.005, 0.01), vec3(0.085, 0.001, 0.004), smoothstep(0.32, 0.85, bLay)) * (0.75 + 0.32 * furT.g) * mix(0.16, 1.0, bAsh), bOn * 0.97);
+        sk *= 1.0 - bOn;
+        aWet = max(aWet * bAsh, bOn * (0.6 + 0.4 * smoothstep(0.35, 0.8, bLay)) * (0.15 + 0.85 * bAsh));` : ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${bloodMap ? `
+        vec3 bPx = dFdx(-vViewPosition), bPy = dFdy(-vViewPosition), bR1 = cross(bPy, normal), bR2 = cross(normal, bPx);   // (it stands up from the skin a little)
+        float bH = smoothstep(0.28, 0.75, bLay) * 0.0014, bDet = dot(bPx, bR1);
+        if (bOn > 0.0) aBump = mix(aBump, clamp(-sign(bDet) * (dFdx(bH) * bR1 + dFdy(bH) * bR2) / max(abs(bDet), 1e-9) / 0.7, vec3(-1.6), vec3(1.6)) + 0.15 * aBump, bOn);` : ''}`)
       .replace('#include <lights_lambert_pars_fragment>', THREE.ShaderChunk.lights_lambert_pars_fragment.replace('reflectedLight.directDiffuse +=', `if (aWet > 0.0) {
             vec3 aN = normalize(geometryNormal + aBump * 0.7);
             aGlint += directLight.color * (saturate(dot(aN, directLight.direction)) * pow(saturate(dot(aN, normalize(directLight.direction + geometryViewDir))), 60.0));
@@ -2524,7 +2535,7 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
         if (gl_FrontFacing) outgoingLight += vec3(0.32, 0.04, 0.05) * wetRim * 0.35;` : ''}
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => (furInside ? 'apeToneF' : 'apeTone') + (stain ? 'S' : '');
+  mat.customProgramCacheKey = () => (furInside ? 'apeToneF' : 'apeTone') + (stain ? 'S' : '') + (bloodMap ? 'B' : '');
   return mat;
 }
 // dummy coats: bright cartoon colours (the player is the blue one)
@@ -2783,7 +2794,8 @@ function buildApePiece(kit, look) {
   return piece;
 }
 
-const skins = createSkins({ scene, bodies, woundMat: M.wound });   // each ape's parts drawn as one skin (gore/skins.js)
+const skins = createSkins({ scene, bodies, woundMat: M.wound, spatter: () => spatter });   // each ape's parts drawn as one skin (gore/skins.js)
+const spatter = createSpatter({ renderer, skins: () => skins, blood: () => blood, low: () => settings.goreLow });   // the blood that lands on them (gore/spatter.js)
 function makeApeBody(root, pieces, ape, extra = {}, prevRag = null) {
   const samples = [], box = new THREE.Box3();
   root.updateMatrixWorld(true);
@@ -3353,6 +3365,7 @@ function apeCap(cap, clean = false) {
 // Blood soaks into the fur and skin near a torn joint (vertex colours; the part gets its own copy first).
 const _sp = new THREE.Vector3(), _sc = new THREE.Color();
 function stainNear(piece, cap) {
+  spatter.wound(piece, cap.outline.map((e) => cap.origin.clone().addScaledVector(cap.u, e.x).addScaledVector(cap.v, e.y)), cap.big || cap.joint === 'mid' ? 2 : 1);
   const reach = Math.max(...cap.outline.map((p) => p.length())) * 1.3;
   for (const mesh of piece.node.children) {
     if (!mesh.isMesh || !mesh.geometry.attributes.color || mesh.material === EYE_MAT || !mesh.material.vertexColors) continue;
@@ -3726,8 +3739,7 @@ function ripApe(b, hA, hB, pA, pB, opts = {}) {
       if (!w) continue;
       p.node.updateMatrixWorld(true);
       const n = w.n.clone().applyQuaternion(p.node.getWorldQuaternion(_gq));
-      for (const pt of w.pts) emitBlood(p.node.localToWorld(_v.copy(pt)), n, w.big ? 12 : 7, w.big ? 2.4 : 1.8, 0.7);
-      emitBlood(p.node.localToWorld(_v.copy(w.pts[0])), n, w.big ? 40 : 24, 3.4, 1.6);   // a fine spray
+      gush(w, w.big ? 1.2 : 0.7);
       for (let k = 0; k < (w.big ? 7 : 2); k++) {
         spawnGib(p.node.localToWorld(_v.copy(w.pts[k % w.pts.length])),
                  n.clone().multiplyScalar(1 + Math.random() * 2).add(_v2.set(Math.random() - 0.5, Math.random(), Math.random() - 0.5)));
@@ -3855,7 +3867,8 @@ function stabWound(T, tp, hole, n, r = 0.012, spurt = 0.3) {
   const g = addWound(tp.node, hole, n, r, 0.12);
   g.traverse((o) => { o.userData.noStab = true; });
   goreDetail(g);
-  const w = { piece: tp, pts: [hole.clone()], artery: hole.clone(), n: n.clone(), spurt };
+  const w = { piece: tp, pts: [hole.clone()], artery: hole.clone(), n: n.clone(), spurt, shot: true };
+  spatter.hurt(tp, w.pts, 0.014 + r, 0.4 + spurt * 0.6);
   tp.wounds.push(w);
   T.wounds = T.pieces.flatMap((q) => q.wounds);
   T.bleed = Math.max(T.bleed, BLEED_TIME * 0.8);
@@ -4050,7 +4063,7 @@ const tunnels = createTunnels({ batches, woundMat: M.wound, bodyOfPiece });   //
 const findPiece = (id, name) => { for (const b of bodies) if (b.ape?.id === id) { const p = b.pieces?.find((q) => q.name === name); if (p) return p; } return null; };
 const sendGore = (msg) => NET.onGore?.(msg);
 const goreNow = () => stabs.time;
-const tearing = createTearing({ scene, M, emitBlood, playSound, pulse, spawnGib, bodyOfPiece, openFace, ripApe, BLOOD_STAIN, goreDetail, batches, forget: (o) => GORE_DETAIL.delete(o), send: sendGore });
+const tearing = createTearing({ scene, M, spatter, ragFromNodes, emitBlood, playSound, pulse, spawnGib, bodyOfPiece, openFace, ripApe, BLOOD_STAIN, goreDetail, batches, forget: (o) => GORE_DETAIL.delete(o), send: sendGore });
 const guts = createGuts({ scene, emitBlood, playSound, pointInCollider, gravity: () => P.gravity, inPlay, goreDetail, forget: (o) => GORE_DETAIL.delete(o) });
 const organs = createOrgans({ scene, bodies, tunnels, batches, indexTip, canRip: () => HOOKS.canRip(), flesh: () => flesh, startRock: (...a) => wounds.startRock(...a), makeBody, removeBody, attachHand, addStrand, spreadPoints, emitBlood, playSound, pulse, bodyOfPiece, findPiece, organWet, now: goreNow, send: sendGore,
   closed: (p) => { const T = tearing.tears.find((x) => x.pieces.includes(p)); return T ? T.yt - T.yb < 0.25 : !p.organsShown; } });
@@ -4058,17 +4071,19 @@ organs.prepare((APE_KIT?.pieces.find((p) => p.name === 'torso_L').organs ?? []).
 const wounds = createWounds({ bodies, kit: () => APE_KIT, NET, emitBlood, playSound, pulse, spawnGib, addDecal, stabWound, ragFromNodes, bodyOfPiece, findPiece, bladeWorld, guts, now: goreNow, send: sendGore, mm, BLEED_TIME, gravity: () => P.gravity });
 
 // cutting a body anywhere (gore/cut.js)
-const cutting = createCutting({ scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, buildRag, ragFromNodes, unstretch, spreadPoints, addStrand, emitBlood, spawnGib, playSound, cutSeam, bodyOfPiece, findPiece,
+const dying = createDying({ bodies, batches, spatter, emitBlood, playSound, eyeMat: EYE_MAT, kit: () => APE_KIT });   // eyes and mouths (gore/dying.js)
+const cutting = createCutting({ scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, buildRag, ragFromNodes, unstretch, spreadPoints, addStrand, emitBlood, gush, spawnGib, playSound, cutSeam, bodyOfPiece, findPiece,
   flesh: M.flesh, EYE_MAT, BLEED_TIME, crater: tunnels.crater });
 
 // what weapons do to bodies (weapons/): on every map that has weapons
-const flesh = createFlesh({ bodies, NET, wounds, cutting, tunnels, ragFromNodes, ripApe, bodyOfPiece, findPiece, emitBlood, playSound, pulse, spawnGib, BLOOD_STAIN, BLEED_TIME, woundMat: M.wound, send: sendGore, tell: (msg) => NET.onStab?.(msg) });
+const flesh = createFlesh({ spatter, bodies, NET, wounds, cutting, tunnels, ragFromNodes, ripApe, bodyOfPiece, findPiece, emitBlood, playSound, pulse, spawnGib, BLOOD_STAIN, BLEED_TIME, woundMat: M.wound, send: sendGore, tell: (msg) => NET.onStab?.(msg) });
 
 // Once at load, out of sight: a body torn slowly and then all the way, so the first real one doesn't make the game
 // stop for a moment (shapes cut up and kept, code compiled).
 const WARM = 999983;   // that body's id
 function warmGore() {
   if (!APE_KIT) return;
+  dying.warm();
   const b = spawnApe(0, -60, 0, WARM), side = (n) => b.pieces.find((p) => p.name === n);
   tearing.begin(b, 0.35);
   for (let i = 0; i < 12; i++) tearing.step(0.014);
@@ -4091,7 +4106,7 @@ function clearBodies() {
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
   tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
-  blood.clear();
+  blood.clear(); spatter.wash();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
 }
@@ -4103,7 +4118,7 @@ function resetDummies() {
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
   tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
-  blood.clear();
+  blood.clear(); spatter.wash();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
   armoryReset?.();
@@ -4135,7 +4150,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB?.kind === 'torso' && pA.kind === 'torso' && tearing.auto(b, 0.34)) return;   // (it tears by itself)
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { blood, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -4739,8 +4754,8 @@ function buildPlayerApe(root, info) {
   // the big cartoon head puts the eyes well in front of the shoulders; the body hangs 4 cm further
   // forward under the head than in the model, so your shoulders sit nearer where your real ones are
   const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
-  const body = toneMat(APE.fur.color.getHex()), mouthMat = furLambert(APE_MOUTH, SKIN_TEX, 9);
-  const bodyIn = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, true);   // the body: its inside reads as dark fur (the open wrist ends), not mouth red
+  const body = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, false, false, CLEAN), mouthMat = furLambert(APE_MOUTH, SKIN_TEX, 9);
+  const bodyIn = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, true, false, CLEAN);   // the body: its inside reads as dark fur (the open wrist ends), not mouth red
   const bones = {}, palms = {};
   root.traverse((o) => {
     if (o.isBone) bones[o.name] = o;
@@ -4822,7 +4837,10 @@ function buildPlayerApe(root, info) {
   const chest = bind('chest');
   const chestRel = new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, _one);
   const headSk = skinApeNeck(head, bones.chest, chestRel, jaw);
+  const skins = [headSk];
+  rig.traverse((o) => { if (o.isSkinnedMesh && (o.material === body || o.material === bodyIn)) skins.unshift(o); });
   return {
+    skins, skinMats: [body, bodyIn],
     sides, upper: info.arm_upper, lower: info.arm_lower, eyeHeight: eyes.y,
     chest: bones.chest, belly: bones.belly, bellyLen: info.belly_len ?? 0.33, mouth: mouthParts, talk: makeTalk(apeHead, jaw ? apeJaw : null, mouthParts, headSk),
     chestRel,
@@ -4843,6 +4861,7 @@ async function loadPlayerApe() {
 }
 const PLAYER_APE = await loadPlayerApe();
 if (PLAYER_APE) apeHead.scale.setScalar(APE_SCALE);
+if (PLAYER_APE) spatter.addHost('me', PLAYER_APE.skins, PLAYER_APE.skinMats, () => !playerForm && ape.visible && !PLAYER_APE.skinMats[0].transparent);   // blood lands on you too
 // What your ape wears (cosmetics.js): ?wear=hat,glasses,badge / all / none picks it and it is kept
 // (settings.wear). The hat and glasses sit on your head (seen in the mirror), the badge on your chest.
 { const w = parseWear(URLQ.get('wear')); if (w != null) { settings.wear = w; try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } } }
@@ -5160,6 +5179,7 @@ function buildSounds() {
 const voicePool = [];
 let voiceNext = 0;
 function playSound(name, pos, volume = 1, rate = 1) {
+  if (!Number.isFinite(pos.x + pos.y + pos.z)) return;   // (a place that is nowhere would stop the whole game in here)
   if (listener.context.state !== 'running') return;
   if (!SOUNDS.rip) buildSounds();
   if (voicePool.length < 10) {
@@ -5676,7 +5696,7 @@ function teleport(pos, yaw) {
 
 // Everything the online code (net/) and the baboon game (baboon/) use from here
 const G = {
-  NET, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, pulse, ripApe, cutting, resetDummies, ragNetPose, ragNetApply,
+  NET, CLEAN, spatter, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, pulse, ripApe, cutting, resetDummies, ragNetPose, ragNetApply,
   toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
@@ -5835,13 +5855,14 @@ function prewarmShaders(root, extra = []) {
   for (const p of APE_KIT?.pieces ?? []) for (const o of p.organs ?? []) gore.add(o.mat);
   // (what draws them all together, gore/batch.js and skins.js, are shaders of their own; warmGore() has filled the batches by then)
   for (const m of [M.bone, M.boneRim]) batches.ready(m);
-  const together = () => { const g = new THREE.Group(), s = new THREE.SkinnedMesh(PREWARM_GEO, M.wound); g.add(s); return prewarmShaders(batches.root).then(() => prewarmShaders(g)); };
+  const together = () => { const g = new THREE.Group(), s = new THREE.SkinnedMesh(PREWARM_GEO, M.wound); g.add(s, new THREE.SkinnedMesh(PREWARM_GEO, APE_LOOKS[0].body.userData.bloody(CLEAN))); return prewarmShaders(batches.root).then(() => prewarmShaders(g)); };
   prewarmShaders(null, [...gore]).then(() => prewarmShaders(blood.root)).then(together).then(() => prewarmShaders(world)).then(() => prewarmShaders(lobby.group));
 }
 
 // ---------- Loop ----------
 const clock = new THREE.Clock();
 warmGore();
+spatter.warm();
 batches.room(M.flesh, 110000);   // (several bodies' cut faces)
 const _goreEye = new THREE.Vector3();
 const _apePos = new THREE.Vector3(), _apeQuat = new THREE.Quaternion();
@@ -5919,6 +5940,8 @@ renderer.setAnimationLoop(() => {
   guts.step(dt);
   stepHandBlood(dt);
   stepBlood(dt);
+  dying.step(dt);
+  spatter.step(dt);
   stepMapButtons(dt);
   stepModePickers(dt);
   if (currentMap === 'lobby') lobby.step(dt);
@@ -5937,6 +5960,7 @@ renderer.setAnimationLoop(() => {
   SKIN_TICK++;   // (bones are posed for this frame now)
   scene.updateMatrixWorld();
   skins.sync();
+  spatter.draw();
   batches.sync(camera.getWorldPosition(_goreEye));
   scene.matrixWorldAutoUpdate = false;   // (done, for the mirrors and both eyes)
   renderMirrors();

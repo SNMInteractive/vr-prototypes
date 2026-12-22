@@ -90,6 +90,7 @@ export function createOrgans(D) {
     const p = h && D.canRip() ? pickEye(h) : null;
     if (!p) return false;
     const m = p.eye, e = eyeAt(p);
+    p.eyeHeld = true;
     pulls.push((h.eye = { p, h, mesh: m, home: m.position.clone(), from: m.parent.worldToLocal(h.pos.clone()), c: e.c, n: e.n, way: 0, snd: 0 }));
     D.pulse(h, 0.4, 40);
     D.playSound('squish', h.pos, 0.6, 1.35);
@@ -105,10 +106,10 @@ export function createOrgans(D) {
   function stepEyes(dt) {
     for (let i = pulls.length - 1; i >= 0; i--) {
       const E = pulls[i], { p, h, mesh: m } = E, T = D.bodyOfPiece(p);
-      if (!T || p.eye !== m || !m.parent) { if (h?.eye === E) h.eye = null; pulls.splice(i, 1); continue; }
+      if (!T || p.eye !== m || !m.parent) { if (h?.eye === E) h.eye = null; p.eyeHeld = false; pulls.splice(i, 1); continue; }
       if (!h) {
         m.position.lerp(E.home, 1 - Math.exp(-dt * 22));
-        if (m.position.distanceTo(E.home) < 0.0008) { m.position.copy(E.home); pulls.splice(i, 1); }
+        if (m.position.distanceTo(E.home) < 0.0008) { m.position.copy(E.home); p.eyeHeld = false; pulls.splice(i, 1); }
         continue;
       }
       // how far the hand has gone from where it took hold, out of the head

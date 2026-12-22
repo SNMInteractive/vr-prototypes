@@ -91,6 +91,7 @@ export function createDuel(G, D) {
   }
   function fx(at, axis, k, spot) {
     G.emitBlood(at, _v.copy(axis).negate().setY(0.35 - axis.y).normalize(), (spot ? 85 : 24) + 26 * k, spot ? 3 : 1.7, spot ? 1.1 : 0.7);
+    G.spatter.hit(at, axis, 0.026, spot ? 1 : 0.5 + 0.3 * k);
     G.playSound('stab', at, 1 + 0.4 * k, 0.9);
     G.playSound('crunch', at, spot ? 1.3 : 0.5, spot ? 0.85 : 1.1);
   }
