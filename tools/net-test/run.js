@@ -10,7 +10,8 @@
 // serves another copy of the game (to compare with an older version).
 // The Arena's checks put two clients in a pretend headset (IWER, Meta's WebXR emulator), so their hands, grips and
 // triggers are the real path: npm pack iwer@2.9.2, unpack it, and give IWER_JS=<that folder>/package/build/iwer.min.js
-// (without it they are skipped). ARENA_ONLY=1 runs only those.
+// (without it they are skipped). ARENA_ONLY=1 runs only those. GORE_ONLY=1 runs only the checks of gore/ (slow tears,
+// organs, the heart, guts, deadly stabs, stabbed players).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const ROOT = process.env.APP_ROOT || path.join(__dirname, '../../03-ape-gore-playground');
@@ -123,6 +124,50 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   await page.waitForFunction(() => window.__net?.net?.joined, null, { timeout: 120000 });   // (a third page loads slowly on a busy machine)
   await page.waitForFunction(() => window.__net.remotes.kitReady.then(() => true), null, { timeout: 120000 });
   return page;
+}
+
+const dead = (p, id) => p.evaluate((d) => window.__proto.bodies.find((x) => x.ape?.id === d)?.ape.dead === true, id);
+// gore/: what A does to the dummies and to B, as B sees it, and what someone who joins A's room by code gets
+async function goreChecks(A, B) {
+  for (const P of [A, B]) await P.evaluate(() => { window.__net.G.scene.traverse((o) => { if (o.isMesh) o.frustumCulled = true; }); window.__net.G.renderer.setPixelRatio(0.25); window.__net.G.world.visible = false; });   // (frames often enough)
+  const until = (p, f, arg, ms = 12000) => p.waitForFunction(f, arg, { timeout: ms }).then(() => true, () => false);
+  // a slow tear: B sees it half way, then the halves apart
+  await A.evaluate(() => { const P = window.__proto; P.tearing.auto(P.bodies.find((x) => x.ape?.id === 1), 0.36, 4); });
+  const half = await until(B, () => { const P = window.__proto, T = P.tearing.tears[0]; return T && T.yt - T.yb > 0.15 && T.yt - T.yb < 0.85 && P.bodies.filter((x) => x.ape?.id === 1).length === 1; });
+  ok(half, 'B sees the body half torn while A tears it');
+  ok(await until(B, () => window.__proto.bodies.filter((x) => x.ape?.id === 1).length === 2 && !window.__proto.tearing.tears.length), 'then it comes apart on B\'s screen too');
+  ok(await until(B, () => window.__proto.guts.spills.length === 2), 'and the intestines pour out of both halves');
+  // A takes the heart out and squeezes it on the beat
+  const took = await A.evaluate(() => { const P = window.__proto, p = P.bodies.find((x) => x.ape?.id === 1 && x.pieces.some((q) => q.name === 'torso_L')).pieces.find((q) => q.name === 'torso_L'), h = P.hands[1];
+    window.__net.G.scene.attach(h.grip); h.source = { handedness: 'right', gamepad: { buttons: [{ value: 0 }], axes: [0, 0, 0, 0] } }; h.grip.matrixAutoUpdate = true;
+    const m = p.midFace.organs.find((q) => q.userData.organ === 'heart'); m.updateWorldMatrix(true, false); m.geometry.boundingBox.getCenter(h.grip.position).applyMatrix4(m.matrixWorld); h.grip.updateMatrixWorld(true);
+    P.grab(h); const name = h.held?.organ?.name; h.grip.position.y = 1.2; h.grip.updateMatrixWorld(true); return name; });
+  ok(took === 'heart@torso_L', 'A\'s hand takes the heart out of the half');
+  ok(await until(B, () => window.__proto.organs.loose.some((o) => o.organ.name === 'heart@torso_L' && o.netHeld)), 'B sees the heart in A\'s hand');
+  const life = await A.evaluate(() => new Promise((done) => { const P = window.__proto, H = P.organs.hearts.find((x) => x.b), h = P.hands[1]; H.life = 0.3; let n = 0; const t = setInterval(() => { if (H.ph < 0.12 && H.life > 0) { P.organs.pressed(H, h); if (++n === 3) { clearInterval(t); done([H.life, H.streak]); } } }, 4); }));
+  ok(life[0] > 0.6 && life[1] === 3, `three squeezes on the beat keep it alive (${life[0].toFixed(2)})`);
+  ok(await until(B, () => { const H = window.__proto.organs.hearts.find((x) => x.b); return H && H.life > 0.5; }), 'and on B\'s screen');
+  // stabs: the belly of dummy 3 twice (it opens), the brain of dummy 2
+  const stab = (id, part, at) => A.evaluate(([i, n, q]) => { const P = window.__proto, V = P.G.camera.position.constructor, T = P.bodies.find((x) => x.ape?.id === i), tp = T.pieces.find((p) => p.name === n), hole = new V(...q).sub(tp.kit.center), N = new V(0, 0, 1);
+    P.netStab({ k: 's', d: i, p: n, h: [hole.x, hole.y, hole.z].map((v) => v * 1000), n: [0, 0, 1000], v: 100 }); P.wounds.stabbed(T, tp, hole, N, 1, new V(0, 0, -1)); }, [id, part, at]);
+  await stab(3, 'torso_L', [0.02, 0.14, 0.05]); await stab(3, 'torso_L', [0.03, 0.12, 0.05]);
+  ok(await until(B, () => window.__proto.bodies.find((x) => x.ape?.id === 3).ape.gutsOut && window.__proto.guts.spills.length === 3), 'a belly stabbed twice opens on both screens');
+  ok(await until(B, () => window.__proto.bodies.find((x) => x.ape?.id === 3).ape.dead, null, 20000), 'and the dummy dies of it');
+  // the room's state, as someone joining by code gets it (B asks for it again): the heart out, dummy 3 dead and open
+  await B.evaluate(() => { window.__before = window.__proto.bodies.find((x) => x.ape?.id === 3); window.__mockSend(JSON.stringify({ op: 'event', code: 4, data: 1, targets: [1] })); });
+  ok(await until(B, () => { const P = window.__proto, d = P.bodies.find((x) => x.ape?.id === 3); return d !== window.__before && P.organs.loose.length === 1 && P.bodies.filter((x) => x.ape?.id === 1).length === 2 && d.ape.dead && d.ape.gutsOut; }), 'someone joining the room later finds it all that way');
+  // A stabs B in the heart with dummy 1's torn-off arm: B dies, its body lies there on A's screen, 4 s later it is back
+  await B.evaluate(() => { window.__netSendAlways = true; });
+  const nr = await B.evaluate(() => window.__net.net.myNr);
+  await until(A, (n) => window.__net.remotes.players.get(n)?.group.visible, nr);
+  const hit = await A.evaluate((n) => { const P = window.__proto, V = P.G.camera.position.constructor, p = window.__net.remotes.players.get(n), eye = p.head.position.clone().add(p.group.position), f = new V(0, 0, -1).applyQuaternion(p.head.quaternion).setY(0).normalize();
+    const a = eye.clone().addScaledVector(f, 0.4); a.y -= 0.33; const b = eye.clone().addScaledVector(f, 0.05); b.y -= 0.33;
+    const o = P.duel.find(a, b, f.clone().negate(), 0.08); if (o) window.__net.G.NET.onGore({ k: 'p', v: n, n: o.spot ? 250 : 40, p: o.part, s: o.spot ?? 0, a: o.at.toArray(), d: f.clone().negate().toArray() }); return o && { nr: o.nr, part: o.part, spot: o.spot }; }, nr);
+  console.log('  the bone finds', hit);
+  ok(hit?.nr === nr && hit.spot === 'heart', 'a bone thrust at a player\'s chest reaches the heart');
+  ok(await until(B, () => window.__proto.duel.me.dead), 'B is dead at once');
+  ok(await until(A, () => window.__proto.bodies.some((x) => x.ape?.id >= 700000 && x.ape.dead)), 'A sees B\'s body drop');
+  ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100), 'B is back a few seconds later');
 }
 
 // A's head goes round a 1 m circle at 2 m/s; B records where it sees A's head every frame. A smooth
@@ -375,6 +420,7 @@ async function arenaChecks(browser) {
   const st = async (p) => p.evaluate(() => ({ room: window.__net.net.room, players: window.__net.net.players, nr: window.__net.net.myNr }));
   console.log('A', await st(A), 'B', await st(B));
   ok((await st(A)).players === 2 && (await st(B)).players === 2, 'both in the public room');
+  if (process.env.GORE_ONLY) { await goreChecks(A, B); await browser.close(); return; }
   if (process.env.SMOOTH_ONLY) { await smoothness(A, B); await browser.close(); return; }
   ok(await A.evaluate(() => window.__proto.bodies[0].ape.look) !== undefined, 'dummies are apes');
   ok(await A.evaluate(() => window.__net.G.NET.lookSeed) === await B.evaluate(() => window.__net.G.NET.lookSeed), 'B took A\'s coats (look seed)');
@@ -417,12 +463,17 @@ async function arenaChecks(browser) {
   console.log('  A threw the arm:', thrown);
   await sleep(1500);
   await B.waitForFunction(() => window.__proto.bodies.some((x) => x.ape?.id === 1 && x.lodge), null, { timeout: 5000 }).catch(() => {});
+  const resting = () => { const T = window.__proto.bodies.find((x) => x.ape?.id === 3); return T.sleeping && !T.netHeld; };
+  await A.waitForFunction(resting, null, { timeout: 20000 }).catch(() => {});
+  await B.waitForFunction(resting, null, { timeout: 8000 }).catch(() => {});
   const stuck = await B.evaluate(() => { const W = window.__proto.bodies.find((x) => x.ape?.id === 1 && x.lodge); return W ? { tp: W.lodge.tp.name, held: !!W.netHeld, p: W.obj.position.toArray() } : null; });
   const stuckA = await A.evaluate(() => window.__proto.bodies.find((x) => x.ape?.id === 1 && x.lodge)?.obj.position.toArray());
   const sw1 = await wounds(B);
   console.log('  B sees', stuck, 'wounds on dummy 3', sw0, '->', sw1);
   ok(thrown.in === 3 && /^torso/.test(thrown.lodged ?? ''), 'a torn-off arm thrown bone first sticks in a dummy');
-  ok(sw1 === sw0 + 1 && stuck?.tp === thrown.lodged && !stuck.held && stuckA && Math.hypot(...stuckA.map((v, i) => v - stuck.p[i])) < 0.02, 'B sees the stab wound and the arm stuck in the same place');
+  // (a bone in the heart: dummy 3 is dead and falls over with the arm in it; both have it at rest in the same place)
+  ok(sw1 === sw0 + 1 && await dead(A, 3) && await dead(B, 3), 'the bone went into its heart: it is dead on both screens, with one wound');
+  ok(stuck?.tp === thrown.lodged && !stuck.held && stuckA && Math.hypot(...stuckA.map((v, i) => v - stuck.p[i])) < 0.02, 'B sees the stab wound and the arm stuck in the same place');
 
   // A carries a dummy by its chest: fake a held hand, lift it, then let go asleep. The dummy is a ragdoll,
   // so its arms and head swing below the hand while A carries it.
@@ -448,6 +499,10 @@ async function arenaChecks(browser) {
   const apos = await A.evaluate(() => window.__proto.bodies.find((x) => x.ape?.id === 2).obj.position.toArray().map((v) => +v.toFixed(3)));
   console.log('  B sees dummy 2', bpos, 'A has it at', apos);
   ok(bpos.held && Math.abs(apos[1] - 1.2) < 0.15 && Math.hypot(bpos.p[0] - apos[0], bpos.p[1] - apos[1], bpos.p[2] - apos[2]) < 0.05, 'B follows the part A carries');
+  // compared once the swing has died down: in the middle of it the parts move further between the two looks (one on A,
+  // one on B, at a few frames a second) than the difference this checks
+  await A.waitForFunction(() => Math.max(...window.__proto.bodies.find((x) => x.ape?.id === 2).rag.links.map((L) => L.v.length())) < 0.6, null, { timeout: 20000 }).catch(() => {});
+  await sleep(600);
   const la = await links(A), lb = await links(B);
   const dist = (u, v, o = 0) => Math.hypot(u[o] - v[o], u[o + 1] - v[o + 1], u[o + 2] - v[o + 2]);
   const linkDiff = Math.max(...la.map((x, i) => dist(x, lb[i])));

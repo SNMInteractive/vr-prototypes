@@ -240,10 +240,18 @@ export function createHunt(G, kit, X) {
     G.ripApe(bodyOf(pA), null, null, pA, pB, { remote: true, quiet });
     return { arm: bodyOf(pA), rest: bodyOf(pB) };
   }
-  function makeCorpse(id, head, yaw, color, tear, nr) {
+  // tear: what comes off; 'cloth': nothing yet, whoever holds it is about to tear it slowly (gore/tear.js); 'stab':
+  // nothing, a bone did it (stab: where, gore/duel.js)
+  function makeCorpse(id, head, yaw, color, tear, nr, stab = null) {
     const b = spawnDummyAt(id, head, yaw, color);
     const gone = nr === myNr() ? G.LOST_ARMS : lost.get(nr);
     for (const S of ['L', 'R']) if (gone?.[S]) { const { arm } = tearArmOff(b, S, true); if (arm) { G.disposeApe(arm); G.removeBody(arm); } }
+    if (tear === 'cloth' || tear === 'stab') {
+      const pA = piece(b, 'torso_L'), pB = piece(b, 'torso_R');
+      if (stab) G.duel.woundIt(b, stab); else G.wounds.kill(b);
+      if (tear === 'cloth') { pA.node.getWorldPosition(_v); sound('roar', _v, 2.4, 1.1); }
+      return { part: b, pA, partB: b, pB };
+    }
     const [a, c] = TEARS[tear] || TEARS.body;
     const pA = piece(b, a), pB = piece(b, c);
     G.ripApe(bodyOf(pA), null, null, pA, pB, { remote: true });
@@ -413,19 +421,19 @@ export function createHunt(G, kit, X) {
     const kind = a === 'head' || b === 'head' ? 'head' : 'body';
     holds.delete(nr);
     hL.holdingApe = hR.holdingApe = null;
-    const { part, pA, partB, pB } = makeCorpse(id, _rh, yaw, coatOf(nr), kind, nr);
+    const { part, pA, partB, pB } = makeCorpse(id, _rh, yaw, coatOf(nr), kind === 'body' ? 'cloth' : kind, nr);
     // each hand keeps the half nearest it
     if (part && partB && part !== partB) {
       const swap = hL.pos.distanceTo(pA.node.getWorldPosition(_v)) + hR.pos.distanceTo(pB.node.getWorldPosition(_v2)) > hL.pos.distanceTo(pB.node.getWorldPosition(_v)) + hR.pos.distanceTo(pA.node.getWorldPosition(_v2));
       const [bl, pl, br, pr] = swap ? [partB, pB, part, pA] : [part, pA, partB, pB];
       hL.piece = pl; G.attachHand(bl, hL);
       hR.piece = pr; G.attachHand(br, hR);
-    }
+    } else if (part && kind === 'body') G.holdHalves(part, hL, hR);   // still whole: go on pulling and it tears down the middle
     G.pulse(hL, 1, 200); G.pulse(hR, 1, 200);
     clearLost(nr);
-    G.NET.sendGame?.({ k: 'kill', v: nr, id, tear: kind, x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw) });
+    G.NET.sendGame?.({ k: 'kill', v: nr, id, tear: kind === 'body' ? 'cloth' : kind, x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw) });
     X.onKilled(nr, myNr());
-    say(kind === 'head' ? `YOU TORE ${label(nr)}'S HEAD OFF` : `YOU TORE ${label(nr)} IN HALF`, '', 2.5, '#ff8060');
+    say(kind === 'head' ? `YOU TORE ${label(nr)}'S HEAD OFF` : `YOU TORE ${label(nr)} OPEN`, 'KEEP PULLING', 2.5, '#ff8060');
   }
 
   // ---------- the bite ----------

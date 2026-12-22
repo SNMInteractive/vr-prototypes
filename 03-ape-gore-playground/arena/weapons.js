@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { NOISE } from '../look/textures.js';
 
-export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit'];   // (their numbers go over the net)
+export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone'];   // (their numbers go over the net)
 export const SPEC = {
   // melee: dmg [slow, fast] at speeds [slow, fast] (m/s of the blade), cool: s before the same ape can be hit again
   sword: { name: 'SWORD', melee: true, dmg: [30, 58], speed: [1.9, 5.5], cool: 0.4, blade: [0.1, 0.68], push: 1.2 },
@@ -17,6 +17,7 @@ export const SPEC = {
   pistol: { name: 'PISTOL', dmg: 27, pellets: 1, spread: 0.008, wait: 0.26, ammo: 6, reach: 60, near: 60, push: 0.8, muzzle: 0.27, kick: 0.2 },
   shotgun: { name: 'SHOTGUN', dmg: 13, pellets: 8, spread: 0.075, wait: 0.8, ammo: 4, reach: 30, near: 5, push: 3.2, muzzle: 0.42, kick: 0.42 },
   fruit: { name: 'BONE FRUIT' },
+  bone: { name: 'BROKEN BONE', push: 1.1 },   // sticking out of a torn-off part (gore/duel.js): not a thing you pick up by itself
 };
 
 // ---------- models ----------
@@ -131,7 +132,7 @@ export function createWeapons(G) {
   const matteMat = weather(new THREE.MeshLambertMaterial({ vertexColors: true }), false);
   const fruitMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x7a1408 });
   const geo = {};
-  for (const k of KINDS) if (k) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte) }; }
+  for (const k of KINDS) if (BUILD[k]) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte) }; }
   function make(kind) {
     const g = new THREE.Group();
     g.name = `Arena_${kind}`;

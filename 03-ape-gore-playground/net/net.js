@@ -24,7 +24,7 @@ const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20 };
 const PUBLIC_ROOMS = 20;                                    // public rooms 1..20: the next one when one is full
-const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7, HANDBLOOD: 8, STAB: 9 };
+const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7, HANDBLOOD: 8, STAB: 9, GORE: 10 };
 const BODY_TIMEOUT = 2;      // s without updates before a body another player moved falls back to local physics
 const THROW_FOLLOW = 10;     // s a released body keeps being sent while it flies (until it lands and sleeps)
 
@@ -69,6 +69,7 @@ export async function startNet(G) {
   let client = null, LBC = null, Photon = null;
   let pubIndex = 1, wantCode = null, retry = 0, retryTimer = null;
   let ripLog = [];                    // [dummyId, partA, partB] since the last reset: replayed by late joiners
+  let goreLog = [];                   // and after them: half torn bodies, organs taken out, opened bellies, the dead (gore/)
   const owned = new Map();            // bodies this client moves for everyone: body -> last time held (s)
   let sendTimer = 0, now = 0;
 
@@ -210,7 +211,9 @@ export async function startNet(G) {
   };
 
   // ---------- Dummies ----------
-  const findBody = (d, part) => G.bodies.find((b) => b.ape?.id === d && b.pieces?.some((p) => p.name === part));
+  // (an organ taken out of a body goes by its ape and its own name, 'heart@torso_L': gore/organs.js)
+  const findBody = (d, part) => G.bodies.find((b) => (b.organ ? b.organ.id === d && b.organ.name === part : b.ape?.id === d && b.pieces?.some((p) => p.name === part)));
+  const keyOf = (b) => (b.organ ? [b.organ.id, b.organ.name] : [b.ape.id, b.pieces[0].name]);
   const heldHere = (b) => G.hands.some((h) => h.held === b);
   function applyRip(d, a, bName, quiet) {
     const b = findBody(d, a);
@@ -236,6 +239,13 @@ export async function startNet(G) {
   // a bone stabbed in or pulled out, or a part left stuck in a body (index.html stepStabs / netStab)
   NET.onStab = (msg) => send(EV.STAB, { ...msg, t: clock() });
   // a body you move without holding it (a body your stuck bone drags): your updates move it for everyone
+  NET.onGore = (msg) => { logGore(msg); send(EV.GORE, msg); };
+  // a slow tear ('t'), an organ taken ('o'), a heart squeezed ('b'), a belly opened ('g'), a kill ('k'), a player
+  // stabbed ('p') or dead ('d'): what someone joining later has to know is kept
+  function logGore(m) {
+    if (m.k === 't') goreLog = goreLog.filter((g) => g.k !== 't' || g.d !== m.d);
+    if (m.k === 't' || m.k === 'o' || m.k === 'g' || m.k === 'k') goreLog.push(m);
+  }
   NET.ownBody = (b) => { if (b.ape && !b.netHeld) owned.set(b, now); };
   NET.disownBody = (b) => owned.delete(b);   // a part left stuck in a body: everyone keeps it there themselves
   // the maps and the baboon game
@@ -244,7 +254,7 @@ export async function startNet(G) {
     if (m === net.map) return;
     net.map = m;
     net.max = MAX_PLAYERS[m] ?? 8;
-    ripLog = [];
+    ripLog = []; goreLog = [];
     owned.clear();
     joinRoom(wantCode);   // the same code (or the public rooms) on the other map
   };
@@ -270,7 +280,7 @@ export async function startNet(G) {
     send(EV.HANDBLOOD, bloodOut.slice(0, 60).flatMap((e) => [e[0], e[1], e[2], e[3], e[4], Math.max(1, Math.round(e[5]))]));
     bloodOut = [];
   };
-  NET.onReset = (seed) => { ripLog = []; owned.clear(); send(EV.RESET, seed); };
+  NET.onReset = (seed) => { ripLog = []; goreLog = []; owned.clear(); send(EV.RESET, seed); };
 
   function onEvent(code, data, from) {
     if (code === EV.POSE) {
@@ -280,18 +290,19 @@ export async function startNet(G) {
       if (applyRip(data[0], data[1], data[2], false)) ripLog.push(data);
     } else if (code === EV.RESET) {
       NET.lookSeed = data;
-      ripLog = [];
+      ripLog = []; goreLog = [];
       owned.clear();
       G.resetDummies();
     } else if (code === EV.STATE_REQ) {
-      const poses = G.bodies.filter((b) => b.ape && !b.pinned && !b.netHeld).map((b) => [b.ape.id, b.pieces[0].name, ...pose7(b.obj.matrixWorld), 0, ...ragPose(b)]);
-      send(EV.STATE, { seed: NET.lookSeed, rips: ripLog, poses, radio: net.map === 'lobby' ? NET.radioState?.() : undefined }, { targetActors: [from] });
+      const poses = G.bodies.filter((b) => (b.ape || b.organ) && !b.pinned && !b.netHeld).map((b) => [...keyOf(b), ...pose7(b.obj.matrixWorld), 0, ...ragPose(b)]);
+      send(EV.STATE, { seed: NET.lookSeed, rips: ripLog, gore: goreLog, poses, radio: net.map === 'lobby' ? NET.radioState?.() : undefined }, { targetActors: [from] });
     } else if (code === EV.STATE) {
       NET.lookSeed = data.seed;
       G.resetDummies();
       owned.clear();
-      ripLog = [];
+      ripLog = []; goreLog = [];
       for (const r of data.rips || []) if (applyRip(r[0], r[1], r[2], true)) ripLog.push(r);
+      for (const g of data.gore || []) { logGore(g); G.netGore?.(g, from, true); }
       for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, rootOf(e), true, linksOf(e)); }
       if (data.radio) NET.onRadio?.(data.radio);   // the lobby boombox: its track and where it is
     } else if (code === EV.RTC) {
@@ -302,6 +313,9 @@ export async function startNet(G) {
       remotes.handBlood(from, data);
     } else if (code === EV.STAB) {
       G.netStab?.(data, from);
+    } else if (code === EV.GORE) {
+      logGore(data);
+      G.netGore?.(data, from);
     }
   }
   // another player holds or threw this body: follow their updates (the game skips its physics meanwhile).
@@ -363,14 +377,14 @@ export async function startNet(G) {
   function ownedBodies() {
     for (const h of G.hands) {
       const b = h.held;
-      if (b?.ape && (b.primary === h || b.secondary === h)) { owned.set(b, now); b.netHeld = false; b.netSnaps = null; }
+      if ((b?.ape || b?.organ) && (b.primary === h || b.secondary === h)) { owned.set(b, now); b.netHeld = false; b.netSnaps = null; }
     }
     const out = [];
     for (const [b, t] of owned) {
       if (!G.bodies.includes(b)) { owned.delete(b); continue; }
       const holding = heldHere(b);
       const done = !holding && (b.sleeping || now - t > THROW_FOLLOW);
-      out.push([b.ape.id, b.pieces[0].name, ...pose7(b.obj.matrixWorld), done ? 1 : 0, ...ragPose(b)]);
+      out.push([...keyOf(b), ...pose7(b.obj.matrixWorld), done ? 1 : 0, ...ragPose(b)]);
       if (done) owned.delete(b);
     }
     return out;
