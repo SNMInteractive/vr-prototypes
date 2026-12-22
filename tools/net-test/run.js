@@ -102,7 +102,8 @@ async function onSend(page, raw) {
 }
 
 async function openClient(browser, name, query = '?map=playground', iwer = null) {   // (the dummy checks need the playground; the lobby is the default map)
-  const ctx = await browser.newContext({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 1 });
+  // (a small window: every page is drawn by the processor here, and slow frames upset the checks that watch the clock)
+  const ctx = await browser.newContext({ viewport: { width: 540, height: 360 }, deviceScaleFactor: 1 });
   await ctx.grantPermissions(['microphone'], { origin: ORIGIN });
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[${name}] ${m.type()}: ${m.text()}`); });

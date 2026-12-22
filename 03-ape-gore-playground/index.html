@@ -49,7 +49,10 @@ import { Reflector } from 'three/addons/objects/Reflector.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
-import { buildLobby } from './lobby/lobby.js';
+import { buildLobby, uvWorld } from './lobby/lobby.js';
+import { createSurface, watchFrameRate } from './look/surface.js';
+import { TEX } from './look/textures.js';
+import { createAir, createBeams } from './look/fx.js';
 
 // ---------- Tuning ----------
 // Presets are the starting points. Every value can be changed live (wrist panel or page sliders)
@@ -194,7 +197,7 @@ scene.add(hemi);
 const lamp = new THREE.PointLight(0xffe2b0, 25, 14, 2);
 // light and fog per map (brightness on the watch scales hemi and lamp)
 const ENV = {
-  playground: { background: 0x07080a, fog: [4, 22], hemi: 0.9, hemiColors: [0x9aa6b8, 0x1a1210], lamp: 25 },
+  playground: { background: 0x07080a, fog: [5, 26], hemi: 1.2, hemiColors: [0x9aa6b8, 0x2a201c], lamp: 36 },
 };
 let envNow = ENV.playground;
 const LAMP_POS = new THREE.Vector3(0, 4.5, 0);
@@ -208,13 +211,24 @@ const world = new THREE.Group();
 scene.add(world);
 const playgroundColliders = [];   // { min: Vector3, max: Vector3 }
 let colliders = playgroundColliders;
-const matConcrete = new THREE.MeshLambertMaterial({ color: 0x5a5c5e });
-const matMetal = new THREE.MeshLambertMaterial({ color: 0x4a3a30 });
-const matTile = new THREE.MeshLambertMaterial({ color: 0x8a9290 });
+// its light and textures: look/ (shared by all the maps). One lamp hangs in the middle; the wet floor mirrors it.
+const worldLook = createSurface({ box: [-12.4, -0.6, -12.4, 12.4, 5.4, 12.4], cell: 0.3, foot: { color: 0x1a1512, height: 0.5, amount: 0.7 }, lamps: (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const x = c.getContext('2d'), g = x.createRadialGradient(256, 256, 4, 256, 256, 90);
+  x.fillStyle = '#07080a'; x.fillRect(0, 0, 512, 512);
+  g.addColorStop(0, '#fff2d0'); g.addColorStop(0.09, '#fff2d0'); g.addColorStop(0.12, 'rgba(255,210,140,0.4)'); g.addColorStop(1, 'rgba(255,190,110,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 512, 512);
+  const texture = new THREE.CanvasTexture(c); texture.colorSpace = THREE.SRGBColorSpace;
+  return { texture, x0: -12, z0: -12, w: 24, d: 24, y: 4.5 };
+})() });
+const matConcrete = worldLook.mat(0xc8ccd0, TEX.concrete(), { shine: 0.6, hard: 40, stain: 0.55, grain: 0.7, grainAmt: 0.2, foot: 0, wet: 1, late: 2 });
+const matMetal = worldLook.mat(0xb89a86, TEX.steel(), { shine: 0.9, hard: 36, stain: 0.5 });
+const matTile = worldLook.mat(0xb8c4c0, TEX.tile(), { shine: 0.5, hard: 60, stain: 0.5, late: 1 });
+const TILE_M = new Map([[matConcrete, 4]]);   // metres to a repeat of its texture (the others: 2)
 
 function addBox(cx, cy, cz, sx, sy, sz, mat) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
-  mesh.position.set(cx, cy, cz);
+  const mesh = new THREE.Mesh(uvWorld(new THREE.BoxGeometry(sx, sy, sz).translate(cx, cy, cz), TILE_M.get(mat) ?? 2), mat);
+  mesh.renderOrder = mat.userData.late ?? 0;   // (floor and walls after what stands in front of them)
   world.add(mesh);
   playgroundColliders.push({
     min: new THREE.Vector3(cx - sx / 2, cy - sy / 2, cz - sz / 2),
@@ -225,9 +239,6 @@ function addBox(cx, cy, cz, sx, sy, sz, mat) {
 
 // Floor (thick so fast hands never tunnel through)
 addBox(0, -0.5, 0, 24, 1, 24, matConcrete);
-const grid = new THREE.GridHelper(24, 24, 0x222222, 0x222222);
-grid.position.y = 0.002;
-world.add(grid);
 // Outer walls
 addBox(0, 2.5, -12, 24, 5, 0.6, matTile);
 addBox(0, 2.5, 12, 24, 5, 0.6, matTile);
@@ -241,6 +252,15 @@ addBox(1.2, 1.75, -6, 0.6, 3.5, 0.6, matConcrete);
 addBox(0, 2.2, -9.5, 8, 0.4, 4, matMetal);
 addBox(6, 1.5, 4, 0.4, 3, 6, matTile);
 addBox(8, 1.5, 4, 0.4, 3, 6, matTile);
+// the lamp: an enamel shade on a long cable, its light hanging in the dusty air
+{
+  const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.26, 20, 1, true).translate(0, 4.68, 0), worldLook.mat(0x2e4a40, null, { shine: 0.8, hard: 30, foot: 0 }, { side: THREE.DoubleSide }));
+  const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 6, 5).translate(0, 7.8, 0), shade.material);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10).translate(0, 4.6, 0), new THREE.MeshBasicMaterial({ color: 0xfff0cc, toneMapped: false }));
+  world.add(shade, cable, bulb);
+}
+const worldBeam = createBeams(world, [{ x: 0, y: 4.55, z: 0, w: 0.8, d: 0.8, h: 4.4, color: 0xffd8a0 }]);
+const worldAir = createAir(world, [], { n: 70, color: 0x3a342a, box: [8, 5, 8] });
 
 // ---------- Collision helpers ----------
 const _q = new THREE.Vector3();
@@ -5121,6 +5141,7 @@ function renderMirrors() {
 }
 makeMirror(world, new THREE.Vector3(SPAWN.x + 2.2, 1.15, SPAWN.z), -Math.PI / 2);   // faces -x, toward spawn
 addBox(SPAWN.x + 2.28, 1.15, SPAWN.z, 0.12, 2.4, 1.6, matMetal);   // frame (and a wall to push off)
+worldLook.bakeVolume(playgroundColliders, [LAMP_POS.toArray()]);   // (every box is in)
 
 // ---------- Sound: small procedural effects (no audio files), positional, behind a master volume ----------
 const listener = new THREE.AudioListener();
@@ -5916,6 +5937,8 @@ renderer.setAnimationLoop(() => {
   stepMapButtons(dt);
   stepModePickers(dt);
   if (currentMap === 'lobby') lobby.step(dt);
+  if (currentMap === 'playground') { worldBeam.step(dt); worldAir(dt, camera.getWorldPosition(_apePos)); }
+  watchFrameRate(dt, renderer.xr.isPresenting);
   if (currentMap === 'baboon') baboonGame?.step(dt);
   if (currentMap === 'arena') arenaGame?.step(dt);
   NET.step?.(dt);

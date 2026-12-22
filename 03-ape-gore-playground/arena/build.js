@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seeded, canvas, uvWorld } from '../lobby/lobby.js';
+import { bloodPicture } from '../look/textures.js';
 
 export { seeded, canvas };
 export const lam = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
@@ -119,20 +120,12 @@ export function scatterBones(B, mat, x, z, n, spread, seed, y = 0) {
   for (let i = 0; i < n; i++) B.put(i % 4 === 0 ? skullGeo : boneGeo, mat, x + (r() - 0.5) * spread, y + (i % 4 === 0 ? 0.07 : 0.025), z + (r() - 0.5) * spread, r() * 6.3, i % 4 === 0 ? 0 : Math.PI / 2, 0);
 }
 // dried blood: a splat with drops round it (one texture for the whole Arena)
-let splatMap = null;
 const bloodMats = new Map();   // surface -> its blood: still a little wet, so it shines
 function bloodMaterial(surface) {
   if (!bloodMats.has(surface)) bloodMats.set(surface, surface.mat(0xffffff, null, { shine: 0.75, hard: 60, bump: 0.5, grain: 1.7, grainAmt: 0.5, stain: 0.2, foot: 0 }, {
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-    map: splatMap ??= canvas(256, 256, (x) => {
-      const r = seeded(66);
-      x.fillStyle = '#4a0a08';
-      x.globalAlpha = 0.85;
-      for (let i = 0; i < 26; i++) { const a = r() * 7, d = r() ** 1.6 * 62; x.beginPath(); x.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 14 + r() * 22, 0, 7); x.fill(); }
-      for (let i = 0; i < 46; i++) { const a = r() * 7, d = 60 + r() * 58; x.beginPath(); x.ellipse(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 2 + r() * 9, 1.5 + r() * 4, a, 0, 7); x.fill(); }
-      x.fillStyle = '#2a0404'; x.globalAlpha = 0.35;
-      for (let i = 0; i < 10; i++) { const a = r() * 7, d = r() * 40; x.beginPath(); x.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 8 + r() * 18, 0, 7); x.fill(); }
-    }),
+    map: bloodPicture(),
+
   }));
   return bloodMats.get(surface);
 }

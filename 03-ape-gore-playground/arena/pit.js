@@ -5,9 +5,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createBuilder, seeded, scatterBones, splat, clothGeo } from './build.js';
-import { createSurface } from './surface.js';
-import { TEX } from './textures.js';
-import { createAir, createSky } from './fx.js';
+import { createSurface } from '../look/surface.js';
+import { TEX } from '../look/textures.js';
+import { createAir, createSky } from '../look/fx.js';
 
 const HALF = 20;                      // m, the sand is 40 x 40
 const LOW = { d: 3, h: 1.5 }, HIGH = { d: 2.4, h: 3 };   // the stands: depth and height of each step
@@ -16,7 +16,7 @@ const WALL_H = 7.5;
 const SUN = [24, 26, -34];   // where the low sun stands (a far light with no falloff)
 
 export function buildPit(parent) {
-  const surface = createSurface({ box: [-26, -0.8, -26, 26, 8.4, 26], cell: 0.4, sun: true, foot: { color: 0x9c6c3c, height: 0.42, amount: 0.9 } });
+  const surface = createSurface({ box: [-26, -0.8, -26, 26, 8.4, 26], cell: 0.4, sun: 0, foot: { color: 0x9c6c3c, height: 0.42, amount: 0.9 } });
   const B = createBuilder(parent, 'BonePit', surface);
   const { group, put, round, shade } = B;
   const rnd = seeded(777), mat = surface.mat;

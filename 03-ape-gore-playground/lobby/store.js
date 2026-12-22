@@ -16,7 +16,7 @@ const STANDS = [
 ];
 
 export function buildStore(G, ctx) {
-  const { group, MAT, FACE, box, box2, put, collide, sign, place, torch, plant, crate, round, ROOM } = ctx;
+  const { group, surface, MAT, FACE, box, box2, put, collide, sign, place, torch, plant, crate, round, ROOM } = ctx;
   const cx = (ROOM.x0 + ROOM.x1) / 2;
   const standZ = ROOM.z0 + 2.6;              // the stands, 2.6 m from the back wall, either side of the mirror
   const PED_H = 0.5, SHOW_Y = 0.86;          // your ape's eyes are ~0.8 m up: the pieces float at eye level
@@ -32,7 +32,8 @@ export function buildStore(G, ctx) {
   // ---- the stands ----
   const btnGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.05, 24), rimGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.03, 24);
   const cushionGeo = new THREE.CylinderGeometry(0.2, 0.22, 0.06, 16);
-  const velvet = new THREE.MeshLambertMaterial({ color: 0x7a1c2a });
+  const cloth = (c) => surface.mat(c, null, { shine: 0, bump: 0.7, grain: 5, grainAmt: 0.7, foot: 0 });
+  const velvet = cloth(0x7a1c2a);
   STANDS.forEach((s, i) => {
     const x = cx + s.dx, z = standZ;
     // a round wooden pedestal with an iron band and a red cushion on top
@@ -169,9 +170,9 @@ export function buildStore(G, ctx) {
   plant(ROOM.x0 + 0.55, ROOM.z0 + 0.55, 1.1, 31); plant(ROOM.x1 - 0.55, ROOM.z0 + 0.55, 1.1, 37);
   crate(ROOM.x1 - 0.5, ROOM.z1 - 0.65, 0.6);
   // a long red rug from the door to the stands
-  const rug = new THREE.Mesh(new THREE.PlaneGeometry(1.6, ROOM.z1 - standZ - 0.9), new THREE.MeshLambertMaterial({ color: 0x8a2230 }));
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(1.6, ROOM.z1 - standZ - 0.9), cloth(0x8a2230));
   rug.rotation.x = -Math.PI / 2; rug.position.set(cx, 0.006, (ROOM.z1 + standZ + 0.9) / 2); group.add(rug);
-  const rugEdge = new THREE.Mesh(new THREE.PlaneGeometry(1.75, ROOM.z1 - standZ - 0.8), new THREE.MeshLambertMaterial({ color: 0xc89a3a }));
+  const rugEdge = new THREE.Mesh(new THREE.PlaneGeometry(1.75, ROOM.z1 - standZ - 0.8), cloth(0xc89a3a));
   rugEdge.rotation.x = -Math.PI / 2; rugEdge.position.set(cx, 0.004, rug.position.z); group.add(rugEdge);
 
   // ---- each frame: the pieces turn, the buttons press when a hand comes onto them ----

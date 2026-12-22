@@ -20,7 +20,6 @@ import { buildArenaLobby } from './lobby.js';
 import { buildPit } from './pit.js';
 import { buildMeatworks } from './meatworks.js';
 import { KINDS, SPEC, createWeapons, weaponSounds } from './weapons.js';
-import { watchFrameRate } from './surface.js';
 
 const URLQ = new URLSearchParams(location.search);
 const NEED = URLQ.get('solo') === '1' ? 1 : 2;   // ?solo=1: a match starts with one ape, to look round and test
@@ -906,7 +905,6 @@ export async function createArenaGame(G) {
     W.step(frameDt);
     stepBanner(dt);
     area.step(frameDt, G.camera.getWorldPosition(_eye));
-    watchFrameRate(frameDt, G.renderer.xr.isPresenting);
     uiT -= dt;
     if (uiT <= 0 && area === lobby) { uiT = 0.25; drawBoards(); }
   }

@@ -6,50 +6,28 @@
 // so every player gets the same map.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createSurface } from '../look/surface.js';
+import { TEX, seeded, bloodPicture } from '../look/textures.js';
+import { createAir, createNight } from '../look/fx.js';
+import { uvWorld } from '../lobby/lobby.js';
 
 export const MAP_SIZE = 60;   // m, inside the cliffs
 
-function seeded(seed) {
-  let s = seed >>> 0;
-  return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-function noiseTexture(size, base, spots, repeat, seed) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const x = c.getContext('2d'), r = seeded(seed);
-  x.fillStyle = base; x.fillRect(0, 0, size, size);
-  for (const [color, n, rmin, rmax, alpha] of spots) {
-    x.fillStyle = color;
-    for (let i = 0; i < n; i++) {
-      x.globalAlpha = alpha * (0.4 + 0.6 * r());
-      const px = r() * size, py = r() * size, rr = rmin + r() * (rmax - rmin);
-      for (const [dx, dy] of [[0, 0], [size, 0], [-size, 0], [0, size], [0, -size]]) { x.beginPath(); x.arc(px + dx, py + dy, rr, 0, Math.PI * 2); x.fill(); }
-    }
+const MOON = [-60, 90, 30];   // where the moonlight comes from (far off, so its shadows all fall one way)
+// a boulder that fills a unit box: worn round at the corners, a little uneven, its faces still where the collider's are
+function boulder(seed) {
+  const g = new THREE.BoxGeometry(1, 1, 1, 5, 5, 5), p = g.attributes.position, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const k = 1 / Math.pow((2 * Math.abs(v.x)) ** 7 + (2 * Math.abs(v.y)) ** 7 + (2 * Math.abs(v.z)) ** 7, 1 / 7), n = Math.sin(v.x * 7 + seed) * Math.sin(v.y * 8 + seed * 2.3) * Math.sin(v.z * 7.5 + seed * 1.7);
+    v.multiplyScalar(Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)) * 2 * k * (0.985 + 0.05 * n));
+    p.setXYZ(i, v.x, v.y, v.z);
   }
-  x.globalAlpha = 1;
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(repeat, repeat);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
-function streakTexture(size, base, line, seed) {   // bark / planks: vertical streaks
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const x = c.getContext('2d'), r = seeded(seed);
-  x.fillStyle = base; x.fillRect(0, 0, size, size);
-  for (let i = 0; i < 60; i++) {
-    x.strokeStyle = line; x.globalAlpha = 0.2 + 0.5 * r(); x.lineWidth = 1 + r() * 4;
-    const px = r() * size;
-    x.beginPath(); x.moveTo(px, 0); x.bezierCurveTo(px + (r() - 0.5) * 20, size / 3, px + (r() - 0.5) * 20, size * 2 / 3, px, size); x.stroke();
-  }
-  x.globalAlpha = 1;
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  g.deleteAttribute('normal');
+  const w = mergeVertices(g.deleteAttribute('uv'), 1e-4); w.computeVertexNormals();   // (smooth over the box's edges)
+  w.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(w.attributes.position.count * 2), 2));
+  return w;
 }
 
 export function buildBaboonMap(scene) {
@@ -59,23 +37,23 @@ export function buildBaboonMap(scene) {
   scene.add(group);
   const colliders = [];
   const rand = seeded(20261211);
-  const lam = (o) => new THREE.MeshLambertMaterial(o);
+  const half = MAP_SIZE / 2;
+  const surface = createSurface({ box: [-half - 3, -0.8, -half - 3, half + 3, 10.4, half + 3], cell: 0.5, sun: 2, wide: true, foot: { color: 0x1c1712, height: 0.7, amount: 0.85 } });
+  const mat = surface.mat;
   const MAT = {
-    mud: lam({ map: noiseTexture(256, '#2a241e', [['#3a3026', 220, 2, 10, 0.5], ['#15110d', 160, 3, 14, 0.6], ['#4a1a14', 12, 4, 16, 0.35]], 24, 1) }),
-    rock: lam({ map: noiseTexture(256, '#3a3a3c', [['#2a2a2c', 200, 3, 18, 0.6], ['#4c4c4e', 120, 2, 9, 0.5]], 1, 2) }),
-    bark: lam({ map: streakTexture(128, '#2e241c', '#120d09', 3) }),
-    wood: lam({ map: streakTexture(128, '#4a3624', '#241810', 4) }),
-    stone: lam({ map: noiseTexture(128, '#4a4844', [['#34322f', 120, 2, 8, 0.6], ['#5a5852', 60, 1, 4, 0.5], ['#3a1612', 6, 3, 10, 0.4]], 1, 5) }),
-    metal: lam({ color: 0x2c2c30 }),
-    bone: lam({ color: 0xcfc6b0 }),
-    blood: new THREE.MeshBasicMaterial({ color: 0x2a0203, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+    mud: mat(0x9c8e82, TEX.mud(), { shine: 0.5, hard: 30, stain: 0.6, grain: 0.6, grainAmt: 0.3, foot: 0, wet: 1, late: 2 }),
+    rock: mat(0x74747a, TEX.cliff(), { shine: 0.35, hard: 16, stain: 0.6, late: 1 }),
+    bark: mat(0x7a6858, TEX.bark(), { stain: 0.3 }), wood: mat(0x84705c, TEX.planks(), { stain: 0.6, top: 0.3 }), stone: mat(0x7c7870, TEX.stone(), { shine: 0.25, stain: 0.7, top: 0.4 }),
+    metal: mat(0x3a3a3e, null, { shine: 0.7, hard: 24, bump: 0.25, grain: 2.2, stain: 0.6 }),
+    bone: mat(0xcfc6b0, null, { bump: 0.3, grain: 2.2, foot: 0.4 }),
+    blood: mat(0xb09090, null, { shine: 0.75, hard: 50, bump: 0.5, grain: 1.7, foot: 0 }, { map: bloodPicture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
   };
-  MAT.mud.map.repeat.set(24, 24);
+  const TILE = new Map([[MAT.mud, 5], [MAT.rock, 4], [MAT.wood, 1.2], [MAT.stone, 2], [MAT.bark, 0.8]]);   // metres to a repeat
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   // a box that you can stand on and push off (collide), or just look at
-  function box(cx, cy, cz, sx, sy, sz, mat, collide = true, uvScale = 1) {
-    const geo = uvScale === 1 ? unitBox : unitBox.clone();
-    const m = new THREE.Mesh(geo, mat);
+  let rocks = 0;
+  function box(cx, cy, cz, sx, sy, sz, mat, collide = true) {
+    const m = new THREE.Mesh(mat === MAT.rock && sx < 5 && sz < 5 ? boulder(rocks++) : unitBox, mat);
     m.position.set(cx, cy, cz);
     m.scale.set(sx, sy, sz);
     group.add(m);
@@ -84,7 +62,6 @@ export function buildBaboonMap(scene) {
   }
 
   const SPAWN = new THREE.Vector3(0, 0, 22), DEN = new THREE.Vector3(0, 0, -24);
-  const half = MAP_SIZE / 2;
   // ground and cliffs
   box(0, -0.5, 0, MAP_SIZE + 10, 1, MAP_SIZE + 10, MAT.mud);
   for (const [x, z, sx, sz] of [[0, -half - 1, MAP_SIZE + 4, 2], [0, half + 1, MAP_SIZE + 4, 2], [-half - 1, 0, 2, MAP_SIZE + 4], [half + 1, 0, 2, MAP_SIZE + 4]]) {
@@ -138,7 +115,7 @@ export function buildBaboonMap(scene) {
   }
   // dead trees: a trunk, a few branches you can stand on, bare twigs on top
   const twigMat = MAT.bark, twigGeo = new THREE.CylinderGeometry(0.03, 0.07, 1, 5);
-  const trunkGeo = new THREE.CylinderGeometry(0.2, 0.32, 1, 7);
+  const trunkGeo = new THREE.CylinderGeometry(0.2, 0.32, 1, 10), branchGeo = new THREE.CylinderGeometry(0.1, 0.145, 1, 8);
   for (let i = 0, tries = 0; i < 38 && tries < 2000; tries++) {
     const x = (rand() - 0.5) * (MAP_SIZE - 6), z = (rand() - 0.5) * (MAP_SIZE - 6);
     if (!free(x, z, 2.2)) continue;
@@ -155,7 +132,9 @@ export function buildBaboonMap(scene) {
     for (let k = 0; k < nb; k++) {
       const y = 1.4 + k * 1.3 + rand() * 0.6, along = rand() < 0.5, s = rand() < 0.5 ? -1 : 1, len = 1.2 + rand() * 0.8;
       const bx = x + (along ? s * (len / 2 + 0.15) : 0), bz = z + (along ? 0 : s * (len / 2 + 0.15));
-      box(bx, y, bz, along ? len : 0.28, 0.22, along ? 0.28 : len, MAT.bark);
+      const b = box(bx, y, bz, along ? len : 0.28, 0.22, along ? 0.28 : len, MAT.bark);   // (the box is what you stand on; you see a round branch, thinner at its end)
+      b.geometry = branchGeo; b.scale.set(0.95, len + 0.16, 0.95);
+      b.position[along ? 'x' : 'z'] -= s * 0.08; b.rotation.set(along ? 0 : s * Math.PI / 2, 0, along ? -s * Math.PI / 2 : 0);
     }
     for (let k = 0; k < 5; k++) {   // twigs: silhouette only
       const t = new THREE.Mesh(twigGeo, twigMat), l = 1 + rand() * 1.6;
@@ -222,7 +201,7 @@ export function buildBaboonMap(scene) {
     pilesLoading ??= new GLTFLoader().loadAsync(url).then((gltf) => {
       const near = gltf.scene.getObjectByName('SkullPile'), far = gltf.scene.getObjectByName('SkullPile_far');
       const src = near.material;
-      const mat = new THREE.MeshLambertMaterial({ map: src.map, normalMap: src.normalMap });
+      const mat = surface.dress(new THREE.MeshLambertMaterial({ map: src.map, normalMap: src.normalMap }), { foot: 0, shine: 0.25 });
       for (const p of piles) {
         const lod = new THREE.LOD();
         lod.addLevel(new THREE.Mesh(near.geometry, mat), 0);
@@ -356,7 +335,7 @@ function fitStatueBoxes(geo, x, z, s, yaw, { cell = 0.15, layer = 0.4, fill = 0.
   function loadStatues(url = 'assets/statue.glb') {
     statuesLoading ??= new GLTFLoader().loadAsync(url).then((gltf) => {
       const near = gltf.scene.getObjectByName('Statue'), far = gltf.scene.getObjectByName('Statue_far');
-      const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      const mat = surface.dress(new THREE.MeshLambertMaterial({ vertexColors: true }), { shine: 0.3, bump: 0.5, grain: 1.3, foot: 0.7 });
       for (const p of statues) {
         // Shady, Dec 13: "make the collision for the statues fit on them, not bigger than them". The two boxes
         // were sized for the whole statue and, turned, their world-aligned bounds grew up to twice as big
@@ -422,8 +401,8 @@ function fitStatueBoxes(geo, x, z, s, yaw, { cell = 0.15, layer = 0.4, fill = 0.
   const denLamp = new THREE.PointLight(0xff2a10, 11, 15, 1.4);
   denLamp.position.set(DEN.x, 3.0, DEN.z);
   // moonlight: a point light high up with no falloff lights like a directional one (and needs no light type of its own)
-  const moon = new THREE.PointLight(0x8a9acc, 1.4, 0, 0);   // enough moonlight to see the shapes round you (Shady: add light so you can see)
-  moon.position.set(-20, 30, 10);
+  const moon = new THREE.PointLight(0x8a9acc, 2.1, 0, 0);   // enough moonlight to see the shapes round you (Shady: add light so you can see)
+  moon.position.set(...MOON);
   lights.push(spawnLamp, denLamp, moon);
 
   // Frame rate (Shady, Dec 13): the map was ~570 separate meshes (boxes, trunks, twigs, bones, stains), one
@@ -435,6 +414,9 @@ function fitStatueBoxes(geo, x, z, s, yaw, { cell = 0.15, layer = 0.4, fill = 0.
       o.updateMatrix();
       const g = o.geometry.clone();
       g.applyMatrix4(o.matrix);
+      const tile = TILE.get(o.material), uv = g.attributes.uv;   // textures run on in metres whatever the size of the piece
+      if (tile && (o.geometry === unitBox || o.material === MAT.rock)) uvWorld(g, tile);
+      else if (o.material === MAT.bark) for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, uv.getY(i) * o.scale.y / tile);
       if (!byMat.has(o.material)) byMat.set(o.material, []);
       byMat.get(o.material).push(g);
       group.remove(o);
@@ -442,11 +424,17 @@ function fitStatueBoxes(geo, x, z, s, yaw, { cell = 0.15, layer = 0.4, fill = 0.
     for (const [mat, geos] of byMat) {
       const merged = new THREE.Mesh(mergeGeometries(geos), mat);
       merged.name = 'BaboonMap_static';
-      merged.renderOrder = mat === MAT.blood ? 1 : 0;
+      merged.renderOrder = mat === MAT.blood ? 1 : mat.userData.late ?? 0;
       group.add(merged);
       for (const g of geos) g.dispose();
     }
   }
+
+  surface.bakeVolume(colliders, lights.map((l) => l.position.toArray()));
+  const ENV = { background: 0x0a0d14, fog: 0.04, hemi: [0x4a5a80, 0x1c1812, 1.45] };
+  // the night sky and drifting specks stay round your eyes
+  const stepSky = createNight(group, MOON, ENV.background), stepAir = createAir(group, [], { n: 80, color: 0x1c222c, box: [9, 5, 9] });
+  const step = (dt, eye) => { stepSky(dt, eye); stepAir(dt, eye); };
 
   // the floor (and tops of things) under a point
   function groundAt(x, z, yTop = 100) {
@@ -461,7 +449,7 @@ function fitStatueBoxes(geo, x, z, s, yaw, { cell = 0.15, layer = 0.4, fill = 0.
     group, colliders, groundAt, lights, MAT, safe: SAFE, inSafe, piles, loadPiles, statues, loadStatues,
     spawn: SPAWN, spawnYaw: 0, den: DEN, denYaw: Math.PI,
     wheel: new THREE.Vector3(0, 0, 15.2), board: new THREE.Vector3(3.2, 0, 18.6), button: new THREE.Vector3(-2.6, 0, 20.2),
-    env: { background: 0x0a0d14, fog: 0.04, hemi: [0x4a5a80, 0x1c1812, 1.2] },
+    env: ENV, step, bakeSun: (renderer) => surface.bakeSun(renderer, group, MOON),
     half,
   };
 }

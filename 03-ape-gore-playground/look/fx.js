@@ -1,4 +1,4 @@
-// Things that move in the Arena's air, done in the shader so a frame costs one draw each: fire (flames, glow,
+// Things that move in the maps' air, done in the shader so a frame costs one draw each: fire (flames, glow,
 // embers) with dust floating by, the pit's evening sky, and the light hanging under the Meatworks' lamps.
 import * as THREE from 'three';
 import { NOISE } from './textures.js';
@@ -6,12 +6,13 @@ import { FX } from './surface.js';
 
 const noise = { value: NOISE.texture };
 
-// fires: [{ x, y, z, s }] (s: width of the fire in metres); dust: { n, color, box } motes that stay round your eyes
+// fires: [{ x, y, z, s, candle }] (s: width of the fire in metres; candle: one small flame, no embers); dust: { n, color, box } motes that stay round your eyes
 export function createAir(parent, fires, dust = null) {
   const at = [], kind = [];   // a quad each: place + size, and [what, seed, seed, seed]
   let sd = 1;
   const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
   for (const f of fires) {
+    if (f.candle) { at.push([f.x, f.y - 0.01, f.z, f.s]); kind.push([0, r(), r(), r()]); continue; }
     at.push([f.x, f.y + f.s * 0.5, f.z, f.s * 4.6]); kind.push([1, r(), r(), r()]);
     for (let i = 0; i < 3; i++) { const a = i * 2.1 + r(); at.push([f.x + Math.cos(a) * f.s * 0.17, f.y - 0.03, f.z + Math.sin(a) * f.s * 0.17, f.s * (0.85 + r() * 0.35)]); kind.push([0, r(), r(), r()]); }
     for (let i = 0; i < 7; i++) { at.push([f.x, f.y + 0.1, f.z, f.s]); kind.push([2, r(), r(), r()]); }
@@ -139,9 +140,43 @@ void main() {
   return (dt, eye) => { U.t.value += dt; if (eye) m.position.copy(eye); };
 }
 
+// the night over Bonegrin's woods: black at the edge (where the fog ends), torn clouds round a cold moon, stars
+export function createNight(parent, moon, edge) {
+  const U = { t: { value: 0 }, moon: { value: new THREE.Vector3(...moon).normalize() }, edge: { value: new THREE.Color(edge) }, aNoise: noise };
+  const m = new THREE.Mesh(new THREE.SphereGeometry(36, 32, 16), new THREE.ShaderMaterial({
+    uniforms: U, side: THREE.BackSide, depthWrite: false, fog: false,
+    vertexShader: 'varying vec3 vD;\nvoid main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); gl_Position.z = gl_Position.w * 0.99999; }',
+    fragmentShader: /* glsl */`
+uniform float t;
+uniform vec3 moon, edge;
+uniform sampler2D aNoise;
+varying vec3 vD;
+void main() {
+	vec3 d = normalize( vD );
+	float up = max( d.y, 0.0 ), s = max( 0.0, dot( d, moon ) );
+	vec2 c = d.xz / ( up + 0.25 ), w = vec2( t * 0.002, t * 0.0008 );
+	float a = texture2D( aNoise, c * 0.08 + w ).r, b = texture2D( aNoise, c * 0.23 + w * 2.0 ).r;
+	float den = smoothstep( 0.4, 0.66, a * 0.68 + b * 0.36 );
+	vec3 sky = vec3( 0.006, 0.009, 0.018 ) + vec3( 0.05, 0.065, 0.10 ) * pow( s, 10.0 );
+	vec2 g = c * 14.0, id = floor( g );   // stars: one tiny dot in some squares of a grid
+	vec2 h = fract( sin( vec2( dot( id, vec2( 127.1, 311.7 ) ), dot( id, vec2( 269.5, 183.3 ) ) ) ) * 43758.5 );
+	sky += vec3( 0.6, 0.66, 0.8 ) * step( 0.72, h.x ) * smoothstep( 0.075, 0.0, length( fract( g ) - 0.2 - 0.6 * h ) ) * ( 0.25 + 0.75 * h.y );
+	vec2 q = vec2( dot( d, normalize( cross( moon, vec3( 0.0, 1.0, 0.0 ) ) ) ), d.y - moon.y );
+	sky += smoothstep( 0.9975, 0.9981, s ) * vec3( 0.75, 0.8, 0.86 ) * ( 0.62 + 0.55 * texture2D( aNoise, q * 1.6 ).r );
+	vec3 cloud = vec3( 0.010, 0.013, 0.022 ) + vec3( 0.20, 0.24, 0.32 ) * pow( s, 9.0 ) * ( 0.4 + 0.9 * ( 1.0 - a ) );
+	vec3 col = mix( sky, cloud, den * 0.9 );
+	gl_FragColor = vec4( mix( edge, col, smoothstep( 0.10, 0.42, d.y ) ), 1.0 );
+	#include <colorspace_fragment>
+}`,
+  }));
+  m.renderOrder = 3; m.frustumCulled = false; m.userData.noShadow = true;
+  parent.add(m);
+  return (dt, eye) => { U.t.value += dt; if (eye) m.position.copy(eye); };
+}
+
 // the haze lit under a lamp: a soft hanging cone each. lamps: [{ x, y, z, w, d, h, color }] (w, d: the tube's size)
 export function createBeams(parent, lamps) {
-  const pos = [], nrm = [], uv = [], col = [], idx = [], N = 20, c = new THREE.Color();
+  const pos = [], nrm = [], uv = [], col = [], idx = [], N = 36, c = new THREE.Color();
   for (const l of lamps) {
     const o = pos.length / 3;
     c.set(l.color);
@@ -168,7 +203,7 @@ void main() {
 	float f = abs( dot( normalize( e.xz ), normalize( vN.xz ) ) ), k = 1.0 - vU.y;
 	float n = texture2D( aNoise, vec2( vW.x + vW.z, vW.y ) * 0.09 + vec2( t * 0.012, t * 0.006 ) ).r;
 	float near = smoothstep( 0.4, 2.2, length( e ) );   // (never a wall of light in your face)
-	gl_FragColor = vec4( vC * f * f * k * k * ( 0.35 + n ) * 0.2 * near * on, 1.0 );
+	gl_FragColor = vec4( vC * f * f * k * k * ( 0.35 + n ) * 0.17 * near * on, 1.0 );
 	#include <colorspace_fragment>
 }`,
   }));
