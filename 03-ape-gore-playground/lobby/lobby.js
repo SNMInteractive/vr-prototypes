@@ -530,7 +530,7 @@ export function buildLobby(G) {
   }).catch((e) => console.warn('lobby skull piles failed to load', e));
 
   // ---- each frame: flames, the dye buckets, the board ----
-  const _h = new THREE.Vector3(), _b = new THREE.Vector3();
+  const _tipAt = new THREE.Vector3(), _h = new THREE.Vector3(), _b = new THREE.Vector3();
   let t = 0, boardT = 0, lampBase = 0;
   function dip(bk, hand) {
     if (bk.cool > 0) return;
@@ -557,8 +557,9 @@ export function buildLobby(G) {
       bk.g.getWorldPosition(_b);
       for (const h of G.hands) {
         if (!h.source) continue;
-        _h.copy(h.pos);
-        if (Math.hypot(_h.x - _b.x, _h.z - _b.z) < 0.13 && _h.y < _b.y + 0.24 && _h.y > _b.y + 0.02) dip(bk, h);
+        for (const p of [_h.copy(h.pos), G.indexTip(h, _tipAt)]) {   // the palm, or the tip of the finger you see
+          if (p && Math.hypot(p.x - _b.x, p.z - _b.z) < 0.13 && p.y < _b.y + (p === _h ? 0.24 : 0.2) && p.y > _b.y + 0.02) { dip(bk, h); break; }
+        }
       }
     }
     boardT += dt;

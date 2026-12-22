@@ -677,6 +677,73 @@ async function fuzzChecks(browser) {
   ok(!errs.length && res.every((r) => !r.err) && alive.every((n) => n > 3), `${secs} s of anything on ${maps.join(', ')} (seed ${seed}): no errors, and the game still runs`);
 }
 
+// ---------- the lobby in a pretend headset: every button and paint tin with the tip of the finger you see ----------
+async function lobbyChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
+  const A = await openClient(browser, 'A', '?map=lobby', fs.readFileSync(process.env.IWER_JS, 'utf8'));
+  await enterVR(A);
+  const r = await A.evaluate(async () => {
+    const P = window.__proto, G = window.__net.G, V = X.V, L = G.lobby, h = () => G.hands.find((q) => q.handedness === 'right'), out = {};
+    const at = (o) => { o.updateWorldMatrix(true, false); return o.getWorldPosition(V([0, 0, 0])); };
+    // the right index fingertip to t, coming down on it from 15 cm above; back: which way you stand from it
+    const poke = async (t, back, depth = 0.015) => {
+      await X.head(t.x + back[0] * 0.6, 0, t.z + back[1] * 0.6, [-back[0], -back[1]]);
+      await X.hand('right', [t.x + back[0] * 0.2, t.y + 0.35, t.z + back[1] * 0.2], [-back[0] * 0.3, -1, -back[1] * 0.3]);
+      const tip = V([0, 0, 0]), touch = async (y) => { for (let i = 0; i < 2; i++) { G.indexTip(h(), tip); const g = h().grip.getWorldPosition(V([0, 0, 0])); await X.hand('right', [g.x + t.x - tip.x, g.y + y - tip.y, g.z + t.z - tip.z]); } G.indexTip(h(), tip); return tip.distanceTo(V([t.x, y, t.z])); };
+      const off = await touch(t.y + 0.15);
+      for (const y of [0.09, 0.05, 0.025, 0.01, -depth]) await touch(t.y + y);
+      await X.frames(3);
+      const high = h().grip.getWorldPosition(V([0, 0, 0])).y - t.y;   // the palm is still well above it
+      await touch(t.y + 0.15); await X.hand('right', [t.x + back[0] * 0.4, t.y + 0.4, t.z + back[1] * 0.4]);
+      return { off, high };
+    };
+    const R = L.radio, key = () => JSON.stringify([R.state.track, R.state.playing]);
+    out.radio = [];
+    for (const i of [2, 0, 1]) { const k = key(), c = at(R.buttons[i].cap); out.palm = await poke(V([c.x, c.y + 0.004, c.z]), [0, -1], 0.004); out.radio.push(key() !== k); }
+    out.dye = 0;
+    for (const b of L.buckets) { const c = at(b.g); G.setMyColor(0x123456); await poke(V([c.x, c.y + 0.16, c.z]), [-1, 0]); if (G.myColor === b.color) out.dye++; }
+    out.tins = L.buckets.length;
+    const pk = G.modePickers[0], q = pk.g.getWorldQuaternion(G.camera.quaternion.clone()), side = V([0, 0, 1]).applyQuaternion(q);
+    out.modes = [];
+    G.scene.visible = true;   // (a button only works where it can be seen)
+    for (const t of pk.tiles) { const c = at(t.mesh); await poke(V([c.x, c.y + 0.02, c.z]), [side.x, side.z]); out.modes.push(pk.sel); }
+    G.scene.visible = false;
+    out.shop = [];
+    for (const s of L.store.stands) { const w = G.myCosmetics, c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [0, 1]); out.shop.push(G.myCosmetics !== w); await new Promise((d) => setTimeout(d, 700)); }
+    // the watch on your right wrist, with the left index finger; then the flashlight on A, and a snap turn
+    const O = L.spawn;
+    await X.head(O.x, 0, O.z, [0, -1]);
+    await X.hand('right', [O.x + 0.1, 0.75, O.z - 0.4], [-0.9, 0.1, -0.4]);
+    const face = P.watch.children[1], tip = V([0, 0, 0]), left = G.hands.find((q) => q.handedness === 'left');
+    await X.hand('left', [O.x - 0.2, 0.85, O.z - 0.35], [0.8, -0.3, -0.5]);
+    out.watch = [];
+    for (const b of P.watchButtons) {
+      const before = JSON.stringify(G.settings);
+      for (const z of [0.06, 0.004]) for (let i = 0; i < 2; i++) {
+        face.updateWorldMatrix(true, false); const t = face.localToWorld(V([b.at.x, b.at.y, z]));
+        G.indexTip(left, tip); const g = left.grip.getWorldPosition(V([0, 0, 0]));
+        await X.hand('left', [g.x + t.x - tip.x, g.y + t.y - tip.y, g.z + t.z - tip.z]);
+      }
+      out.watch.push(JSON.stringify(G.settings) !== before);
+      await X.hand('left', [O.x - 0.2, 0.85, O.z - 0.35]);
+    }
+    await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0); out.torch = [G.flashlight.on];
+    await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0); out.torch.push(G.flashlight.on);
+    const yaw = () => G.rig.rotation.y, y0 = yaw();
+    window.__xr.controllers.right.updateAxes('thumbstick', 1, 0); await X.frames(3); window.__xr.controllers.right.updateAxes('thumbstick', 0, 0); await X.frames(3);
+    out.turn = Math.round(Math.abs(G.rig.quaternion.angleTo(G.rig.quaternion.clone().setFromAxisAngle(V([0, 1, 0]), y0))) * 57.3);
+    return out;
+  });
+  console.log('  lobby', JSON.stringify(r));
+  ok(r.watch.every(Boolean), `every button of the watch works with the other hand's fingertip (${r.watch.filter(Boolean).length} of ${r.watch.length})`);
+  ok(r.torch[0] === true && r.torch[1] === false && r.turn > 10, `A turns the flashlight on and off, the stick turns you (${r.turn} degrees)`);
+  ok(r.radio.every(Boolean), 'the boombox: next, pause and play with a fingertip');
+  ok(r.dye === r.tins, `every paint tin dyes your coat when a finger dips in it (${r.dye} of ${r.tins})`);
+  ok(new Set(r.modes).size === r.modes.length, `every mode can be picked with a fingertip (${r.modes})`);
+  ok(r.shop.length === 2 && r.shop.every(Boolean), 'the hat and the glasses go on with a fingertip');
+  leave(A); await A.close();
+}
+
 // two map changes while the first room is still answering: you end up in the second map's room
 async function roomsCheck(p, room) {
   await p.evaluate(() => { const N = window.__net.G.NET; N.setMap('lobby'); N.setMap('arena'); });
@@ -690,6 +757,7 @@ async function roomsCheck(p, room) {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
+  if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
   if (process.env.FRUIT_ONLY) { await fruitChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');

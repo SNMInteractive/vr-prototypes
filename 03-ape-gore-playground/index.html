@@ -5469,8 +5469,7 @@ function stepWatch(dt, wearer) {
   const poker = hands.find((h) => h !== wearer && h.source);
   if (!poker) return;
   if (!poker.pointing) { for (const b of WATCH_BUTTONS) if (b.down) { b.down = false; watchDirty = true; } return; }
-  poker.apeHand.index.tip.updateWorldMatrix(true, false);
-  poker.apeHand.index.tip.getWorldPosition(_wTip);
+  if (!indexTip(poker, _wTip)) return;   // (the finger you see)
   watchFace.updateMatrixWorld();
   _wLocal.copy(_wTip);
   watchFace.worldToLocal(_wLocal);
@@ -5695,7 +5694,8 @@ function stepMapButtons(dt) {
     b.cap.getWorldPosition(_cap);
     for (const h of hands) {
       if (!h.source) continue;
-      if (Math.hypot(h.pos.x - _cap.x, h.pos.z - _cap.z) < 0.2 && h.pos.y < _cap.y + 0.1 && h.pos.y > _cap.y - 0.15) { if (b.cool <= 0) pulse(h, 0.8, 80); pressMapButton(b); }
+      const on = (p, up) => p && Math.hypot(p.x - _cap.x, p.z - _cap.z) < 0.2 && p.y < _cap.y + up && p.y > _cap.y - 0.15;
+      if (on(h.pos, 0.1) || on(indexTip(h, _pkt), 0.05)) { if (b.cool <= 0) pulse(h, 0.8, 80); pressMapButton(b); }
     }
   }
 }
