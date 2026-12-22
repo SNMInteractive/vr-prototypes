@@ -2,47 +2,63 @@
 // conveyor lines, a steel walkway round three sides with a bridge over the grinder, and a cold room full of
 // hanging meat at the east end. Tight, lots of corners, up and down: swords and shotguns.
 import * as THREE from 'three';
-import { createBuilder, seeded, tiled, lam, speckle, scatterBones, splat, FACE } from './build.js';
+import { createBuilder, seeded, canvas, scatterBones, splat, FACE } from './build.js';
+import { createSurface } from './surface.js';
+import { TEX } from './textures.js';
+import { createAir, createBeams } from './fx.js';
 
 const X0 = -21, X1 = 21, Z0 = -14, Z1 = 14, H = 7, T = 0.5;
 const COLD = 11.5;          // x where the cold room's wall stands
 const WALK = { y: 2.7, w: 2.2 };   // the walkway's top and width
 
+const LAMPS = [[-14, 0], [-7, 0], [6.5, 0], [-14, -6], [-14, 6], [6.5, -7], [6.5, 7]], COLD_LAMPS = [-7, 0, 7], LAMP_Y = 4.95;
+
+// what a wet floor mirrors: the lamps from below, among the trusses and the dark underside of the walkways
+function lampPicture() {
+  const w = X1 - X0, d = Z1 - Z0, S = 24;
+  const texture = canvas(w * S, d * S, (x, cw, ch) => {
+    x.fillStyle = '#0c1210'; x.fillRect(0, 0, cw, ch);
+    x.setTransform(S, 0, 0, S, -X0 * S, -Z0 * S);
+    const glow = (cx, cz, c) => { const g = x.createRadialGradient(cx, cz, 0.1, cx, cz, 3.2); g.addColorStop(0, `rgba(${c},0.55)`); g.addColorStop(0.3, `rgba(${c},0.16)`); g.addColorStop(1, `rgba(${c},0)`); x.fillStyle = g; x.fillRect(cx - 4, cz - 4, 8, 8); };
+    for (const [cx, cz] of LAMPS) glow(cx, cz, '200,255,225');
+    for (const cz of COLD_LAMPS) glow(16.3, cz, '130,200,255');
+    x.fillStyle = '#050606'; for (let i = X0 + 3; i < X1; i += 6) x.fillRect(i - 0.16, Z0, 0.32, d);
+    x.fillRect(X0, Z0, COLD - X0, WALK.w); x.fillRect(X0, Z1 - WALK.w, COLD - X0, WALK.w); x.fillRect(X0, Z0, WALK.w, d); x.fillRect(-1, Z0, 2, d);
+    x.fillStyle = '#f4fff8'; for (const [cx, cz] of LAMPS) x.fillRect(cx - 0.68, cz - 0.11, 1.36, 0.22);
+    x.fillStyle = '#d0ecff'; for (const cz of COLD_LAMPS) x.fillRect(16.19, cz - 0.68, 0.22, 1.36);
+  });
+  texture.flipY = false;   // (v runs with z)
+  return { texture, x0: X0, z0: Z0, w, d, y: LAMP_Y };
+}
+
 export function buildMeatworks(parent) {
-  const B = createBuilder(parent, 'Meatworks');
+  const surface = createSurface({ box: [X0 - 0.6, -0.6, Z0 - 0.6, X1 + 0.6, 7.2, Z1 + 0.6], cell: 0.3, foot: { color: 0x241a12, height: 0.5, amount: 0.75 }, lamps: lampPicture() });
+  const B = createBuilder(parent, 'Meatworks', surface);
   const { put, box, box2, collide, round, shade, sign, place } = B;
-  const rnd = seeded(909);
-  const grime = (x, n, k) => speckle(x, n, rnd, [['#1c1410', 50 * k, 2, 14, 0.12], ['#5a3a1a', 26 * k, 2, 10, 0.12]]);
+  const rnd = seeded(909), mat = surface.mat;
+  const flat = (c, o) => new THREE.MeshBasicMaterial({ color: c, toneMapped: false, ...o });
+  const paint = { shine: 0.45, hard: 30, bump: 0.35, grain: 0.8, grainAmt: 0.6, stain: 0.5 }, flesh = { shine: 1.2, hard: 34, bump: 0.8, grain: 1.9, grainAmt: 1.5, stain: 0.4, foot: 0 };
   const M = {
-    floor: lam(0xffffff, { map: tiled(512, (x, n) => {   // poured concrete, painted once, worn through
-      x.fillStyle = '#6c6e6a'; x.fillRect(0, 0, n, n);
-      speckle(x, n, rnd, [['#4a4c4a', 220, 4, 34, 0.16], ['#8c8e88', 200, 3, 26, 0.14], ['#3a2420', 26, 6, 40, 0.18]]);
-      x.strokeStyle = '#3c3e3c'; x.lineWidth = 4; x.strokeRect(0, 0, n, n);
-      x.strokeStyle = 'rgba(30,30,30,0.5)'; x.lineWidth = 1.5; for (let i = 0; i < 7; i++) { let px = rnd() * n, py = rnd() * n; x.beginPath(); x.moveTo(px, py); for (let k = 0; k < 7; k++) { px += (rnd() - 0.5) * 60; py += (rnd() - 0.3) * 40; x.lineTo(px, py); } x.stroke(); }
+    floor: mat(0xffffff, TEX.concrete(), { shine: 0.6, hard: 40, stain: 0.55, grain: 0.7, grainAmt: 0.2, foot: 0, wet: 1, late: 2 }),
+    tile: mat(0xffffff, TEX.tile(), { shine: 0.55, hard: 70, stain: 0.45, foot: 1, late: 1 }), brick: mat(0xffffff, TEX.brick(), { shine: 0.1, foot: 0, stain: 0.6, late: 1 }),
+    steel: mat(0xe8eef0, TEX.steel(), { shine: 0.9, hard: 40, stain: 0.35 }), grate: mat(0xffffff, TEX.tread(), { shine: 0.8, hard: 34, stain: 0.5 }),
+    belt: mat(0xffffff, TEX.belt(), { shine: 0.5, hard: 22 }), crate: mat(0xffffff, TEX.crate(), { shine: 0.12, stain: 0.45 }), stripe: mat(0xffffff, TEX.stripe(), { shine: 0.45, hard: 30, stain: 0.4 }),
+    green: mat(0x3e6a58, null, paint), yellow: mat(0xd0a020, null, paint), red: mat(0xa82a20, null, paint), pipe: mat(0x5c6a64, null, paint),
+    roof: mat(0x343a3c, TEX.steel(), { shine: 0, late: 1, stain: 0.7, foot: 0 }), iron: mat(0x3a3f42, null, { shine: 0.9, hard: 26, bump: 0.6, grain: 1.3, stain: 0.6 }), rust: mat(0x7a4424, null, { shine: 0.15, bump: 0.9, grain: 1.1, grainAmt: 0.9, stain: 0.7 }),
+    bone: mat(0xe4d8c0, null, { shine: 0.4, hard: 24, grain: 2.2, foot: 0.3 }), meat: mat(0x9a2c2a, null, flesh), meatD: mat(0x701c1e, null, flesh), fat: mat(0xe0bfa4, null, { ...flesh, shine: 0.7, grainAmt: 0.45, bump: 0.6 }),
+    dark: new THREE.MeshBasicMaterial({ color: 0x050607 }), lampOn: flat(0xe4fff0), lampRed: flat(0xff3a20), lampCold: flat(0xa8dcff),
+    night: flat(0xffffff, { map: canvas(256, 128, (x, w, h) => {   // dirty panes with the moon somewhere behind
+      const g = x.createRadialGradient(w * 0.62, h * 0.3, 4, w * 0.62, h * 0.3, 170); g.addColorStop(0, '#b4d4e8'); g.addColorStop(0.18, '#6c94b2'); g.addColorStop(1, '#182838');
+      x.fillStyle = g; x.fillRect(0, 0, w, h);
+      for (let i = 0; i < 90; i++) { x.fillStyle = `rgba(10,16,20,${0.06 + rnd() * 0.16})`; x.beginPath(); x.ellipse(rnd() * w, rnd() * h, 3 + rnd() * 26, 2 + rnd() * 12, rnd() * 3, 0, 7); x.fill(); }
+      for (let i = 0; i < 22; i++) { x.fillStyle = `rgba(8,12,14,${0.1 + rnd() * 0.2})`; x.fillRect(rnd() * w, 0, 1 + rnd() * 3, 20 + rnd() * h); }
+      x.fillStyle = '#060a0c'; for (const [a, b] of [[30, 20], [196, 74]]) { x.beginPath(); for (let i = 0; i < 9; i++) x.lineTo(a + Math.cos(i * 0.7) * (8 + rnd() * 16), b + Math.sin(i * 0.7) * (6 + rnd() * 12)); x.fill(); }   // broken panes
     }) }),
-    tile: lam(0xffffff, { map: tiled(256, (x, n) => {   // slaughterhouse tiles, some cracked, some gone
-      x.fillStyle = '#6a7068'; x.fillRect(0, 0, n, n);
-      for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { const v = rnd() * 18, gone = rnd() < 0.035; x.fillStyle = gone ? '#4a4038' : `rgb(${196 + v},${204 + v},${188 + v})`; x.fillRect(i * 32 + 1.5, j * 32 + 1.5, 29, 29); if (!gone) { x.fillStyle = 'rgba(255,255,255,0.35)'; x.fillRect(i * 32 + 4, j * 32 + 4, 20, 2.5); } }
-      grime(x, n, 2);
-    }) }),
-    green: lam(0x3e6a58), brick: lam(0xffffff, { map: tiled(256, (x, n) => {
-      x.fillStyle = '#3a302c'; x.fillRect(0, 0, n, n);
-      for (let r = 0; r < 16; r++) for (let c = 0; c < 5; c++) { const w = n / 4, v = rnd() * 26; x.fillStyle = `rgb(${92 + v},${54 + v * 0.7},${46 + v * 0.6})`; x.fillRect(c * w - (r % 2) * w / 2 + 1.5, r * 16 + 1.5, w - 3, 13); }
-      grime(x, n, 1.4);
-    }) }),
-    steel: lam(0xffffff, { map: tiled(256, (x, n) => { x.fillStyle = '#7c868a'; x.fillRect(0, 0, n, n); for (let i = 0; i < 90; i++) { x.fillStyle = `rgba(${rnd() < 0.5 ? '255,255,255' : '20,30,34'},${0.03 + rnd() * 0.07})`; x.fillRect(0, rnd() * n, n, 1 + rnd() * 5); } speckle(x, n, rnd, [['#7a3c1c', 24, 2, 13, 0.32]]); x.strokeStyle = 'rgba(20,26,28,0.7)'; x.lineWidth = 3; x.strokeRect(0, 0, n, n); for (const [a, b] of [[12, 12], [n - 12, 12], [12, n - 12], [n - 12, n - 12]]) { x.fillStyle = '#3c4448'; x.beginPath(); x.arc(a, b, 4, 0, 7); x.fill(); } }) }),
-    grate: lam(0xffffff, { map: tiled(128, (x, n) => { x.fillStyle = '#5c5044'; x.fillRect(0, 0, n, n); x.fillStyle = '#1e1a18'; for (let i = 0; i < 4; i++) for (let j = 0; j < 8; j++) x.fillRect(i * 32 + 4, j * 16 + 3, 24, 9); }) }),
-    belt: lam(0xffffff, { map: tiled(128, (x, n) => { x.fillStyle = '#26282a'; x.fillRect(0, 0, n, n); x.fillStyle = '#34373a'; for (let i = 0; i < 4; i++) x.fillRect(0, i * 32, n, 5); speckle(x, n, rnd, [['#4a1210', 14, 3, 15, 0.45]]); }) }),
-    crate: lam(0xffffff, { map: tiled(128, (x, n) => { x.fillStyle = '#a07a48'; x.fillRect(0, 0, n, n); x.fillStyle = '#5a3e20'; for (let i = 0; i < 5; i++) x.fillRect(0, i * 26 - 1, n, 3); x.fillStyle = '#82602f'; x.fillRect(0, 0, 13, n); x.fillRect(n - 13, 0, 13, n); x.fillStyle = '#6a1a14'; x.font = 'bold 26px monospace'; x.textAlign = 'center'; x.fillText('MEAT', n / 2, n / 2 + 8); }) }),
-    yellow: lam(0xd0a020), red: lam(0xa82a20), iron: lam(0x2e3234), rust: lam(0x7a4424), pipe: lam(0x5c6a64), bone: lam(0xe4d8c0),
-    meat: lam(0x9a2c2a), meatD: lam(0x701c1e), fat: lam(0xe0bfa4), dark: new THREE.MeshBasicMaterial({ color: 0x050607 }),
-    lampOn: new THREE.MeshBasicMaterial({ color: 0xe4fff0, toneMapped: false }), lampRed: new THREE.MeshBasicMaterial({ color: 0xff3a20, toneMapped: false }), lampCold: new THREE.MeshBasicMaterial({ color: 0xa8dcff, toneMapped: false }),
-    stripe: lam(0xffffff, { map: tiled(128, (x, n) => { x.fillStyle = '#d8a81c'; x.fillRect(0, 0, n, n); x.fillStyle = '#1a1a1a'; for (let i = -1; i < 4; i++) { x.beginPath(); x.moveTo(i * 64, n); x.lineTo(i * 64 + 32, n); x.lineTo(i * 64 + 32 + n, 0); x.lineTo(i * 64 + n, 0); x.fill(); } }) }),
   };
 
   // ---- the shell ----
   box2(X0 - T, -1, Z0 - T, X1 + T, 0, Z1 + T, M.floor, true, 4);
-  box2(X0 - T, H, Z0 - T, X1 + T, H + 0.4, Z1 + T, M.iron);
+  box2(X0 - T, H, Z0 - T, X1 + T, H + 0.4, Z1 + T, M.roof);
   const wall = (x0, z0, x1, z1) => {   // tiled up to 2.2 m, a green band, brick above
     box2(x0, 0, z0, x1, 2.2, z1, M.tile, false); box2(x0, 2.2, z0, x1, 2.42, z1, M.green, false); box2(x0, 2.42, z0, x1, H, z1, M.brick, false);
     collide(x0, 0, z0, x1, H, z1);
@@ -51,7 +67,7 @@ export function buildMeatworks(parent) {
   for (let x = X0 + 3; x < X1; x += 6) { box2(x - 0.16, H - 0.55, Z0, x + 0.16, H, Z1, M.rust, false); for (const z of [Z0, Z1 - 0.3]) box2(x - 0.2, 2.42, z, x + 0.2, H - 0.55, z + 0.3, M.rust, false); }   // roof trusses on wall posts
   // high windows with a cold night behind them
   for (let x = X0 + 6; x < X1 - 2; x += 6) for (const [z, ry] of [[Z0 + 0.02, 0], [Z1 - 0.02, Math.PI]]) {
-    put(new THREE.PlaneGeometry(2.6, 1.3), M.night ??= new THREE.MeshBasicMaterial({ color: 0x3a5a78, toneMapped: false }), x, 5.4, z, ry);
+    put(new THREE.PlaneGeometry(2.6, 1.3), M.night, x, 5.4, z, ry);
     for (const o of [-1.3, -0.43, 0.43, 1.3]) box(x + o, 5.4, z, 0.07, 1.4, 0.08, M.iron, false); for (const y of [4.75, 5.4, 6.05]) box(x, y, z, 2.7, 0.07, 0.07, M.iron, false);
   }
 
@@ -161,9 +177,8 @@ export function buildMeatworks(parent) {
 
   // ---- pipes, lamps, drains, signs ----
   for (const [z, y, r] of [[Z0 + 0.35, 6.2, 0.16], [Z0 + 0.8, 6.35, 0.1], [Z1 - 0.35, 6.2, 0.16], [Z1 - 0.75, 6.4, 0.09]]) { put(new THREE.CylinderGeometry(r, r, X1 - X0, 10), M.pipe, 0, y, z, 0, 0, Math.PI / 2); for (let x = X0 + 2; x < X1; x += 4) put(new THREE.CylinderGeometry(r + 0.035, r + 0.035, 0.12, 10), M.rust, x, y, z, 0, 0, Math.PI / 2); }
-  const LAMPS = [[-14, 0], [-7, 0], [6.5, 0], [-14, -6], [-14, 6], [6.5, -7], [6.5, 7]];
   for (const [x, z] of LAMPS) { box(x, 5.02, z, 1.5, 0.1, 0.3, M.iron, false); box(x, 4.95, z, 1.36, 0.05, 0.17, M.lampOn, false); for (const o of [-0.6, 0.6]) box(x + o, (5.07 + H) / 2, z, 0.02, H - 5.07, 0.02, M.iron, false); }
-  for (const z of [-7, 0, 7]) { box(16.3, 5.02, z, 0.3, 0.1, 1.5, M.iron, false); box(16.3, 4.95, z, 0.17, 0.05, 1.36, M.lampCold, false); for (const o of [-0.6, 0.6]) box(16.3, (5.07 + H) / 2, z + o, 0.02, H - 5.07, 0.02, M.iron, false); }
+  for (const z of COLD_LAMPS) { box(16.3, 5.02, z, 0.3, 0.1, 1.5, M.iron, false); box(16.3, 4.95, z, 0.17, 0.05, 1.36, M.lampCold, false); for (const o of [-0.6, 0.6]) box(16.3, (5.07 + H) / 2, z + o, 0.02, H - 5.07, 0.02, M.iron, false); }
   for (const [x, z] of [[-10, -9], [-10, 9], [4, -2.2], [3.2, 7.6], [17.4, 0]]) { box(x, 0.012, z, 0.9, 0.024, 0.9, M.iron, false); for (let k = 0; k < 5; k++) box(x - 0.32 + k * 0.16, 0.028, z, 0.07, 0.02, 0.76, M.dark, false); splat(B, x + 0.2, z + 0.4, 2.2, k0()); }
   function k0() { return rnd() * 6; }
   for (let i = 0; i < 16; i++) splat(B, X0 + 2 + rnd() * 38, Z0 + 3 + rnd() * 22, 0.9 + rnd() * 1.7, rnd() * 6);
@@ -174,12 +189,19 @@ export function buildMeatworks(parent) {
   place(sign([{ text: 'THE MEATWORKS', size: 90, color: '#ffd77a' }, { text: 'FRESH EVERY DAY', size: 46 }], 3.6, 0.9, { bg: '#5a1410' }), -12, 4.1, Z1 - 0.02, FACE.north);
   B.finish();
 
+  const lights = [[-10, 4.7, 0, 0xdcffec, 34, 20, 1.4], [6, 4.7, 0, 0xdcffec, 26, 16, 1.5], [16.3, 4.6, 0, 0x8accff, 30, 17, 1.4], [0, 1.9, 0, 0xff3a20, 8, 9, 1.6]];
+  surface.bakeVolume(B.colliders, lights);
+  const beams = createBeams(B.group, [...LAMPS.map(([x, z]) => ({ x, y: LAMP_Y - 0.03, z, w: 1.36, d: 0.17, h: 4.6, color: 0xc8ffe4 })), ...COLD_LAMPS.map((z) => ({ x: 16.3, y: LAMP_Y - 0.03, z, w: 0.17, d: 1.36, h: 4.6, color: 0x90ccff }))]);
+  const stepAir = createAir(B.group, [], { n: 80, color: 0x34403c, box: [8, 5, 8] });
   // a buzzing lamp: the hall's tubes flicker now and then
   let t = 0, dip = 0;
-  function step(dt) {
+  function step(dt, eye) {
     t += dt;
+    beams.step(dt); stepAir(dt, eye);
     if (dip > 0) dip -= dt; else if (Math.random() < dt * 0.12) dip = 0.25 + Math.random() * 0.3;
-    M.lampOn.color.setHex(dip > 0 && Math.sin(t * 70) > 0 ? 0x5a6a60 : 0xe4fff0);
+    const off = dip > 0 && Math.sin(t * 70) > 0;
+    M.lampOn.color.setHex(off ? 0x5a6a60 : 0xe4fff0);
+    beams.on = off ? 0.35 : 1;
   }
 
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -195,7 +217,7 @@ export function buildMeatworks(parent) {
   const fruit = [V(-10.8, 0, -6), V(-6.8, 0, 6), V(20.2, 0, 13.3), V(20.4, 0, -13.4), V(12.1, 0, 0.9), V(8.35, 0, -6.4), V(4.1, 0, 2.2), V(-19.9, 0, 11.4), V(-20.3, 0, 0.4), V(3.0, 0, -12.8), V(-1.6, 0, 11.4), V(17.4, 0, -12.9), V(10.6, 0, -12.6), V(-17.9, 0, 12.6)];
   return {
     ...B, name: 'THE MEATWORKS', step, pads, spawns, fruit, loadModels: Promise.resolve(),
-    env: { background: 0x0a0e10, fog: [12, 46], hemi: 1.2, hemiColors: [0xc4d8cc, 0x38302a] },
-    lights: [[-10, 4.7, 0, 0xdcffec, 30, 20, 1.4], [6, 4.7, 0, 0xdcffec, 22, 16, 1.5], [16.3, 4.6, 0, 0x8accff, 26, 17, 1.4], [0, 1.9, 0, 0xff3a20, 7, 9, 1.6]],
+    env: { background: 0x0a0e10, fog: [12, 46], hemi: 1.35, hemiColors: [0xc4d8cc, 0x38302a] },
+    lights,
   };
 }

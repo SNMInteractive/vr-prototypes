@@ -5,45 +5,26 @@
 // +z is south, -z north; you spawn facing north, looking at the vote board.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createBuilder, seeded, tiled, canvas, lam, FACE, speckle, scatterBones, splat, clothGeo } from './build.js';
+import { createBuilder, seeded, canvas, lam, FACE, scatterBones, splat, clothGeo } from './build.js';
+import { createSurface } from './surface.js';
+import { TEX } from './textures.js';
+import { createAir } from './fx.js';
 
 const R = { x0: -9, x1: 9, z0: -7, z1: 7, h: 4.6 }, T = 0.5;
 const PANEL = { w: 2.1, h: 1.18, y: 1.06, x: 1.3 };   // a map's picture on the vote board (its middle)
 
 export function buildArenaLobby(parent, maps) {
-  const B = createBuilder(parent, 'ArenaLobby');
+  const surface = createSurface({ box: [R.x0 - 0.6, -0.6, R.z0 - 0.6, R.x1 + 0.6, R.h + 0.4, R.z1 + 0.6], cell: 0.2, foot: { color: 0x7a5630, height: 0.3, amount: 0.8 } });
+  const B = createBuilder(parent, 'ArenaLobby', surface);
   const { group, put, box, box2, collide, round, shade, sign, place } = B;
   const rnd = seeded(4021);
-  const TEX = {
-    wall: tiled(256, (x, n) => {   // rough sandstone blocks, three rows to a repeat
-      x.fillStyle = '#3a2a1e'; x.fillRect(0, 0, n, n);
-      for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) {
-        const w = n / 2, bx = c * w - (r % 2) * w / 2, v = rnd() * 22;
-        x.fillStyle = `rgb(${118 + v},${88 + v},${62 + v * 0.7})`;
-        x.beginPath(); x.roundRect(bx + 2, r * 64 + 2, w - 4, 60, 7); x.fill();
-        x.fillStyle = 'rgba(255,220,170,0.10)'; x.fillRect(bx + 6, r * 64 + 4, w - 12, 4);
-        x.fillStyle = 'rgba(30,15,5,0.22)'; x.fillRect(bx + 6, r * 64 + 54, w - 12, 5);
-      }
-      speckle(x, n, rnd, [['#2a1a10', 90, 1, 4, 0.25], ['#caa880', 60, 1, 3, 0.2]]);
-    }),
-    floor: tiled(256, (x, n) => {   // worn flagstones under trodden sand
-      x.fillStyle = '#4a3826'; x.fillRect(0, 0, n, n);
-      for (const [a, b, w, h] of [[0, 0, 128, 96], [128, 0, 128, 64], [0, 96, 80, 96], [80, 96, 100, 96], [128, 64, 128, 32], [180, 96, 76, 160], [0, 192, 180, 64]]) {
-        const v = rnd() * 16; x.fillStyle = `rgb(${104 + v},${82 + v},${60 + v})`; x.beginPath(); x.roundRect(a + 2, b + 2, w - 4, h - 4, 5); x.fill();
-      }
-      speckle(x, n, rnd, [['#c09868', 170, 2, 12, 0.16], ['#2a1a10', 80, 1, 5, 0.25]]);
-    }),
-    wood: tiled(128, (x, n) => {
-      x.fillStyle = '#5a3a22'; x.fillRect(0, 0, n, n);
-      for (let i = 0; i < 46; i++) { x.fillStyle = `rgba(${rnd() < 0.5 ? '28,14,6' : '140,96,58'},${0.08 + rnd() * 0.18})`; x.fillRect(0, rnd() * n, n, 1 + rnd() * 3); }
-      x.fillStyle = '#25140a'; for (const y of [0, 42, 84]) x.fillRect(0, y, n, 3);
-    }),
-  };
+  const mat = surface.mat;
   const M = {
-    dummy: lam(0xffffff, { vertexColors: true }),
-    wall: lam(0xffffff, { map: TEX.wall }), floor: lam(0xffffff, { map: TEX.floor }), wood: lam(0xffffff, { map: TEX.wood }),
-    dark: lam(0x33200f), iron: lam(0x2c2b2e), rust: lam(0x6a3a22), cloth: lam(0x8a1c18, { side: THREE.DoubleSide }), gold: lam(0xc8922a, { emissive: 0x2a1800 }),
-    bone: lam(0xe0d6bc), straw: lam(0xc8a452), burlap: lam(0xa8845a), ember: new THREE.MeshBasicMaterial({ color: 0xff8a2c, toneMapped: false }), flame: new THREE.MeshBasicMaterial({ color: 0xffd070, toneMapped: false }),
+    dummy: surface.dress(lam(0xffffff, { vertexColors: true }), { bump: 0.8, grain: 2.6, grainAmt: 0.7, foot: 0 }),
+    wall: mat(0x94714f, TEX.stone(), { top: 0.5, late: 1 }), floor: mat(0xffffff, TEX.flags(), { shine: 0.35, hard: 30, foot: 0, stain: 0.45, late: 2 }), wood: mat(0x94765a, TEX.planks(), { shine: 0.1, foot: 0.5 }),
+    dark: mat(0x3c2716, null, { bump: 0.6, grain: 1.2, foot: 0.5 }), iron: mat(0x413f43, null, { shine: 1.1, hard: 26, bump: 0.7, grain: 1.6, stain: 0.6, foot: 0.3 }), rust: mat(0x6a3a22, null, { bump: 0.8, grain: 1.4, grainAmt: 0.9 }),
+    cloth: mat(0xa8241e, TEX.cloth(), { foot: 0 }, { side: THREE.DoubleSide }), gold: mat(0xc8922a, null, { shine: 1.8, hard: 30, bump: 0.5, grain: 1.8 }, { emissive: 0x2a1800 }),
+    bone: mat(0xe0d6bc, null, { shine: 0.3, hard: 24, bump: 0.3, grain: 2.2, grainAmt: 0.55, foot: 0.35 }), straw: lam(0xc8a452), burlap: lam(0xa8845a), ember: new THREE.MeshBasicMaterial({ color: 0xff8a2c, toneMapped: false }),
   };
 
   // ---- the hall ----
@@ -129,14 +110,14 @@ export function buildArenaLobby(parent, maps) {
   }
 
   // ---- fire bowls: iron bowls on three legs, coals and flames ----
-  const flames = [];
+  const fires = [];
   for (const [x, z] of [[-3.95, -5.9], [3.95, -5.9], [-7.9, 6], [2.6, 6.2]]) {
     put(new THREE.CylinderGeometry(0.34, 0.2, 0.2, 10, 1), M.iron, x, 0.72, z);
     put(new THREE.TorusGeometry(0.34, 0.03, 5, 14), M.rust, x, 0.82, z, 0, Math.PI / 2);
     for (let i = 0; i < 3; i++) { const a = i / 3 * 6.283; put(new THREE.CylinderGeometry(0.025, 0.035, 0.75, 5), M.iron, x + Math.cos(a) * 0.23, 0.36, z + Math.sin(a) * 0.23, -a, 0, -0.18); }
     for (let i = 0; i < 9; i++) put(new THREE.DodecahedronGeometry(0.07, 0), i % 3 ? M.ember : M.dark, x + (rnd() - 0.5) * 0.4, 0.82 + rnd() * 0.04, z + (rnd() - 0.5) * 0.4, rnd() * 6);
     round(x, z, 0.33, 0, 0.84); shade(x, z, 0.6, 0.6);
-    for (let i = 0; i < 5; i++) flames.push({ x: x + (rnd() - 0.5) * 0.3, y: 0.82, z: z + (rnd() - 0.5) * 0.3, s: 0.7 + rnd() * 0.7, ph: rnd() * 9 });
+    fires.push({ x, y: 0.82, z, s: 0.6 });
   }
 
   // ---- the try-out range (east side): a rack along the wall, a rail, straw dummies ----
@@ -218,7 +199,7 @@ export function buildArenaLobby(parent, maps) {
   scatterBones(B, M.bone, -7.6, -5.9, 9, 1.1, 3); scatterBones(B, M.bone, 4.0, 5.9, 6, 0.9, 8);
   splat(B, 3.4, -2.6, 1.5, 0.4); splat(B, -2.2, -3.9, 1.0, 2); splat(B, 6.6, -4.6, 1.2, 1);
   // a mosaic in the middle of the floor: a skull with two blades crossed behind it
-  const mosaic = new THREE.MeshLambertMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, map: canvas(512, 512, (x, n) => {
+  const mosaic = mat(0xffffff, null, { shine: 0.5, hard: 40, bump: 0.2, grain: 0.8, grainAmt: 0.5, stain: 0.5, foot: 0 }, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, map: canvas(512, 512, (x, n) => {
     const c = n / 2;
     x.fillStyle = '#4a1a14'; x.beginPath(); x.arc(c, c, 250, 0, 7); x.fill();
     x.strokeStyle = '#c8922a'; x.lineWidth = 12; for (const r of [240, 196]) { x.beginPath(); x.arc(c, c, r, 0, 7); x.stroke(); }
@@ -235,18 +216,11 @@ export function buildArenaLobby(parent, maps) {
   for (const [x, z, n] of [[-3, 0, 7], [2.2, 0.05, 5], [3.1, 4.6, 6]]) for (let i = 0; i < n; i++) put(new THREE.TorusGeometry(0.05, 0.013, 4, 8).scale(0.7, 1.2, 1), M.iron, x, R.h - 0.66 - i * 0.095, z, i % 2 ? Math.PI / 2 : 0);
 
   B.finish();
-  // the flames: one instanced mesh, licking up from the bowls
-  const flameI = new THREE.InstancedMesh(new THREE.ConeGeometry(0.075, 0.4, 5).translate(0, 0.2, 0), M.flame.clone(), flames.length);
-  flameI.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  flameI.material.color.setHex(0xff9a34);
-  flameI.frustumCulled = false;
-  group.add(flameI);
-  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
-  let t = 0;
-  function step(dt) {
-    t += dt;
-    flames.forEach((f, i) => { const k = 0.75 + 0.25 * Math.sin(t * 9 + f.ph) + 0.12 * Math.sin(t * 23 + f.ph * 2); flameI.setMatrixAt(i, _m.compose(_p.set(f.x + Math.sin(t * 5 + f.ph) * 0.02, f.y, f.z), _q, _s.set(f.s, f.s * k, f.s))); });
-    flameI.instanceMatrix.needsUpdate = true;
+  const lights = [[0, 3.5, 0, 0xffc890, 24, 15, 1.7], [-3.95, 1.6, -5.4, 0xff8a40, 8, 9, 1.8], [3.95, 1.6, -5.4, 0xff8a40, 8, 9, 1.8], [7, 2.6, 3, 0xffb870, 9, 9, 1.8]];
+  surface.bakeVolume(B.colliders, lights);
+  const stepAir = createAir(group, fires, { n: 60, color: 0x54381e, box: [7, 4, 7] });
+  function step(dt, eye) {
+    stepAir(dt, eye);
     for (const d of dummies) {   // a hit dummy rocks back on its post and swings upright
       if (d.t > 0 && (d.t -= dt) <= 0) d.idle();
       if (Math.abs(d.wob) < 1e-3 && Math.abs(d.vel) < 1e-2) continue;
@@ -262,7 +236,7 @@ export function buildArenaLobby(parent, maps) {
     spawns: [new THREE.Vector3(0, 0, 2.6)], spawnYaw: 0, fruit: [],
     terminal: { pos: new THREE.Vector3(R.x0 + 0.75, 0, 0), yaw: Math.PI / 2 },
     button: { pos: new THREE.Vector3(-5.2, 0, 6.3), yaw: Math.PI },
-    env: { background: 0x0e0806, fog: [14, 40], hemi: 1.15, hemiColors: [0xe0c0a0, 0x402818] },
-    lights: [[0, 3.5, 0, 0xffc890, 24, 15, 1.7], [-3.95, 1.6, -5.4, 0xff8a40, 7, 9, 1.8], [3.95, 1.6, -5.4, 0xff8a40, 7, 9, 1.8], [7, 2.6, 3, 0xffb870, 9, 9, 1.8]],
+    env: { background: 0x0e0806, fog: [14, 40], hemi: 1.4, hemiColors: [0xe0c0a0, 0x402818] },
+    lights,
   };
 }

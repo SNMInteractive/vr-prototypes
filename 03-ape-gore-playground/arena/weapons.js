@@ -5,7 +5,8 @@
 // guns point down -z with their top up +y, the blades stand up +y with the cutting edge toward +x, and the
 // origin is the middle of the fist.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { NOISE } from './textures.js';
 
 export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit'];   // (their numbers go over the net)
 export const SPEC = {
@@ -26,8 +27,7 @@ function part(geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
   g.deleteAttribute('uv');
-  g.computeVertexNormals();
-  return g;
+  return toCreasedNormals(g, 1);   // round things smooth, corners sharp
 }
 // a blade: cross-sections going up, each [y, x of the back, x of the edge, half thickness]; sharp along the edge
 function blade(rows, color, edgeColor) {
@@ -104,10 +104,31 @@ const BUILD = {   // kind -> { metal: [parts], matte: [parts] }
   },
 };
 
+// grain for things that have no uv: noise laid on in the model's own metres. metal: scratches along the blade,
+// smudges that dull the shine, dark old stains; else: long grain, pores, worn places
+function weather(mat, metal) {
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.aNoise = { value: NOISE.texture };
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOb, vOn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOb = position; vOn = normal;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOb, vOn;\nuniform sampler2D aNoise;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+	vec2 oP = abs( vOn.x ) > 0.6 ? vOb.zy : vec2( vOb.x + vOb.z * 0.37, vOb.y );
+	vec4 oA = texture2D( aNoise, oP * 2.3 ), oB = texture2D( aNoise, oP * vec2( ${metal ? '26.0, 1.6' : '15.0, 2.4'} ) ), oC = texture2D( aNoise, oP * 7.0 + 0.4 );
+	${metal ? `float worn = smoothstep( 0.52, 0.72, oC.r * 0.7 + oA.g * 0.3 );
+	diffuseColor.rgb *= 0.86 + 0.3 * oB.g;
+	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.2, 0.13, 0.095 ), worn * 0.32 );` : 'diffuseColor.rgb *= ( 0.68 + 0.62 * oB.g ) * ( 0.8 + 0.4 * oC.r );'}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+	normal = normalize( normal + vec3( oB.b - 0.5, oB.a - 0.5, 0.0 ) * ${metal ? '0.16' : '0.4'} + vec3( oC.b - 0.5, oC.a - 0.5, 0.0 ) * 0.14 );`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\troughnessFactor = clamp( roughnessFactor * ( 0.55 + 0.9 * oA.r ) + worn * 0.4, 0.12, 1.0 );');
+  };
+  mat.customProgramCacheKey = () => (metal ? 'arena-steel' : 'arena-grip');
+  return mat;
+}
+
 export function createWeapons(G) {
   // two materials for all of them: worn metal that catches the light, and wood / bone / leather
-  const metalMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.38, envMap: G.envMap ?? null, envMapIntensity: 1.6 });
-  const matteMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const metalMat = weather(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.7, roughness: 0.36, envMap: G.envMap ?? null, envMapIntensity: 1.9 }), true);
+  const matteMat = weather(new THREE.MeshLambertMaterial({ vertexColors: true }), false);
   const fruitMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x7a1408 });
   const geo = {};
   for (const k of KINDS) if (k) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte) }; }
