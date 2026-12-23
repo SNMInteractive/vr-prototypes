@@ -20,6 +20,7 @@
 // MAIN_ONLY=1: without the rips, weapons, monsters and Arena at the end (they have their own switches: run them side by side).
 // MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
+// LAIR_ONLY=1: only the two Bonegrin maps' ground: he can get everywhere you can, and does, without getting stuck.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -133,6 +134,43 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   await page.waitForFunction(() => window.__net?.net?.joined, null, { timeout: 120000 });   // (a third page loads slowly on a busy machine)
   await page.waitForFunction(() => window.__net.remotes.kitReady.then(() => true), null, { timeout: 120000 });
   return page;
+}
+
+// Bonegrin mode's maps underfoot (baboon/nav.js): no spot on the ground where an ape is out of his reach, and 40 chases
+// from one random spot to another, each of which has to get there in about the time the way takes
+async function lairChecks(browser) {
+  for (const id of ['lair', 'crypt']) {
+    const A = await openClient(browser, 'A', `?map=baboon&monstermap=${id}`);
+    await A.waitForFunction(() => window.__proto.baboon?.debug.soloSpin >= 0);
+    const o = await A.evaluate(async () => {
+      const P = window.__proto, g = P.baboon, m = g.map, N = m.nav, ai = g.ai, D = g.debug, cam = P.G.camera, S = m.safe, C = m.colliders, lim = m.half - 0.5;
+      P.G.renderer.setAnimationLoop(null);
+      await Promise.all([m.loadPiles(), m.loadStatues()]); N.build();
+      const pockets = [];
+      for (let z = -lim; z < lim; z += 0.5) for (let x = -lim; x < lim; x += 0.5) {
+        const y = m.groundAt(x, z, 0.75);
+        if (y < -1 || Math.hypot(x - S.x, z - S.z) < S.r + 1) continue;
+        if (C.some(({ min: a, max: b }) => b.y > y + 0.1 && a.y < y + 0.75 && Math.hypot(x - Math.max(a.x, Math.min(x, b.x)), z - Math.max(a.z, Math.min(z, b.z))) < 0.16)) continue;
+        if (!N.reaches(x, z, 1.4)) pockets.push(`${x} ${z}`);
+      }
+      D.skipWheel(); P.G.scene.attach(cam); D.aiReset();
+      let sd = 7; const R = () => (sd = sd * 16807 % 2147483647) / 2147483647, late = [];
+      for (let i = 0; i < 40; i++) {
+        let x, z, h;
+        do { x = (R() - 0.5) * 2 * lim; z = (R() - 0.5) * 2 * lim; h = N.heightAt(x, z); } while (Number.isNaN(h) || Math.hypot(x - S.x, z - S.z) < S.r + 3);
+        cam.position.set(x, h + 0.8, z); cam.updateMatrixWorld(true);
+        const way = N.search(N.nearest(ai.pos.x, ai.pos.z, 2), N.nearest(x, z)), max = 6 + way.length * 0.6 / 4 * 2;
+        let t = 0;
+        ai.state = 'run'; ai.t = 0; ai.stuck = 0; ai.jump = null;
+        while (t < max && Math.hypot(ai.pos.x - x, ai.pos.z - z) > 1.7) { ai.lostT = 0; ai.seen.copy(cam.position); ai.ballT = ai.whipT = 9; if (ai.state !== 'jump') ai.state = 'run'; D.stepAI(1 / 45); t += 1 / 45; }
+        if (t >= max) { late.push(`at ${ai.pos.toArray().map((v) => v.toFixed(1))} for ${x.toFixed(1)} ${z.toFixed(1)}`); ai.pos.set(x, h, z); }
+      }
+      return { pockets, late };
+    });
+    ok(!o.pockets.length, `${id}: no spot on the ground is out of the monster's reach ${o.pockets.slice(0, 12).join(', ')}`);
+    ok(!o.late.length, `${id}: 40 chases across the map all get there ${o.late.join('; ')}`);
+    await A.close();
+  }
 }
 
 const dead = (p, id) => p.evaluate((d) => window.__proto.bodies.find((x) => x.ape?.id === d)?.ape.dead === true, id);
@@ -1112,6 +1150,7 @@ async function roomsCheck(p, room) {
   if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
+  if (process.env.LAIR_ONLY) { await lairChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
