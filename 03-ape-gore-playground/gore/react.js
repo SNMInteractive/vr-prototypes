@@ -264,7 +264,7 @@ export function createReact(D) {
 
     // ---------- blood on the way, and the end of it ----------
     if (ape.face) ape.face.fear = Math.max(ape.face.fear, 0.4);
-    if (crawl && R.open) {
+    if (crawl && R.open && b.wounds?.length) {
       R.bled += dt;
       b.bleed = Math.max(b.bleed, D.BLEED_TIME * 0.35 * (1 - 0.6 * smooth(R.bled, 10, REACT.bleed)));
       _v.set(0, 0, 0.2).applyAxisAngle(UP, S.yaw).add(S.g); _v.y = S.g.y;

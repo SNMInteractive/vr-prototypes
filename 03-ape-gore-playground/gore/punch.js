@@ -99,13 +99,9 @@ export function createPunch(D) {
     D.send({ k: 'f', d: ape.id, p: tp.name, a: r2(at), v: r2(dir), s: Math.round(k * 100) });
     D.pulse(h, 0.6 + 0.4 * k, 60 + 60 * k);
     if (ape.dead) return;
-<<<<<<< HEAD
-    const n = (PUNCH.hurt[0] + (PUNCH.hurt[1] - PUNCH.hurt[0]) * k) * (PART[tp.kind] ?? 0.5);
+    const n = (PUNCH.hurt[0] + (PUNCH.hurt[1] - PUNCH.hurt[0]) * k) * (PART[tp.kind] ?? 0.5) * power;
     ape.hurt = (ape.hurt ?? 0) + n;
-    D.react.hit(T, tp, H.hole, H.n, { pain: n * 0.55, k: 0.3 + 0.4 * k, soft: true });
-=======
-    ape.hurt = (ape.hurt ?? 0) + (PUNCH.hurt[0] + (PUNCH.hurt[1] - PUNCH.hurt[0]) * k) * (PART[tp.kind] ?? 0.5) * power;
->>>>>>> origin/main
+    D.react.hit(T, tp, H.hole, H.n, { pain: n * 0.55, k: 0.3 + 0.4 * k, soft: power <= 1 });   // (a club leaves an arm lame, a fist does not)
     if (ape.hurt < D.wounds.HURT.bleedOut || !T.pieces.some((p) => p.kind === 'torso')) return;
     D.wounds.kill(T, _v.copy(dir).multiplyScalar(1 + 1.5 * k).setY(0.6).clone());
     D.send({ k: 'k', d: ape.id, p: tp.name, s: 'fist' });

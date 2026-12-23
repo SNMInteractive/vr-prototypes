@@ -698,6 +698,7 @@ export function createFlesh(D) {
     for (const b of D.bodies) {
       if (b.ape !== ape || !b.rag || b.pinned || b.netHeld) continue;
       let any = false;
+      if (b.drive) { const L = b.drive.L; if (L.x.distanceTo(p) < r && v(L).length() > 2.2) { D.react.stop(b); L.kin = false; } }   // (off its hands: it gets going again where it lands)
       for (const L of b.rag.links) if (!L.kin && L.x.distanceTo(p) < r) { L.v.add(v(L)).clampLength(0, 11); any = true; }
       if (any) { b.sleeping = false; if (!b.primary) D.NET.ownBody?.(b); }
     }
