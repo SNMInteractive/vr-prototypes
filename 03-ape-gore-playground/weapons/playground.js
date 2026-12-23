@@ -286,6 +286,9 @@ export function createArmory(G) {
   }
   return {
     root, pads, step, afterNet, onMessage, onGrab, reset, leave, onRelease, handGrip: arms.handGrip, torchHand: arms.torchHand,
+    punch: {   // your fists (gore/punch.js): the others here, through gore/duel.js
+      on: () => active() && !me.dead && !hunt?.on, foes: () => players().filter((nr) => nr !== myNr()), shapes: arms.shapesOf, clear: arms.clear, hit: duel.punch,
+    },
     pose: () => arms.code() + (me.dead ? AW.dead : 0) + (me.safe > 0 ? AW.safe : 0) + (fire.me.on ? AW.burn : 0) + (hunt?.on ? AW.bone : 0),
     debug: { ...arms, fires: fire, W, SND, SPEC, pads, BONE, STAND, become, get hunt() { return hunt; }, get boneT() { return boneT; }, set boneT(t) { boneT = t; } },
   };

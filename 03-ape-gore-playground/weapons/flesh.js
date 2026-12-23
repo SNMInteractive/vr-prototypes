@@ -648,6 +648,7 @@ export function createFlesh(D) {
     const j = (name) => b.ape.joints.find((x) => x.name === name && x.intact), push = dir.clone().multiplyScalar(1.6).setY(1.5);
     const near = (list) => list.map((q) => [q, q.node.getWorldPosition(_v).distanceTo(at)]).sort((x, y) => x[1] - y[1])[0]?.[0];
     if (kind === 'molotov') { D.wounds.kill(b); ignite(b); return; }
+    if (kind === 'fist') { D.wounds.kill(b, push); return; }   // (dying.js bleeds the mouth)
     const gun = kind === 'pistol' || kind === 'shotgun', side = part === 'L' || part === 'R' ? part : null;
     const rest = () => { const r = D.bodies.filter((x) => x.ape === b.ape).find((x) => x.pieces.some((p) => p.kind === 'torso')); if (r && !b.ape.dead) D.wounds.kill(r, push); };
     if (!gun || kind === 'shotgun') {   // cut, or blown apart, where the last hit was

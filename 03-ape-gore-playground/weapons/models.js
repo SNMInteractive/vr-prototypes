@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { NOISE } from '../look/textures.js';
 
-export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov', 'dagger'];   // (their numbers go over the net)
+export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov', 'dagger', 'fist'];   // (their numbers go over the net)
 export const SPEC = {
   // melee: dmg [slow, fast] at speeds [slow, fast] (m/s of the blade), cool: s before the same ape can be hit again,
   // blade: from, to (m up the weapon), edge, tip: how far forward the edge and the point are, sever: m/s that takes a limb
@@ -28,6 +28,7 @@ export const SPEC = {
   molotov: { name: 'MOLOTOV', breaks: 2.2, throw: 1.4, rag: 0.175, push: 0 },
   fruit: { name: 'BONE FRUIT' },
   bone: { name: 'BROKEN BONE', push: 1.1 },   // sticking out of a torn-off part (gore/duel.js): not a thing you pick up by itself
+  fist: { name: 'FIST', push: 1.7 },          // your own (gore/punch.js)
 };
 
 // ---------- models ----------

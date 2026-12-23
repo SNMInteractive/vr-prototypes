@@ -114,10 +114,10 @@ export async function createArenaGame(G) {
   const _eye = new THREE.Vector3();
 
   // a broken bone in your hand went into an ape (gore/duel.js worked out where): it counts like any weapon's hit
-  function stabPlayer(m, at, dir, h) {
+  function stabPlayer(m, at, dir, h, kind = 'bone') {
     if (!clear(G.camera.getWorldPosition(_eye), at)) return;
     mark(h, !!m.s || m.p === 'head');
-    send({ k: 'hit', v: m.v, n: m.v === game.bg ? Math.min(m.n, 70) : m.n, p: m.p, w: KINDS.indexOf('bone'), s: m.s, d: arr(dir), a: arr(at) });
+    send({ k: 'hit', v: m.v, n: m.v === game.bg ? Math.min(m.n, 70) : m.n, p: m.p, w: KINDS.indexOf(kind), s: m.s, d: arr(dir), a: arr(at) });
   }
 
   // ---------- being hit, dying, coming back ----------
@@ -156,7 +156,7 @@ export async function createArenaGame(G) {
     pruneCorpses();
     send({ k: 'died', by, w: KINDS.indexOf(kind ?? ''), p: lostArm ? 'body' : tear, id, a: p, y: yaw, ...(st ? { st: { a: st.a, d: st.d, p: st.p, s: st.s, w: st.w } } : {}) });
     if (isMaster()) score(by, myNr());
-    fall(by, st?.s ? `STABBED YOU ${G.duel.WHERE[st.s]}` : kind === 'molotov' ? 'BURNED YOU TO DEATH' : kind ? `KILLED YOU WITH ${kind === 'axe' ? 'AN' : 'A'} ${SPEC[kind].name}` : 'LEFT YOU TO BLEED OUT');
+    fall(by, st?.s ? `STABBED YOU ${G.duel.WHERE[st.s]}` : kind === 'molotov' ? 'BURNED YOU TO DEATH' : kind === 'fist' ? 'PUNCHED YOU TO DEATH' : kind ? `KILLED YOU WITH ${kind === 'axe' ? 'AN' : 'A'} ${SPEC[kind].name}` : 'LEFT YOU TO BLEED OUT');
   }
   // the part of dying that is the same however it came
   function fall(by, how) {
@@ -580,6 +580,11 @@ export async function createArenaGame(G) {
     canRip: () => !active || hunt.on,
     // stabbing with a bone (gore/duel.js): only in a match, not as Bonegrin, and he is bigger to hit
     stabbing: { hit: stabPlayer, on: () => fighting() && !me.dead && !hunt.on, safe: untouchable, big: (nr) => nr === game.bg },
+    punch: {   // your fists (gore/punch.js): the others in a match, the straw dummies in the lobby
+      on: () => active && game.ph !== 'end' && !me.dead && !hunt.on,
+      foes: () => (area === lobby ? lobby.dummies : foes()), shapes: (who) => who.shapes ?? arms.shapesOf(who), clear,
+      hit: (who, m, at, dir, h) => { if (who.hit) { who.hit(m.n); W.spray(at, dir, 0xc8a452, 8); } else stabPlayer({ v: who, n: m.n, p: m.p, s: 0 }, at, dir, h, 'fist'); },
+    },
     noRespawn: () => active && area !== lobby,   // (the left stick would be a way out of every fight)
     handGrip: arms.handGrip, torchHand: arms.torchHand, pose,
     mats: W.mats,

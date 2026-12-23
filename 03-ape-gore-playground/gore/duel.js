@@ -96,6 +96,9 @@ export function createDuel(G, D) {
     G.playSound('crunch', at, spot ? 1.3 : 0.5, spot ? 0.85 : 1.1);
   }
 
+  // your fist landed on them (gore/punch.js)
+  const punch = (nr, m, at, dir) => D.send({ k: 'p', v: nr, n: m.n, p: m.p, s: 0, w: 'fist', a: arr(at), d: arr(dir) });
+
   // ---------- you are the one stabbed (playground) ----------
   function flash(a) { redOut.visible = true; redOut.material.opacity = Math.max(redOut.material.opacity, a); }
   function takeHit(d, from) {
@@ -130,6 +133,7 @@ export function createDuel(G, D) {
   function how(d) {
     if (!d.w) return d.s ? `STABBED ${WHERE[d.s]}` : 'STABBED TO DEATH';
     if (d.w === 'molotov') return 'BURNED TO DEATH';
+    if (d.w === 'fist') return 'PUNCHED TO DEATH';
     if (!SPEC[d.w].melee) return d.p === 'head' ? 'SHOT IN THE HEAD' : `SHOT WITH A ${SPEC[d.w].name}`;
     return d.p === 'head' ? 'LOST THE HEAD' : d.p === 'body' ? 'CUT IN HALF' : 'LOST AN ARM AND ALL THE BLOOD';
   }
@@ -169,7 +173,7 @@ export function createDuel(G, D) {
 
   function fromNet(d, from) {
     if (d.k === 'p') {
-      fx(V(d.a), V(d.d).normalize(), 0.7, d.s);
+      if (d.w === 'fist') G.punchFx(V(d.a), V(d.d).normalize(), Math.min(1, d.n / 24), d.p === 'head'); else fx(V(d.a), V(d.d).normalize(), 0.7, d.s);
       if (d.v === myNr()) takeHit(d, from);
     } else if (d.k === 'd') {
       if (G.currentMap !== 'playground') return;
@@ -199,6 +203,6 @@ export function createDuel(G, D) {
     hide();
   }
   // (big: who is Bonegrin; onFall: you died. weapons/playground.js fills them in)
-  const api = { me, gone, say, step, fromNet, find, takeHit, corpse, woundIt, fall, vanish, prune, flash, WHERE, HIT, big: () => false, onFall: null };
+  const api = { me, gone, say, step, fromNet, find, takeHit, punch, corpse, woundIt, fall, vanish, prune, flash, WHERE, HIT, big: () => false, onFall: null };
   return api;
 }

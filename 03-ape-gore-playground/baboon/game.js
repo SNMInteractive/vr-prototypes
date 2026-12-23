@@ -231,6 +231,8 @@ export async function createBaboonGame(G) {
       boardT = 0;
     } else if (d.k === 'scd' || d.k === 'scg' || d.k === 'scs') {
       scanner.onMessage(d, from);   // other apes' scanners: dropped, picked up, scanning
+    } else if (d.k === 'fist') {
+      punched(d);
     } else if (d.k === 'bonk') {
       applyBonk(d);
     } else if (d.k === 'ball') {
@@ -327,7 +329,7 @@ export async function createBaboonGame(G) {
 
   // ---------- the baboon on its own: hunts you when you are alone ----------
   const ai = { m: null, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, state: 'idle', t: 0, attack: null, to: new THREE.Vector3(), stuck: 0, side: 1, roarT: 0, breathT: 0, ballT: 8, jump: null, last: new THREE.Vector3(),
-    alert: 0, sees: false, hears: false, losT: 0, los: false, lostT: 0, seen: new THREE.Vector3(), heard: new THREE.Vector3(), arrived: false, lookAt: new THREE.Vector3() };
+    hurtT: 0, alert: 0, sees: false, hears: false, losT: 0, los: false, lostT: 0, seen: new THREE.Vector3(), heard: new THREE.Vector3(), arrived: false, lookAt: new THREE.Vector3() };
   function aiReset() {
     ai.m = ai.m ?? hunt.makeMonster();
     ai.m.root.visible = true;
@@ -381,7 +383,7 @@ export async function createBaboonGame(G) {
   // what it can tell of you this frame (sets ai.sees, ai.hears) and its alert
   const _mePrev = new THREE.Vector3(), _eyeA = new THREE.Vector3();
   let meSpeed = 0, hasMePrev = false;
-  const CHASING = new Set(['run', 'attack', 'throw', 'notice']);
+  const CHASING = new Set(['run', 'attack', 'throw', 'notice', 'hurt']);
   function sense(dt, dx, dz, dist, dy) {
     // how fast you move, from the headset (pushing along and walking round your room both count)
     if (hasMePrev && dt > 0) meSpeed += (Math.min(12, Math.hypot(_me.x - _mePrev.x, _me.z - _mePrev.z) / dt) - meSpeed) * Math.min(1, dt * 4);
@@ -529,6 +531,7 @@ export async function createBaboonGame(G) {
     const dx = _me.x - ai.pos.x, dz = _me.z - ai.pos.z, dist = Math.hypot(dx, dz), dy = _me.y - ai.pos.y;
     const inSafe = map.inSafe(_me.x, _me.z);
     ai.ballT -= dt;
+    ai.hurtT -= dt;
     if (ai.state === 'jump') { stepJump(dt); return; }
     sense(dt, dx, dz, dist, dy);
     const sensed = ai.sees || ai.hears;
@@ -614,6 +617,13 @@ export async function createBaboonGame(G) {
       ai.attack.t = Math.min(1, ai.attack.t + dt / 0.7);
       if (!ai.thrown && ai.attack.t >= 0.6) { ai.thrown = true; aiThrow(); }
       if (ai.attack.t >= 1) { ai.state = 'run'; ai.t = 0; }
+    } else if (ai.state === 'hurt') {   // punched: knocked back a step, rearing up, still facing you; then at you again
+      const yaw = ai.yaw;
+      aiMove(_v2.set(0, 0, 0), 0, dt);
+      ai.yaw = yaw;
+      aiTurn(_me.x, _me.z, dt, 6, 3);
+      if (myDead || inSafe) aiGiveUp();
+      else if (ai.t >= FIST.stagger) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; ai.stuck = 0; ai.seen.copy(_me); }
     } else if (ai.state === 'feast') {
       aiMove(_v2.set(0, 0, 0), 0, dt);
       ai.breathT -= dt;
@@ -628,7 +638,7 @@ export async function createBaboonGame(G) {
     // looking: at you, at where the noise was, or round about (searching); wandering: straight ahead
     let st = ai.state, look = _me;
     if (st === 'throw') st = 'attack';
-    else if (st === 'notice') st = 'roar';
+    else if (st === 'notice' || st === 'hurt') st = 'roar';
     else if (st === 'look' || st === 'search') {
       const still = ai.arrived || (st === 'look' && ai.t < 0.7);
       st = still ? 'idle' : 'walk';
@@ -640,7 +650,7 @@ export async function createBaboonGame(G) {
     else if (st === 'run' && ai.lostT > 0.4) look = ai.seen;
     const J = ai.state === 'jump' ? ai.jump : null;
     const jump = J && { phase: J.phase, k: J.phase === 'air' ? J.t : J.phase === 'pre' ? Math.min(1, J.pt / JUMP_PRE) : J.first ? 0 : Math.min(1, J.pt / JUMP_LAND), first: J.first };
-    ai.m.pose({ mode: 'ai', state: st, look, attack: ai.attack, roar: ai.state === 'notice' ? Math.min(1, ai.t / AI.roarTime) : 0, jump }, dt);
+    ai.m.pose({ mode: 'ai', state: st, look, attack: ai.attack, roar: ai.state === 'notice' ? Math.min(1, ai.t / AI.roarTime) : ai.state === 'hurt' ? Math.min(1, ai.t / FIST.stagger) : 0, jump }, dt);
     if (ai.state !== 'idle') hunt.drip(ai.m, dt);
   }
   // a leap onto higher ground: a high arc to the spot, no walls on the way. It crouches first (JUMP_PRE s),
@@ -689,6 +699,61 @@ export async function createBaboonGame(G) {
     hunt.makeCorpse(200000 + (aiKillN++ % 1000), _me, toMe, G.myColor, tear);
     die(null);
   }
+
+  // ---------- fists (gore/punch.js) ----------
+  // Nobody dies of a punch here (only Bonegrin kills on this map). A hard one makes him stagger: the computer one
+  // is knocked back and loses the swipe he was making, a player can't push off for a moment. Then he shakes them
+  // off for a few seconds, so he can't be held there for good. Apes only shove each other, and not out of the safe
+  // zone. Message: fist { v: who, a: where, d: which way, s: how hard (0..100), p: part }.
+  const FIST = { hard: 0.35, stagger: 0.7, again: 3.5, back: 3.2, shove: 1.6, stun: 0.35 };
+  const shapes = ['head', 'body'].map((part) => ({ part, a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0 }));
+  let stunnedAt = -99;
+  function punchShapes(who) {
+    const [hd, bd] = shapes, big = who === 'ai' || (game.ph === 'round' && who === game.pick);
+    if (who === 'ai') {
+      ai.m.eyeWorld(hd.a);
+      _v3.set(Math.sin(ai.yaw), 0, Math.cos(ai.yaw));
+      hd.a.addScaledVector(_v3, -0.12);
+      bd.a.copy(hd.a).addScaledVector(_v3, -0.2).setY(hd.a.y - 0.25);
+      bd.b.copy(ai.pos).addScaledVector(_v3, -0.1).setY(ai.pos.y + 0.45);
+    } else {
+      const p = G.NET.remote?.(who);
+      if (!p?.group.visible) return [];
+      hd.a.copy(p.head.position).add(p.group.position);
+      bd.a.copy(hd.a).setY(hd.a.y - (big ? 0.35 : 0.19));
+      bd.b.copy(hd.a).setY(hd.a.y - (big ? 0.9 : 0.56));
+    }
+    hd.b.copy(hd.a).setY(hd.a.y - 0.01);
+    hd.r = big ? 0.24 : 0.125; bd.r = big ? 0.36 : 0.15;
+    return shapes;
+  }
+  function punchHit(who, m, at, dir) {
+    if (who !== 'ai') { G.NET.sendGame?.({ k: 'fist', v: who, a: [r2(at.x), r2(at.y), r2(at.z)], d: [r2(dir.x), r2(dir.y), r2(dir.z)], s: Math.round(m.k * 100), p: m.p }); return; }
+    ai.alert = 1;                                             // he knows where you are now
+    ai.seen.copy(G.camera.getWorldPosition(_me));
+    if (m.k < FIST.hard || ai.hurtT > 0 || ai.state === 'jump') return;
+    ai.hurtT = FIST.again;
+    ai.state = 'hurt'; ai.t = 0; ai.attack = null;
+    ai.vel.set(dir.x, 0, dir.z);
+    if (ai.vel.lengthSq() > 1e-6) ai.vel.setLength(FIST.back * (0.5 + 0.5 * m.k));
+    aiVoice('grunt', 1.6, 0.8, 4);
+  }
+  function punched(d) {   // somebody's fist: everyone sees and hears it, the one it hit is shoved
+    const k = THREE.MathUtils.clamp(d.s / 100, 0, 1), dir = new THREE.Vector3().fromArray(d.d);
+    G.punchFx(_v3.fromArray(d.a), dir, k, d.p === 'head');
+    if (d.v !== myNr() || myDead || G.HOOKS.carried) return;
+    G.camera.getWorldPosition(_me);
+    for (const h of G.hands) G.pulse(h, 0.4 + 0.6 * k, 100);
+    if (!hunt.on && map.inSafe(_me.x, _me.z)) return;
+    G.velocity.addScaledVector(dir, FIST.shove * (0.4 + 0.6 * k) * (hunt.on ? 0.6 : 1));
+    const now = performance.now() / 1000;
+    if (hunt.on && k >= FIST.hard && now - stunnedAt > FIST.again) { stunnedAt = now; G.HOOKS.stun = FIST.stun; redOut.visible = true; redOut.material.opacity = 0.3; deadT = 1.7; }
+  }
+  const punch = {
+    on: () => active && !hunt.on && !myDead,
+    foes: () => (game.ph === 'solo' ? (ai.m?.root.visible ? ['ai'] : []) : (roster()?.players ?? []).filter((nr) => nr !== myNr() && !(game.ph === 'round' && game.dead.has(nr)))),
+    shapes: punchShapes, clear: clearLine, hit: punchHit,
+  };
 
   // ---------- the baseball ----------
   // Shady: the baboon can throw a ball at a player; it knocks them down (they drop and can't move for half a
@@ -972,7 +1037,7 @@ export async function createBaboonGame(G) {
     scanner.afterNet(dt);   // other apes' scanners in their hands as they are this frame
   }
   return {
-    map, enter, leave, step, afterNet, onMessage, onGrab, onRelease, scanner, handGrip: scanner.handGrip, torchHand: scanner.torchHand,
+    map, enter, leave, step, afterNet, onMessage, onGrab, onRelease, punch, scanner, handGrip: scanner.handGrip, torchHand: scanner.torchHand,
     canRip: () => !active || (hunt.on && game.ph === 'round'),
     get game() { return game; }, get iAmBaboon() { return hunt.on; }, get ai() { return ai; }, get dead() { return myDead; }, get deaths() { return deaths; },
     debug: {
