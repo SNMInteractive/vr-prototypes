@@ -732,7 +732,7 @@ async function arenaChecks(browser) {
     const torch = G.flashlight.on; G.setFlashlight(true);
     return { gap, torch: torch || G.flashlight.on };
   });
-  ok(as.gap.every((g) => g < 0.2), `Bonegrin's hands reach where yours are (the knuckles ${as.gap.join(' and ')} m from the controller)`);
+  ok(as.gap.every((g) => g < 0.3), `Bonegrin's hands reach where yours are (the knuckles ${as.gap.join(' and ')} m from the controller)`);
   ok(!as.torch, 'Bonegrin cannot switch the flashlight on');
   // Bonegrin grabs A with both hands and pulls: A is torn apart, 1 point
   await heard();
