@@ -15,6 +15,7 @@
 // FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
 // nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
 // WALL_ONLY=1: pushing off walls and running along them.
+// FIRES_ONLY=1: only the Arena map's own fires, that they burn (IWER too).
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
 // FEEL_ONLY=1: only the gore's sounds (all made, no hiss) and what the hands feel while tearing, plucking and squeezing.
@@ -923,6 +924,23 @@ async function arenaChecks(browser) {
   const isBone = await until(B, () => X.d.hunt.on && X.d.me.hp > 300 && window.__proto.playerBody.scale.x > 1.5, 5000);
   const seesBone = await until(A, (n) => X.d.game.bg === n && X.d.hunt.remoteMonsters.has(n), 6000, nB);
   ok(ate.got === 'fruit' && ate.before === -1 && isBone && seesBone, 'B picks the fruit up, eats it and is Bonegrin; A sees the monster');
+  // his hands are where yours are, out as far as you reach, and there is no flashlight in them
+  const as = await B.evaluate(async () => {
+    const G = window.__net.G, e = X.V([0, 0, 0]), f = X.V([0, 0, 0]), gap = [];
+    const d = X.V([0, 0, -1]).applyQuaternion(G.camera.getWorldQuaternion(G.camera.quaternion.clone())).setY(0).normalize();
+    let M = null; G.scene.traverse((o) => { if (!M && o.isSkinnedMesh && o.skeleton.bones.some((b) => b.name === 'L_Forearm')) { let v = true; for (let a = o; a && a !== G.scene; a = a.parent) v &&= a.visible; if (v) M = o; } });
+    for (const far of [0.35, 0.65]) {
+      G.camera.getWorldPosition(e);
+      await X.hand('right', [e.x + d.x * far - d.z * 0.2, e.y - 0.1, e.z + d.z * far + d.x * 0.2], d.toArray());
+      await X.frames(20);
+      gap.push(+M.skeleton.bones.find((b) => b.name === 'R_Mid1').getWorldPosition(f).distanceTo(G.hands.find((h) => h.handedness === 'right').grip.getWorldPosition(e)).toFixed(2));
+    }
+    await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0);
+    const torch = G.flashlight.on; G.setFlashlight(true);
+    return { gap, torch: torch || G.flashlight.on };
+  });
+  ok(as.gap.every((g) => g < 0.3), `Bonegrin's hands reach where yours are (the knuckles ${as.gap.join(' and ')} m from the controller)`);
+  ok(!as.torch, 'Bonegrin cannot switch the flashlight on');
   // Bonegrin grabs A with both hands and pulls: A is torn apart, 1 point
   await heard();
   await A.evaluate((s) => X.head(s[0], 0, s[1], [s[2], s[3]]), spot);
@@ -1330,6 +1348,32 @@ async function lobbyChecks(browser) {
   leave(A); await A.close();
 }
 
+// the fires that belong to a map (arena/pit.js: the bowls) burn whoever puts a hand or himself in them
+async function mapFireChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the map fire checks are skipped)'); return; }
+  const A = await openClient(browser, 'A', '?map=arena&solo=1', fs.readFileSync(process.env.IWER_JS, 'utf8'));
+  const until = (fn, ms = 8000) => A.waitForFunction(fn, null, { timeout: ms }).then(() => true, () => false);
+  await until(() => window.__proto.arena && window.__net.net.map === 'arena' && window.__net.net.joined, 120000);
+  await enterVR(A);
+  await until(() => X.d.game.ph === 'vote' && (X.d.game.votes = { [window.__net.net.myNr]: 0 }, X.d.game.t = 0, true), 30000);   // (the vote and its end at once: no coin toss between)
+  await until(() => X.d.game.ph === 'match' && X.d.area === X.d.maps[0], 20000);
+  const at = (hand) => A.evaluate(async (hand) => {   // beside the first bowl, a hand over it or well away from it
+    const f = X.d.area.fires[0];
+    X.d.me.safeT = 0; X.d.me.hp = 100;
+    await X.hand('left', [f.x + 1.1, f.y + 0.3, f.z + 0.3]);
+    await X.head(f.x + 0.75, f.y - 1, f.z, [-1, 0]);
+    await X.hand('right', hand ? [f.x + 0.1, f.y + 0.35, f.z] : [f.x + 0.75, f.y + 0.3, f.z - 0.5]);
+    const hp = X.d.me.hp; await new Promise((r) => setTimeout(r, 1500));
+    return Math.round(hp - X.d.me.hp);
+  }, hand);
+  const fires = await A.evaluate(() => X.d.area.fires.length), near = await at(false), inIt = await at(true);
+  ok(fires >= 4 && near <= 0 && inIt >= 10, `a hand in a fire bowl burns (${inIt} health in 1.5 s), beside it nothing happens (${near})`);
+  await A.evaluate(async () => { const f = X.d.area.fires[0]; X.d.me.hp = 9; await X.hand('right', [f.x, f.y + 0.3, f.z]); });
+  const dead = await until(() => X.d.me.dead, 4000), sc = await A.evaluate(() => X.d.game.sc);
+  ok(dead && Object.values(sc).every((v) => v[0] <= 0), `it can kill you, and nobody gets the point (${JSON.stringify(sc)})`);
+  leave(A); await A.close();
+}
+
 // two map changes while the first room is still answering: you end up in the second map's room
 // walls never hold you: a push off one while you fly along it leaves you at the speed you pushed with, whatever
 // the wall run (move/wallrun.js) does; and a run still works with nothing but your hands
@@ -1398,6 +1442,7 @@ async function roomsCheck(p, room) {
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
+  if (process.env.FIRES_ONLY) { await mapFireChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
   if (process.env.FEEL_ONLY) { await feelChecks(browser); await browser.close(); return; }
   if (process.env.RIPS_ONLY) { await ripChecks(browser); await browser.close(); return; }
@@ -1805,6 +1850,7 @@ async function roomsCheck(p, room) {
   await moreChecks(browser);
   await monsterChecks(browser);
   await arenaChecks(browser);
+  await mapFireChecks(browser);
   await rouletteChecks(browser);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
