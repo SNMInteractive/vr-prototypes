@@ -135,7 +135,7 @@ export async function createArenaGame(G) {
   }
   function weaponHit(v, from, dmg, part, kind, dir, d) {
     me.last = { a: d.a, d: arr(dir), w: kind };
-    if (kind === 'bone') { G.playSound('crunch', _v.fromArray(d.a), d.s ? 1.3 : 0.6, d.s ? 0.85 : 1.1); me.stab = { a: d.a, d: d.d, p: d.p, s: d.s }; }
+    if (kind === 'bone') { G.playSound('bonestab', _v.fromArray(d.a), d.s ? 1.2 : 0.9, d.s ? 0.85 : 1); me.stab = { a: d.a, d: d.d, p: d.p, s: d.s }; }
     takeHit(v, from, dmg, part, kind, dir);
   }
   // you stand in a fire, or are still burning from one

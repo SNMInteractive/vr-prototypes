@@ -75,9 +75,12 @@ import { createGuts } from './gore/guts.js';
 import { createWounds } from './gore/wounds.js';
 import { createDuel } from './gore/duel.js';
 import { createPunch } from './gore/punch.js';
+import { createGoreSounds, LAYERS } from './gore/sounds.js';
+import { createFeel } from './gore/feel.js';
 import { createCutting } from './gore/cut.js';
 import { createTunnels } from './gore/tunnels.js';
 import { createHoles, holeMaterial } from './gore/holes.js';
+import { createMarks } from './look/marks.js';
 import { createFlesh } from './weapons/flesh.js';
 import { buildFruitStand } from './weapons/playground.js';
 import { RACKS, buildRack } from './weapons/racks.js';
@@ -604,7 +607,7 @@ const hands = [0, 1].map((i) => {
   grip.add(apeHand.group);
   const hand = { i, grip, ctrl, apeHand, mesh: apeHand.palm, pointing: true, source: null, handedness: null, anchor: null, normal: null,
                  held: null, offset: new THREE.Matrix4(), pos: new THREE.Vector3(), prevPos: new THREE.Vector3(),
-                 prevQuat: new THREE.Quaternion(), vel: new THREE.Vector3(), ang: new THREE.Vector3(), velHist: [], tensionT: 0 };
+                 prevQuat: new THREE.Quaternion(), vel: new THREE.Vector3(), ang: new THREE.Vector3(), velHist: [] };
   ctrl.addEventListener('connected', (e) => {
     hand.source = e.data; hand.handedness = e.data.handedness;
     // rebuild the hand so the thumb is on the correct side
@@ -620,10 +623,7 @@ const hands = [0, 1].map((i) => {
   return hand;
 });
 
-function pulse(hand, strength, ms) {
-  const act = hand?.source?.gamepad?.hapticActuators?.[0];
-  if (act?.pulse) act.pulse(strength, ms);
-}
+const feel = createFeel(), pulse = feel.pulse;   // everything a hand feels goes through here (gore/feel.js)
 
 // Buttons: left stick click = back to spawn, right A = flashlight, right B = next tuning preset
 // (Y and X are polled with the tuning input)
@@ -1792,6 +1792,7 @@ function strandDrip(st, dt) {
   st.drip = rnd(0.25, 0.9) * (1 + st.life * 0.2);
   emitBlood(st.pts[Math.random() < 0.5 ? st.cut : st.cut + 1], _sv.set(0, -1, 0), 1, 0.1, 0.05);
 }
+const STRAND_PITCH = { nerve: 1.5, vessel: 1.05, tendon: 0.8, flesh: 0.9, gut: 0.8 };   // thin ones snap higher
 function stepStrands(dt) {
   const g = P.gravity * dt * dt, damp = Math.pow(0.12, dt);
   for (let i = strands.length - 1; i >= 0; i--) {
@@ -1814,7 +1815,8 @@ function stepStrands(dt) {
         const K = STRAND_KINDS[st.kind];
         emitBlood(at, _sd, K.spurt * 0.5, st.kind === 'vessel' ? 2.2 : 1.2, 0.6);
         emitBlood(pts[st.cut + 1], _sd.negate(), K.spurt * 0.5, st.kind === 'vessel' ? 2.2 : 1.2, 0.6);
-        playSound('squish', at, st.kind === 'gut' || st.kind === 'spine' ? 0.6 : 0.35, 1.1 + Math.random() * 0.5);
+        if (st.kind === 'spine') playSound('snap', at, 0.5, 1.3); else playSound(st.kind === 'gut' ? 'squish' : 'strand', at, st.kind === 'gut' ? 0.6 : 0.4, STRAND_PITCH[st.kind] ?? 1);
+        for (const h of hands) if (h.held && (h.held.pieces?.some((p) => p.node === st.na || p.node === st.nb) || h.held.obj === st.nb)) feel.play(h, 'thread', st.kind === 'nerve' ? 0.2 : 0.7);   // you feel it part
         st.rest *= 1.05;   // the halves spring back a little
       }
     }
@@ -2006,8 +2008,9 @@ function grab(h) {
   }
   if (other) other.held = null;   // take it from the other hand
   attachHand(best, h);
-  pulse(h, 0.3, 30);
-  playSound('squish', h.pos, 0.6);
+  feel.play(h, 'grab', 0.4);
+  playSound('grab', h.pos, 0.6);
+  if (best.wounds?.length) playSound('squish', h.pos, 0.35, 0.9);   // (it is wet by now)
 }
 
 function release(h, teleporting = false) {
@@ -2059,7 +2062,7 @@ function launchIfBuried(b) {
   if (b.rag) for (const L of b.rag.links) { L.v.add(_lp); L.w.add(spin()); }
   else { b.vel.add(_lp); b.ang.add(spin()); }
   b.sleeping = false;
-  playSound('splat', b.obj.position, 0.6, 0.8);
+  playSound('suck', b.obj.position, 0.6, 0.8);
   return speed;
 }
 // A held dummy (or part) is kept on top of the ground: push your hand into the floor and the part stays on
@@ -2085,7 +2088,7 @@ function rip(b, hA, hB) {
     if (o.userData.stained) o.material = o.userData.stained;   // blood soaks the fur by the cut
     if (o.userData.showOnRip) o.visible = true;                // torn skin lip around the cut face
   });   // blood soaks the fur by the cut
-  playSound('rip', b.obj.position, 1);
+  playSound('halved', b.obj.position, 1);
   let sideA = 1;
   if (hA) { _v.copy(hA.pos); b.obj.worldToLocal(_v); sideA = _v.x >= 0 ? 1 : -1; }
   for (const h of hands) if (h.held === b) h.held = null;
@@ -2102,7 +2105,7 @@ function rip(b, hA, hB) {
   if (hA && hB) {
     attachHand(halfBodies[sideA], hA);
     attachHand(halfBodies[-sideA], hB);
-    pulse(hA, 1, 120); pulse(hB, 1, 120);
+    feel.play(hA, 'halved'); feel.play(hB, 'halved');
   } else {
     // no hands (desktop click): fling the halves apart
     for (const s of [-1, 1]) {
@@ -2197,7 +2200,11 @@ function stepBody(b, dt) {
     const vn = b.vel.dot(_cn);
     if (vn < -1 && clock.elapsedTime - (b.lastSound ?? -1) > 0.15) {   // thud/splat on hard landings
       b.lastSound = clock.elapsedTime;
-      playSound('splat', _cp, Math.min(1, -vn / 4) * (b.kind === 'gib' ? 0.4 : 1), b.kind === 'gib' ? 1.4 : 0.8);
+      const loud = Math.min(1, -vn / 4);
+      if (b.kind === 'gib') playSound('bit', _cp, loud * 0.45);
+      else if (b.kind === 'organ') playSound('plop', _cp, Math.min(1.1, 0.3 + loud), ORGAN_PITCH[b.organ?.kind?.replace(/_[lr]$/, '')] ?? 1);
+      else playSound('splat', _cp, loud, 0.9);
+      if (b.primary) feel.play(b.primary, 'bump', loud);
       if (b.kind === 'organ') { b.hit = -vn; emitBlood(_cp, _cn, 6 - 4 * Math.max(vn, -4), 0.8, 1.2); }   // it slaps down wet (gore/organs.js flattens it)
     }
     if (b.kind === 'gib' && vn < -0.4) gibbing.hit(b, _cp.addScaledVector(_cn, deepest), _cn, -vn);
@@ -2318,6 +2325,7 @@ function stepBleeding(b, dt) {
   }
 }
 
+const ORGAN_PITCH = { eye: 1.9, heart: 1.2, lung: 0.95, liver: 0.8, kidney: 1.4, spleen: 1.3, bladder: 1.3, gallbladder: 1.6, stomach: 0.9, brain: 0.95 };   // the bigger, the deeper it lands (plop)
 function checkRips(dt = 0.0139) {
   for (const b of bodies.slice()) {
     if (b.rag) for (const J of b.rag.joints) J.pull = 0;
@@ -2336,12 +2344,11 @@ function checkRips(dt = 0.0139) {
       else if (!ripApe(b, b.primary, b.secondary, b.primary.piece, b.secondary.piece)) b.ripStart = Infinity;
       continue;
     }
-    // rising haptic tension as you pull
+    // it strains in your hands as you pull: skin trembling, then threads running through your fingers
     if (pull > 0.02) {
       const k = pull / RIP_PULL;
       if (!half && b.rag && k > b.popAt) { b.popAt = k + 0.11 + 0.09 * Math.random(); fibrePops(b, k); }
-      b.primary.tensionT -= 1;
-      if (b.primary.tensionT <= 0) { pulse(b.primary, 0.2 + 0.6 * k, 20); pulse(b.secondary, 0.2 + 0.6 * k, 20); b.primary.tensionT = 3; }
+      if (!half) for (const h of [b.primary, b.secondary]) feel.rub(h, 'skin', 0.15 + 0.75 * k, k > 0.45 ? v : 0);
     }
   }
 }
@@ -2355,7 +2362,7 @@ function fibrePops(b, k) {
   j.b.node.localToWorld(_v.copy(cap.origin).sub(j.b.kit.center));
   emitBlood(_v, _v2.set(rnd(-0.5, 0.5), 0.2, rnd(-0.5, 0.5)).normalize(), 5 + 12 * k, 0.9 + 0.5 * (b.pullV ?? 0), 1.2);
   playSound('tearstep', _v, 0.35 + 0.35 * k, 1.15 - 0.25 * k + 0.1 * Math.random());
-  pulse(b.primary, 0.5 + 0.4 * k, 30); pulse(b.secondary, 0.5 + 0.4 * k, 30);
+  feel.play(b.primary, 'stitch', k); feel.play(b.secondary, 'stitch', k);
 }
 
 // The body stretches before it tears (Shady, Dec 11 and Dec 12: "the body should stretch in the direction
@@ -2401,7 +2408,7 @@ function stretchJoint(b, pull, half = false) {
     most = Math.max(most, slack);
   }
   b.stretchT = (b.stretchT ?? 0) - 1;
-  if (b.stretchT <= 0 && most > 0.01) { b.stretchT = 14; playSound('stretch', pA.node.getWorldPosition(_v), 0.35 + most * 4, 0.8 + most * 3); }
+  if (b.stretchT <= 0 && most > 0.01) { b.stretchT = 24; playSound('stretch', pA.node.getWorldPosition(_v), 0.35 + most * 4, 0.8 + most * 3); }
 }
 
 // The picture of the stretch (each frame before drawing; unstretch puts the parts back first thing next
@@ -3478,7 +3485,10 @@ function stepRagdoll(b, dt) {
   }
   if (impact < -1 && clock.elapsedTime - (b.lastSound ?? -1) > 0.15) {   // thud on hard landings
     b.lastSound = clock.elapsedTime;
-    playSound('splat', _cp, Math.min(1, -impact / 4), 0.8);
+    const loud = Math.min(1, -impact / 4);
+    playSound('splat', _cp, loud, b.pieces.length > 3 ? 0.8 : 1.15);   // (an arm lands lighter than a body)
+    if (b.primary) feel.play(b.primary, 'bump', loud);
+    if (b.secondary) feel.play(b.secondary, 'bump', loud * 0.6);
   }
   // fall asleep once everything has been lying still for a moment
   // (a corner lying on the floor loses touch with it for a frame now and then: that doesn't count as flying)
@@ -3937,11 +3947,11 @@ function ripApe(b, hA, hB, pA, pB, opts = {}) {
     if (w) w.spurt = bodyOf(p)?.pieces.some((q) => q.kind === 'torso') ? (cut ? 1.5 : 1) : 0.3;
   }
   const big = torn.some((j) => j.kind === 'mid');
-  if (!opts.quiet && cut) { playSound('stab', b.obj.position, 1.3, big ? 0.7 : 0.85); playSound('crunch', b.obj.position, big ? 1.1 : 0.7, big ? 0.8 : 1.1); } else if (!opts.quiet) playSound('rip', b.obj.position, big ? 1 : 0.8, big ? 1 : 1.15);
+  if (!opts.quiet) { const at = torn[0].b.node.getWorldPosition(_v); if (cut) playSound('chopped', at, 1.1, big ? 0.8 : 1); else playSound(big ? 'halved' : torn.some((j) => j.kind === 'neck') ? 'headoff' : 'limboff', at, 1, torn.every((j) => j.kind === 'wrist') ? 1.2 : 1); }
   if (hA && hB) {
     hA.piece = pA; attachHand(bodyOf(pA), hA);
     hB.piece = pB; attachHand(bodyOf(pB), hB);
-    pulse(hA, 1, big ? 120 : 80); pulse(hB, 1, big ? 120 : 80);
+    for (const h of [hA, hB]) feel.play(h, big ? 'halved' : 'limboff');
   } else if (!opts.remote && !cut) {
     // desktop click: the torn-off part flies away from the rest
     const keep = bodyOf(pB);
@@ -4104,13 +4114,14 @@ function stabFx(T, tp, hole, n, strength) {
   // (Shady, Dec 22: "more impactful") a hard one splashes back over the hand that did it, and you hear bone
   emitBlood(_stabH, _stabN, 18 + 30 * strength, 1.3 + 1.7 * strength, 0.6 + 0.5 * strength);
   playSound('stab', _stabH, 0.8 + 0.6 * strength, 0.95 - 0.15 * strength + Math.random() * 0.12);
-  if (strength > 0.35) playSound('crunch', _stabH, 0.35 + 0.5 * strength, 1.1 + Math.random() * 0.15);
+  if (strength > 0.35) playSound('crunch', _stabH, 0.35 + 0.5 * strength, 1.1, 0.03);   // (a moment later: the skin, then the bone)
 }
 function unstabFx(tp, hole, n, torn) {   // it comes out: a spurt from the hole
   tp.node.localToWorld(_stabH.copy(hole));
   _stabN.copy(n).transformDirection(tp.node.matrixWorld);
   emitBlood(_stabH, _stabN, torn ? 44 : 28, torn ? 2.8 : 2.2, torn ? 0.7 : 0.4);
-  playSound('squish', _stabH, torn ? 0.9 : 0.7, torn ? 0.7 : 0.85);
+  playSound('suck', _stabH, torn ? 1 : 0.8, torn ? 0.8 : 1);
+  if (torn) playSound('tearstep', _stabH, 0.9, 0.8, 0.05);
 }
 function startStab(W, p, bl, hit, speed, axis) {
   const { T, tp } = hit;
@@ -4128,7 +4139,7 @@ function startStab(W, p, bl, hit, speed, axis) {
   wounds.bloody(bl);
   wounds.stabbed(T, tp, hole, n, strength, axis);
   const h = W.primary;
-  if (h) pulse(h, 0.75 + 0.25 * strength, 80 + 70 * strength);
+  if (h) feel.play(h, strength > 0.35 ? 'stabbone' : 'stab', strength);
   bladeWorld(p, bl, _stabT, _stabA);
   const S = { W, p, bl, T, tp, hole, n, s: Math.max(0, _stabA.dot(_stabD.subVectors(_stabT, hit.point))), pin: null, lastPin: null };
   if (h) stabs.push(S);
@@ -4162,7 +4173,7 @@ function endStab(i, how) {
   if (how === 'out' || how === 'torn') {
     unstabFx(S.tp, S.hole, S.n, how === 'torn');
     NET.onStab?.({ k: 'o', d: S.T.ape.id, p: S.tp.name, h: mm(S.hole), n: mm(S.n), torn: how === 'torn' ? 1 : 0 });
-    if (S.W.primary) pulse(S.W.primary, how === 'torn' ? 0.8 : 0.5, 50);
+    if (S.W.primary) feel.play(S.W.primary, 'suck', how === 'torn' ? 1 : 0.4);
     if (how === 'torn') wounds.stabbed(S.T, S.tp, S.hole, S.n, 0.6, null);   // yanked out sideways it does as much as going in
     S.W.stabCool = stabs.time + STAB.cool;
   }
@@ -4201,7 +4212,9 @@ function stepStabs(dt) {
     const was = S.s;
     S.s = Math.min(S.bl.len + 0.01, Math.max(0, depth, Math.min(S.s, depth + STAB.stick)));
     S.pin ??= { L: null, r: new THREE.Vector3(), at: new THREE.Vector3(), vel: new THREE.Vector3(), fmax: STAB.fmax };
-    if (Math.abs(S.s - was) > 0.004 && W.primary && stabs.time - (S.buzzT ?? -1) > 0.06) { S.buzzT = stabs.time; pulse(W.primary, 0.2, 15); }
+    if (Math.abs(S.s - was) > 1e-4) feel.rub(W.primary, 'flesh', 0.55, (S.s - was) / dt);   // the meat drags along it
+    S.slid = (S.slid ?? 0) + Math.abs(S.s - was);
+    if (S.slid > 0.035) { S.slid = 0; playSound('squish', _stabH, 0.4, 0.95); }
     if (Math.random() < dt * 3) emitBlood(_stabH, _stabN.set(0, -1, 0), 1, 0.15, 0.1);   // drips off the bone
     _stabP.copy(_stabT).addScaledVector(_stabA, -S.s);   // where the hole should be: on the bone, S.s back from its tip
     if (S.lastPin) S.pin.vel.subVectors(_stabP, S.lastPin).divideScalar(dt); else S.pin.vel.set(0, 0, 0);
@@ -4284,12 +4297,12 @@ const tunnels = createTunnels({ batches, woundMat: M.wound, bodyOfPiece });   //
 const findPiece = (id, name) => { for (const b of bodies) if (b.ape?.id === id) { const p = b.pieces?.find((q) => q.name === name); if (p) return p; } return null; };
 const sendGore = (msg) => NET.onGore?.(msg);
 const goreNow = () => stabs.time;
-const tearing = createTearing({ scene, M, spatter, ragFromNodes, emitBlood, playSound, pulse, spawnGib, bodyOfPiece, openFace, ripApe, BLOOD_STAIN, goreDetail, batches, forget: (o) => GORE_DETAIL.delete(o), send: sendGore });
+const tearing = createTearing({ scene, M, spatter, ragFromNodes, emitBlood, playSound, feel, pulse, spawnGib, bodyOfPiece, openFace, ripApe, BLOOD_STAIN, goreDetail, batches, forget: (o) => GORE_DETAIL.delete(o), send: sendGore });
 const guts = createGuts({ scene, emitBlood, playSound, pointInCollider, gravity: () => P.gravity, inPlay, goreDetail, forget: (o) => GORE_DETAIL.delete(o) });
-const organs = createOrgans({ scene, bodies, tunnels, batches, indexTip, canRip: () => HOOKS.canRip(), flesh: () => flesh, startRock: (...a) => wounds.startRock(...a), makeBody, removeBody, attachHand, addStrand, spreadPoints, emitBlood, playSound, pulse, bodyOfPiece, findPiece, organWet, now: goreNow, send: sendGore,
+const organs = createOrgans({ scene, bodies, tunnels, batches, indexTip, canRip: () => HOOKS.canRip(), flesh: () => flesh, startRock: (...a) => wounds.startRock(...a), makeBody, removeBody, attachHand, addStrand, spreadPoints, emitBlood, playSound, feel, pulse, bodyOfPiece, findPiece, organWet, now: goreNow, send: sendGore,
   closed: (p) => { const T = tearing.tears.find((x) => x.pieces.includes(p)); return T ? T.yt - T.yb < 0.25 : !p.organsShown; } });
 organs.prepare((APE_KIT?.pieces.find((p) => p.name === 'torso_L').organs ?? []).filter((o) => o.organ === 'heart').map((o) => o.geo));
-const wounds = createWounds({ bodies, kit: () => APE_KIT, NET, emitBlood, playSound, pulse, spawnGib, addDecal, stabWound, ragFromNodes, bodyOfPiece, findPiece, bladeWorld, guts, now: goreNow, send: sendGore, mm, BLEED_TIME, gravity: () => P.gravity });
+const wounds = createWounds({ bodies, kit: () => APE_KIT, NET, emitBlood, playSound, feel, pulse, spawnGib, addDecal, stabWound, ragFromNodes, bodyOfPiece, findPiece, bladeWorld, guts, now: goreNow, send: sendGore, mm, BLEED_TIME, gravity: () => P.gravity });
 
 const holes = createHoles({ mat: HOLE_MAT, spatter, skins, emitBlood, flesh: () => flesh });   // bullet holes, also in living players (gore/holes.js)
 
@@ -4303,6 +4316,7 @@ const prints = createPrints({ blood, hit: pointInCollider,
   },
   others() { _inSight.length = 0; for (const p of NET.apes?.() ?? []) if (p.ape && p.group.visible && p.hands && !p.look.hidden && !p.look.ghost) _inSight.push(p); return _inSight; },
   soaked: (h) => { const b = h.held; return !b ? 0 : b.kind === 'gib' || b.kind === 'organ' ? 1 : b.wounds?.length && b.bleed > 0 ? 0.5 : 0; } });
+const marks = createMarks(scene, world);   // what shots and blades leave on walls, floors and props (look/marks.js)
 
 // cutting a body anywhere (gore/cut.js)
 const dying = createDying({ bodies, batches, spatter, emitBlood, playSound, eyeMat: EYE_MAT, kit: () => APE_KIT });   // eyes and mouths (gore/dying.js)
@@ -4310,7 +4324,7 @@ const cutting = createCutting({ scene, batches, tearing, organs, wounds, guts, N
   flesh: M.flesh, EYE_MAT, BLEED_TIME, crater: tunnels.crater });
 
 // what weapons do to bodies (weapons/): on every map that has weapons
-const flesh = createFlesh({ spatter, bodies, NET, wounds, cutting, tunnels, ragFromNodes, ripApe, bodyOfPiece, findPiece, emitBlood, playSound, pulse, spawnGib, BLOOD_STAIN, BLEED_TIME, woundMat: M.wound, blow: (...a) => punching.blow(...a), send: sendGore, tell: (msg) => NET.onStab?.(msg) });
+const flesh = createFlesh({ spatter, bodies, NET, wounds, cutting, tunnels, ragFromNodes, ripApe, bodyOfPiece, findPiece, emitBlood, playSound, feel, pulse, spawnGib, BLOOD_STAIN, BLEED_TIME, woundMat: M.wound, blow: (...a) => punching.blow(...a), send: sendGore, tell: (msg) => NET.onStab?.(msg) });
 
 // Once at load, out of sight: a body torn slowly and then all the way, so the first real one doesn't make the game
 // stop for a moment (shapes cut up and kept, code compiled).
@@ -4340,7 +4354,7 @@ function clearBodies() {
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
   tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
-  blood.clear(); spatter.wash();
+  blood.clear(); spatter.wash(); marks.clear();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
 }
@@ -4352,7 +4366,7 @@ function resetDummies() {
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
   tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
-  blood.clear(); spatter.wash();
+  blood.clear(); spatter.wash(); marks.clear();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
   armoryReset?.();
@@ -4384,7 +4398,9 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB?.kind === 'torso' && pA.kind === 'torso' && tearing.auto(b, 0.34)) return;   // (it tears by itself)
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { holes, prints, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto.marks = marks;
+window.__proto.prints = prints;
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -5349,8 +5365,8 @@ function makeBuffer(seconds, fn) {
   return buf;
 }
 // Shady (Dec 12): "remove the windy sounds when you're ripping a dummy". The tear, creak and squish were
-// filtered noise (a hiss, like wind); now they are built from tones and short pops only: a meaty thump, a
-// wet pitch glide and the crackle of fibres popping. sndGlide: the phase of a tone gliding f0 -> f1 over T s.
+// filtered noise (a hiss, like wind); everything is built from tones and short pops only since then. What tears,
+// breaks and drops is in gore/sounds.js. sndGlide: the phase of a tone gliding f0 -> f1 over T s.
 const SND_TAU = 2 * Math.PI;
 const sndGlide = (t, f0, f1, T) => SND_TAU * (Math.min(t, T) * f0 + (f1 - f0) * Math.min(t, T) ** 2 / (2 * T) + Math.max(0, t - T) * f1);
 // count short ringing pops in the first 'spread' s (bunched early when bias > 1), from a fixed seed
@@ -5366,79 +5382,62 @@ function sndPops(count, spread, bias, fLo, fHi, decLo, decHi, amp, seed) {
 }
 function buildSounds() {
   const TAU = SND_TAU;
-  // wet tear: a low thump, a wet squelch gliding down, and fibres popping (no hiss)
-  const tearPops = sndPops(46, 0.5, 1.7, 500, 2100, 300, 650, 0.55, 11);
-  SOUNDS.rip = makeBuffer(0.8, (t) => ({ v: Math.sin(TAU * (60 * t - 14 * t * t)) * Math.exp(-t * 9) * 0.85
-    + Math.sin(sndGlide(t, 330, 115, 0.45)) * (1 - Math.exp(-t * 70)) * Math.exp(-t * 4.5) * (0.55 + 0.45 * Math.sin(TAU * 23 * t)) * 0.5
-    + tearPops(t) }));
-  // squish (a strand snapping): two wet blips and a soft knock
-  const squishPops = sndPops(4, 0.08, 1, 900, 1600, 500, 800, 0.25, 7);
-  SOUNDS.squish = makeBuffer(0.2, (t) => ({ v: 0.6 * (Math.sin(sndGlide(t, 520, 160, 0.12)) * Math.exp(-t * 26) * 0.7
-    + (t > 0.045 ? Math.sin(sndGlide(t - 0.045, 380, 140, 0.1)) * Math.exp(-(t - 0.045) * 30) * 0.45 : 0)
-    + Math.sin(TAU * 85 * t) * Math.exp(-t * 35) * 0.4 + squishPops(t)) }));
-  // splat / thud on impact: a dropping thump and a wet pop
-  const splatPops = sndPops(3, 0.03, 1, 600, 1200, 500, 800, 0.3, 5);
-  SOUNDS.splat = makeBuffer(0.25, (t) => ({ v: 0.75 * (Math.sin(TAU * (85 * t - 60 * t * t)) * Math.exp(-t * 20) * 0.9
-    + Math.sin(sndGlide(t, 420, 150, 0.06)) * Math.exp(-t * 45) * 0.4 + splatPops(t)) }));
-  // skin stretching: a creak (stick-slip pulses, 35 -> 125 a second, each ringing at two leathery
-  // resonances) over a low groan
-  const T = 0.45, creak = [];
-  { let s = 3, tp = 0; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    while (tp < T) { creak.push([tp, 0.6 + 0.4 * r()]); tp += 1 / (35 + 90 * tp / T) * (0.85 + 0.3 * r()); } }
-  SOUNDS.stretch = makeBuffer(T, (t) => {
-    let v = 0;
-    for (const [t0, a] of creak) { const u = t - t0; if (u >= 0 && u < 0.03) v += a * (Math.sin(TAU * 430 * u) * 0.7 + Math.sin(TAU * 960 * u) * 0.35) * Math.exp(-u * 160); }
-    return { v: (v * 0.55 + Math.sin(sndGlide(t, 75, 98, T)) * 0.22) * Math.sin(Math.PI * t / T) };
-  });
-  // a bone stabbing in: a short knock, a wet squelch and a little crunch (tones and pops only)
-  const stabPops = sndPops(10, 0.06, 1.3, 800, 2400, 400, 800, 0.35, 21);
-  SOUNDS.stab = makeBuffer(0.3, (t) => ({ v: Math.sin(TAU * (110 * t - 120 * t * t)) * Math.exp(-t * 28) * 0.8
-    + Math.sin(sndGlide(t, 600, 180, 0.09)) * Math.exp(-t * 22) * 0.45 * (0.6 + 0.4 * Math.sin(TAU * 40 * t))
-    + stabPops(t) }));
-  // a stitch of the body giving while it tears (gore/tear.js): fibres popping over a short, thick groan
-  const stitchPops = sndPops(15, 0.1, 1.2, 420, 1900, 260, 620, 0.5, 33);
-  SOUNDS.tearstep = makeBuffer(0.24, (t) => ({ v: Math.sin(sndGlide(t, 210, 95, 0.12)) * (1 - Math.exp(-t * 160)) * Math.exp(-t * 17) * 0.55 * (0.6 + 0.4 * Math.sin(TAU * 37 * t))
-    + Math.sin(TAU * 62 * t) * Math.exp(-t * 26) * 0.4 + stitchPops(t) }));
-  // a bone going through something it shouldn't: a dry double crack over a thick knock
-  const crackPops = sndPops(16, 0.05, 1.5, 700, 2600, 320, 760, 0.6, 47), crackPops2 = sndPops(9, 0.04, 1.4, 500, 1700, 300, 600, 0.5, 91);
-  SOUNDS.crunch = makeBuffer(0.36, (t) => ({ v: Math.sin(TAU * (95 * t - 90 * t * t)) * Math.exp(-t * 18) * 0.9 + crackPops(t) + (t > 0.07 ? crackPops2(t - 0.07) : 0)
-    + Math.sin(sndGlide(t, 420, 120, 0.16)) * Math.exp(-t * 13) * 0.3 }));
   // the heart: lub-dub, with a little wet click of the valves
   const lub = (t, f, d) => (t < 0 ? 0 : Math.sin(sndGlide(t, f, f * 0.6, 0.09)) * (1 - Math.exp(-t * 220)) * Math.exp(-t * d));
   SOUNDS.heart = makeBuffer(0.5, (t) => ({ v: 1.0 * lub(t, 78, 17) + 0.35 * lub(t, 168, 30) + 0.7 * lub(t - 0.2, 98, 24) + 0.25 * lub(t - 0.2, 210, 40) }));
-  // guts sliding out: wet blips tumbling over each other
-  const gutBlips = Array.from({ length: 11 }, (_, i) => [0.02 + i * 0.075 + 0.03 * Math.sin(i * 7.3), 300 + 170 * Math.sin(i * 2.9), 0.5 + 0.3 * Math.sin(i * 5.1)]);
-  SOUNDS.guts = makeBuffer(1.0, (t) => { let v = 0; for (const [t0, f, a] of gutBlips) { const u = t - t0; if (u > 0 && u < 0.2) v += a * Math.sin(sndGlide(u, f, f * 0.42, 0.09)) * (1 - Math.exp(-u * 300)) * Math.exp(-u * 24); } return { v: v * 0.8 }; });
-  // watch button click
   // a fist landing: a heavy thump falling away, the slap of the skin and a few knuckles (tones and pops only)
   const punchPops = sndPops(7, 0.025, 1.3, 500, 1500, 420, 800, 0.4, 63);
   SOUNDS.punch = makeBuffer(0.26, (t) => ({ v: Math.sin(sndGlide(t, 165, 52, 0.09)) * Math.exp(-t * 19) * 0.95
     + Math.sin(sndGlide(t, 620, 240, 0.025)) * Math.exp(-t * 85) * 0.45 + punchPops(t) }));
   // a palm slapping a wall as you run along it: a low knock and the clap of the skin
   SOUNDS.pat = makeBuffer(0.14, (t) => ({ v: Math.sin(sndGlide(t, 210, 95, 0.05)) * Math.exp(-t * 42) * 0.8 + Math.sin(sndGlide(t, 760, 430, 0.02)) * Math.exp(-t * 130) * 0.35 }));
+  // watch button click
   SOUNDS.click = makeBuffer(0.04, (t) => ({ v: Math.sin(t * 2 * Math.PI * 2200) * Math.exp(-t * 120) * 0.5 }));
 }
-const voicePool = [];
-let voiceNext = 0;
-function playSound(name, pos, volume = 1, rate = 1) {
+const goreSounds = createGoreSounds(listener.context, SOUNDS);   // (each of these is a list of takes; made a little every frame)
+// all the voices go through a limiter: a rip in layers, right at your face, must not crackle
+const soundsOut = (() => {
+  const ctx = listener.context, c = ctx.createDynamicsCompressor(), g = ctx.createGain();
+  c.threshold.value = -3; c.knee.value = 3; c.ratio.value = 12; c.attack.value = 0.002; c.release.value = 0.12;
+  g.gain.value = 0.84;   // (a browser's limiter also turns everything up; this turns it back)
+  c.connect(g); g.connect(listener.getInput());
+  return c;
+})();
+const VOICES = 16, voicePool = [], lastPlayed = {};
+// name: one of SOUNDS, or of LAYERS (several at once, gore/sounds.js); delay: seconds from now
+function playSound(name, pos, volume = 1, rate = 1, delay = 0) {
   if (!Number.isFinite(pos.x + pos.y + pos.z)) return;   // (a place that is nowhere would stop the whole game in here)
   if (listener.context.state !== 'running') return;
-  if (!SOUNDS.rip) buildSounds();
-  if (voicePool.length < 10) {
-    const a = new THREE.PositionalAudio(listener);
+  if (LAYERS[name]) { for (const [n, v, r, d] of LAYERS[name]) playSound(n, pos, volume * v, rate * r, delay + d); return; }
+  if (!SOUNDS.click) buildSounds();
+  goreSounds.need(name);
+  const takes = SOUNDS[name], now = listener.context.currentTime + delay;
+  if (!takes) return;
+  // a handful of bits landing at once is one sound, not ten
+  if (Array.isArray(takes) && volume < 0.5 && now - (lastPlayed[name] ?? -1) < 0.03 && now >= lastPlayed[name]) return;
+  lastPlayed[name] = now;
+  let a = voicePool.find((v) => !v.isPlaying);
+  if (!a && voicePool.length < VOICES) {
+    a = new THREE.PositionalAudio(listener);
     a.setRefDistance(0.8);
+    a.gain.disconnect(); a.gain.connect(soundsOut);
     scene.add(a);
     voicePool.push(a);
   }
-  const a = voicePool[voiceNext];
-  voiceNext = (voiceNext + 1) % 10;
-  if (a.isPlaying) a.stop();
+  if (!a) {   // all busy: the one nearest its end, or the faintest
+    let least = Infinity;
+    for (const v of voicePool) { const w = v.loud * Math.max(0, v.till - now); if (w < least) { least = w; a = v; } }
+    a.stop();
+  }
+  let buf = takes;
+  if (Array.isArray(takes)) { takes.turn = ((takes.turn ?? 0) + 1 + Math.floor(Math.random() * Math.max(1, takes.length - 1))) % takes.length; buf = takes[takes.turn]; }   // (never the same take twice running)
   a.position.copy(pos);
   a.updateMatrixWorld();
-  a.setBuffer(SOUNDS[name]);
-  a.setPlaybackRate(rate * (0.92 + Math.random() * 0.16));
+  a.setBuffer(buf);
+  a.setPlaybackRate(rate * (0.94 + Math.random() * 0.12));
   a.setVolume(volume);
-  a.play();
+  a.play(delay);
+  a.loud = volume; a.till = now + buf.duration / rate;
 }
 
 // ---------- Voice: mic level opens the ape's jaw ----------
@@ -5951,7 +5950,8 @@ function teleport(pos, yaw) {
 
 // Everything the online code (net/) and the baboon game (baboon/) use from here
 const G = {
-  NET, CLEAN, batches, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
+  NET, CLEAN, batches, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, feel, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
+  marks,
   toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
@@ -5965,7 +5965,7 @@ const G = {
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } }, COSMETICS, dressApe,
 };
 const duel = createDuel(G, { STAB, bladeWorld, bloody: wounds.bloody, skinAt, stabWound, wounds, send: sendGore });   // stabbing other players (gore/duel.js)
-const punching = createPunch({ hands, camera, flesh, wounds, dying, spatter, NET, emitBlood, playSound, pulse, findPiece, bodyOfPiece, send: sendGore, place: () => mapGame()?.punch ?? null,
+const punching = createPunch({ hands, camera, flesh, wounds, dying, spatter, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, send: sendGore, place: () => mapGame()?.punch ?? null,
   busy: (h) => !!(h.held || h.eye || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)
 let baboonGame = null, baboonLoading = null, armory = null, armoryLoading = null, arenaGame = null, arenaLoading = null, rouletteGame = null, rouletteLoading = null, mapBusy = false;
 function loadBaboon() {
@@ -6019,7 +6019,7 @@ function monsterMap(m) {
 }
 let arenaArea = null;
 function setArea(a) {
-  arenaArea = a;
+  arenaArea = a; marks.clear();
   colliders = a.colliders;
   spawnPoint = a.spawn; spawnYaw = a.spawnYaw;
   envNow = { ...a.env, lamp: 0 };
@@ -6126,7 +6126,7 @@ function prewarmShaders(root, extra = []) {
   for (const p of APE_KIT?.pieces ?? []) for (const o of p.organs ?? []) gore.add(o.mat);
   // (what draws them all together, gore/batch.js and skins.js, are shaders of their own; warmGore() has filled the batches by then)
   for (const m of [M.bone, M.boneRim]) batches.ready(m);
-  const together = () => { const g = new THREE.Group(), s = new THREE.SkinnedMesh(PREWARM_GEO, M.wound); g.add(s, new THREE.SkinnedMesh(PREWARM_GEO, HOLE_MAT), new THREE.SkinnedMesh(PREWARM_GEO, APE_LOOKS[0].body.userData.bloody(CLEAN))); return prewarmShaders(batches.root).then(() => prewarmShaders(g)); };
+  const together = () => { const g = new THREE.Group(), s = new THREE.SkinnedMesh(PREWARM_GEO, M.wound); g.add(s, new THREE.Mesh(PREWARM_GEO, marks.mat), new THREE.SkinnedMesh(PREWARM_GEO, HOLE_MAT), new THREE.SkinnedMesh(PREWARM_GEO, APE_LOOKS[0].body.userData.bloody(CLEAN))); return prewarmShaders(batches.root).then(() => prewarmShaders(g)); };
   prewarmShaders(null, [...gore]).then(() => prewarmShaders(blood.root)).then(together).then(() => prewarmShaders(world)).then(() => prewarmShaders(lobby.group));
 }
 
@@ -6172,7 +6172,7 @@ const STEPS = [
   stepHandBlood, stepBlood,
   function printsStep(dt) { prints.step(dt); },
   function dyingStep(dt) { dying.step(dt); },
-  function spatterStep(dt) { spatter.step(dt); holes.step(); },
+  function spatterStep(dt) { spatter.step(dt); holes.step(); marks.step(); },
   stepMapButtons, stepModePickers,
   function lobbyStep(dt) { if (currentMap === 'lobby') lobby.step(dt); },
   function airStep(dt) { if (currentMap === 'playground') { worldBeam.step(dt); worldAir(dt, camera.getWorldPosition(_apePos)); } },
@@ -6184,6 +6184,7 @@ const STEPS = [
   function fleshStep(dt) { flesh.step(dt); },
   function lodgedStep(dt) { stepLodged(lodged, dt); },
   function stretchStep(dt) { for (const b of bodies) if (b.rag) applyStretch(b, dt); },
+  function feelStep() { goreSounds.work(1.5); feel.step(); },   // (last: all that could be felt this frame has been)
 ];
 const DRAW = [
   function skinsDraw() { SKIN_TICK++; /* (bones are posed for this frame now) */ scene.updateMatrixWorld(); skins.sync(); },
