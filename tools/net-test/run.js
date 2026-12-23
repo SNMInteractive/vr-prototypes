@@ -21,7 +21,8 @@
 // MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
 // ROULETTE_ONLY=1: only the Russian roulette den (IWER too).
-// WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
+// WEAPONS_ONLY=1: only the playground's weapons (IWER too). MORE_ONLY=1: only the later twelve (IWER too; =a and =b: a half of them each).
+// FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const ROOT = process.env.APP_ROOT || path.join(__dirname, '../../03-ape-gore-playground');
@@ -379,7 +380,7 @@ async function weaponChecks(browser) {
   ok(bottle?.kind === 'molotov' && fires && Math.hypot(...p[0].map((v, i) => v - p[1][i])) < 0.02, 'a thrown molotov breaks and burns in the same place for both');
   const burns = await both(() => X.dummy(3).some((b) => b.fire), null, 5000);
   await B.evaluate(async (c) => { await X.head(c[0], c[1], c[2] + 0.1, [0, -1]); }, p[0]);
-  const hot = await until(B, () => window.__proto.duel.me.hp < 90, null, 4000), onA = await until(A, (n) => (window.__net.remotes.players.get(n)?.aw ?? 0) & 1024, nB, 3000);
+  const hot = await until(B, () => window.__proto.duel.me.hp < 90, null, 4000), onA = await until(A, (n) => (window.__net.remotes.players.get(n)?.aw ?? 0) & 16384, nB, 3000);
   await B.evaluate(() => X.head(2.6, 0, 3.4, [-1, -1]));
   ok(hot && onA, `standing in the fire hurts, and A sees B burn (B has ${await B.evaluate(() => Math.round(window.__proto.duel.me.hp))} of 100)`);
   ok(burns && await both(() => { const d = X.dummy(3); return d.every((b) => b.dead) && d.some((b) => b.black > 0.5); }, null, 12000), 'the dummy catches fire, blackens and dies on both screens');
@@ -388,6 +389,124 @@ async function weaponChecks(browser) {
   const again = await until(B, () => ['katana', 'pistol'].every((k) => [...X.w.items.values()].some((i) => i.kind === k)));
   await A.evaluate(() => { window.__proto.resetDummies(); window.__net.G.NET.onReset(window.__net.G.NET.lookSeed); });   // (the Y button)
   ok(again && await both(() => !X.w.items.size && !X.w.fires.pools.length && [0, 1, 2, 3].every((i) => X.dummy(i).length === 1 && !X.dummy(i)[0].dead && !X.dummy(i)[0].wounds)), 'someone coming in later gets the weapons on the floor; a reset clears weapons, wounds and all');
+  for (const q of [A, B]) { leave(q); await q.close(); }
+}
+
+// ---------- the second dozen of weapons (weapons/flight.js, flesh.js club / impale / slice / explode) ----------
+async function moreChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the checks of the later weapons are skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
+  const [A, B] = [await openClient(browser, 'A', undefined, iwer), await openClient(browser, 'B', undefined, iwer)];
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP); }
+  // (a slow frame leaves a hand short of where it was sent: again until it is there)
+  await A.evaluate(() => { const once = X.hand; X.off = 0; X.hand = async (...a) => { let e = 9; for (let i = 0; i < 6 && e > 0.03; i++) e = await once(...a); X.off = e; return e; }; });
+  const part = (n) => !/^[ab]$/.test(process.env.MORE_ONLY ?? '') || process.env.MORE_ONLY === n;   // (MORE_ONLY=a and =b: half each, side by side)
+  const until = (p, fn, arg = null, ms = 8000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  const both = async (fn, arg = null, ms = 8000) => (await Promise.all([A, B].map((p) => until(p, fn, arg, ms)))).every(Boolean);
+  const nr = (p) => p.evaluate(() => window.__net.net.myNr), nA = await nr(A), nB = await nr(B);
+  const drop = () => A.evaluate(() => X.press('right', 'squeeze', 0)), away = () => B.evaluate(() => X.head(8, 0, 9, [-1, -1]));
+  const reset = async () => { await drop(); await A.evaluate(() => { window.__proto.resetDummies(); window.__net.G.NET.onReset(window.__net.G.NET.lookSeed); for (const p of X.w.pads) if (p.kind !== 'fruit') p.t = 0; }); await sleep(500); };
+  await away();
+  if (part('a')) {
+  const missing = [];
+  for (const kind of ['cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade']) {
+    const t = await A.evaluate((k) => X.take(k), kind);
+    if (t?.kind !== kind || !await until(B, ([n, k]) => X.w.theirs.get(n)?.R?.kind === k, [nA, kind], 5000)) missing.push(`${kind} (${t?.kind})`);
+    await drop();
+  }
+  ok(!missing.length, `A takes each of the twelve off the rack and B sees it in A's hand${missing.length ? `; not: ${missing}` : ''}`);
+  await reset();
+  }
+  // blades and clubs, swung flat across a dummy's neck or head
+  const across = (kind, id, y, ms, dist) => A.evaluate(async ([kind, id, y, ms, dist]) => {
+    const got = await X.take(kind), t = X.at(id, 'head_L');
+    await X.head(t.x, 0, t.z + dist + 0.55, [0, -1]);
+    await X.sweep('right', [t.x + 0.6, t.y + y, t.z + dist], [t.x - 0.6, t.y + y, t.z + dist], ms, [X.turn('right', [0.35, 0, -1], [-1, 0, 0]), X.turn('right', [-0.35, 0, -1], [-1, 0, 0])]);
+    await X.press('right', 'squeeze', 0);
+    return got?.kind;
+  }, [kind, id, y, ms, dist]);
+  if (part('a')) {
+  await across('cleaver', 0, -0.13, 170, 0.24);
+  ok(await both(() => X.dummy(0).length > 1 && X.dummy(0).some((b) => b.dead)), 'the cleaver cuts a dummy apart, on both screens');
+  await across('bat', 1, 0.02, 170, 0.5);
+  const batted = await A.evaluate(() => { const b = window.__proto.bodies.find((x) => x.ape?.id === 1); return { hurt: b.ape.hurt ?? 0, wounds: X.dummy(1)[0].wounds, parts: X.dummy(1).length }; });
+  ok(batted.hurt > 0.5 && batted.parts === 1 && await until(B, () => X.dummy(1)[0].wounds > 0), `the bat hurts and leaves nail holes but cuts nothing off (${JSON.stringify(batted)})`);
+  await across('hammer', 2, 0.02, 150, 0.62);
+  ok(await both(() => X.dummy(2).length > 1 && X.dummy(2).some((b) => b.dead)), 'the hammer bursts a head, dead on both screens');
+  await reset();
+  await A.evaluate(async () => { await X.take('scythe'); const t = X.at(0, 'torso_L'); await X.head(t.x, 0, t.z + 1.4, [0, -1]); const how = X.turn('right', [0, 0, -1], [0, -1, 0]); await X.sweep('right', [t.x + 0.6, 0.72, t.z + 0.76], [t.x - 0.6, 0.72, t.z + 0.76], 170, [how, how]); await X.press('right', 'squeeze', 0); });
+  ok(await both(() => X.dummy(0).length > 1 || X.dummy(0)[0].wounds > 0), `the scythe cuts, on both screens (${JSON.stringify(await B.evaluate(() => X.dummy(0).map((b) => b.parts.length)))} parts)`);
+  await reset();
+  }
+  // thrown: straight at dummy 1 from in front
+  const throwAt = (kind, id, part, z = 2.0, up = 0.1) => A.evaluate(async ([kind, id, part, z, up]) => {
+    await X.take(kind); const t = X.at(id, part);
+    await X.head(t.x + 0.3, 0, t.z + z + 0.5, [0, -1]);
+    const f = [t.x, t.y + up, t.z + z + 0.4];
+    await X.sweep('right', f, [t.x, t.y + up, t.z + z - 0.2], 170, null, 0.6);
+    return [...X.w.items.values()].filter((i) => i.kind === kind).map((i) => ({ fly: i.fly, v: i.v.length() }));
+  }, [kind, id, part, z, up]);
+  const inIt = (kind) => both((k) => [...X.w.items.values()].some((i) => i.kind === k && i.in?.d === 1), kind);
+  if (part('a')) {
+  const flew = await throwAt('spear', 1, 'torso_L', 1.8, 0.04);
+  ok(await inIt('spear'), `a thrown spear stays in the dummy, on both screens (${JSON.stringify(flew)})`);
+  const out = await A.evaluate(async () => { const it = [...X.w.items.values()].find((i) => i.kind === 'spear'); if (!it) return null; await X.head(it.p.x, 0, it.p.z + 0.5, [0, -1]); await X.hand('right', it.p.toArray()); await X.hand('right', it.p.toArray()); await X.press('right', 'squeeze', 1); const k = X.w.hands.R?.kind; await X.press('right', 'squeeze', 0); return k; });
+  ok(out === 'spear', 'and it can be taken hold of again');
+  await reset();
+  await throwAt('disc', 1, 'torso_L', 1.6, 0.03);
+  ok(await both(() => X.dummy(1).length > 1), `a thrown saw disc goes through a dummy, on both screens (${JSON.stringify(await Promise.all([A, B].map((p) => p.evaluate(() => X.dummy(1).map((b) => [b.parts.length, b.wounds])))))})`);
+  await reset();
+  }
+  const seesB = (x, z) => until(A, ([n, x, z]) => { const s = X.w.shapesOf(n).find((q) => q.part === 'body'); return s && Math.hypot(s.a.x - x, s.a.z - z) < 0.15; }, [nB, x, z]);   // (B glides to where it was put)
+  // guns at dummy 1
+  const shootAt = (kind, id, part, back, hold = 0) => A.evaluate(async ([kind, id, part, back, hold]) => {
+    await X.take(kind); const t = X.at(id, part);
+    await X.head(t.x, 0, t.z + back + 0.45, [0, -1]);
+    await X.aim('right', [t.x + 0.02, t.y + 0.05, t.z + back], [t.x + 0.02, t.y, t.z]);
+    if (hold) { await X.press('right', 'trigger', 1); await new Promise((r) => setTimeout(r, hold)); await X.press('right', 'trigger', 0); } else await X.shoot();
+    return X.w.hands.R?.ammo;
+  }, [kind, id, part, back, hold]);
+  if (part('b')) {
+  const left = await shootAt('smg', 1, 'torso_L', 1.4, 900);
+  ok(left < 29 && await both(() => X.dummy(1).reduce((n, b) => n + b.wounds, 0) >= 3), `the machine gun goes on while the trigger is held (${left} of 32 left), its holes on both screens`);
+  await reset();
+  await shootAt('rifle', 1, 'head_L', 3);
+  ok(await both(() => X.dummy(1).some((b) => b.dead)), 'a rifle shot in the head kills a dummy');
+  await reset();
+  await shootAt('crossbow', 1, 'torso_L', 2);
+  ok(await inIt('bolt'), 'the crossbow\'s bolt sticks in the dummy, on both screens');
+  await reset();
+  await shootAt('flamer', 1, 'torso_L', 1.3, 700);
+  const alight = await both(() => X.dummy(1).some((b) => b.fire)), fuel = await A.evaluate(() => X.w.hands.R?.ammo);
+  ok(alight && fuel < 60 && fuel > 40, `the flamethrower sets a dummy alight, on both screens (${fuel} of 60 fuel left)`);
+  await B.evaluate(async () => { await X.head(1.6, 0, 3.6, [-1, 0]); window.__proto.duel.me.safe = 0; });
+  await seesB(1.6, 3.6);
+  await A.evaluate(async (n) => { await X.head(-0.4, 0, 3.6, [1, 0]); await X.frames(20); const s = X.w.shapesOf(n).find((x) => x.part === 'body'), t = s.a.clone().lerp(s.b, 0.4).toArray(); await X.aim('right', [t[0] - 1.4, t[1], t[2]], t); await X.press('right', 'trigger', 1); }, nB);
+  const jetSeen = await until(B, (n) => ((window.__net.remotes.players.get(n)?.aw ?? 0) & 131072) !== 0, nA, 4000), hot = await until(B, () => window.__proto.duel.me.hp < 85, null, 5000), burns = await until(A, (n) => ((window.__net.remotes.players.get(n)?.aw ?? 0) & 16384) !== 0, nB, 3000);
+  await A.evaluate(() => X.press('right', 'trigger', 0));
+  ok(jetSeen && hot && burns, 'the jet burns B, who sees it pouring; A sees B on fire' + ` (${[jetSeen, hot, burns]})`);
+  await reset();
+  // explosions
+  await away();
+  await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100, null, 15000);
+  await shootAt('rocket', 1, 'torso_L', 4.6);
+  const parts = await both(() => X.dummy(1).length > 1 && X.dummy(1).every((b) => b.dead));
+  await sleep(900);
+  const same = await Promise.all([A, B].map((p) => p.evaluate(() => X.dummy(1).map((b) => b.parts.slice().sort().join()).sort().join('|'))));
+  ok(parts && same[0] === same[1], `a rocket blows a dummy into ${same[0].split('|').length} pieces, the same on both screens`);
+  await reset();
+  await throwAt('grenade', 1, 'torso_L', 2.6, 0.5);
+  await A.evaluate(() => X.head(6, 0, 9.5, [0, -1]));
+  ok(await both(() => ![...X.w.items.values()].some((i) => i.kind === 'grenade') && [0, 1, 2].some((i) => X.dummy(i).some((b) => b.dead)), null, 9000), 'a thrown grenade goes off next to the dummies and kills, on both screens');
+  await reset();
+  await B.evaluate(async () => { await X.head(4.5, 0, 6, [-1, 0]); await X.frames(4); window.__proto.duel.me.safe = 0; });
+  await A.evaluate(() => X.take('rocket'));
+  await seesB(4.5, 6);
+  await A.evaluate(async (n) => { await X.head(-0.5, 0, 6, [1, 0]); await X.frames(20); const s = X.w.shapesOf(n).find((x) => x.part === 'body'), t = s.a.clone().lerp(s.b, 0.4).toArray(); await X.aim('right', [t[0] - 4.5, t[1], t[2]], t); await X.shoot(); }, nB);
+  ok(await until(B, () => window.__proto.duel.me.dead, null, 6000) && await until(A, () => window.__proto.bodies.some((b) => b.ape?.id >= 700000)) && !await A.evaluate(() => window.__proto.duel.me.dead), 'a rocket kills B, not A who stands well away');
+  }
+  const errors = await Promise.all([A, B].map((p) => p.evaluate(() => X.w.air.blasts.length)));
+  ok(errors.every((n) => n < 5), 'the fires of the explosions go out');
   for (const q of [A, B]) { leave(q); await q.close(); }
 }
 
@@ -1203,6 +1322,7 @@ async function roomsCheck(p, room) {
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.ROULETTE_ONLY) { await rouletteChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
+  if (process.env.MORE_ONLY) { await moreChecks(browser); await browser.close(); return; }
   if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
@@ -1611,6 +1731,7 @@ async function roomsCheck(p, room) {
   await ripChecks(browser);
   await limpChecks(browser);
   await weaponChecks(browser);
+  await moreChecks(browser);
   await monsterChecks(browser);
   await arenaChecks(browser);
   await rouletteChecks(browser);
