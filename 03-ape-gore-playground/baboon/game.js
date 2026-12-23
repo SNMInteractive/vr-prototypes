@@ -254,6 +254,7 @@ export async function createBaboonGame(G) {
     if (game.ph === 'round' && was !== 'round') {
       hunt.dropAll();
       hunt.clearLost();
+      whip.reset();
       G.clearBodies();
       myDead = false;
       setGhost(false);

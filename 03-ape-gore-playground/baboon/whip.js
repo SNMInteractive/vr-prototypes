@@ -130,9 +130,10 @@ export function createWhip(G, X) {
     if (best) X.slay(best, tear);
   }
 
+  function reset() { if (aim) lower(false); hit = null; cd = 0; ring.mesh.removeFromParent(); }
   function step(dt) {
     const right = G.hands.find((h) => h.source && h.handedness === 'right');
-    if (!X.on()) { if (aim) lower(false); hit = null; cd = 0; ring.mesh.removeFromParent(); return; }
+    if (!X.on()) { reset(); return; }
     if (right && ring.mesh.parent !== right.grip) { right.grip.add(ring.mesh); ring.draw(1); }
     if (cd > 0) {
       cd = Math.max(0, cd - dt);
@@ -150,5 +151,5 @@ export function createWhip(G, X) {
     if (d.s === 2) { at.fromArray(d.p); tail.strike(at); X.sound('whip', at, 1.1, 1, 4); }
     else { tail.raise(d.s === 1); if (d.s === 1) X.sound('rattle', tail.pts[0], 0.8, 1, 3.5); }
   }
-  return { step, onMessage, ring: ring.mesh, line, mark, get aim() { return aim; }, get cooldown() { return cd; } };
+  return { step, reset, onMessage, ring: ring.mesh, line, mark, get aim() { return aim; }, get cooldown() { return cd; } };
 }
