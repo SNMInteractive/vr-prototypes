@@ -13,7 +13,7 @@ from mathutils import Vector, Matrix
 src, dst = sys.argv[1], sys.argv[2]
 SCALE = 0.85                                   # m for the whole length of it
 GRIP = Vector((0.424, 0, 0.1175))              # the middle of the red grip, in the model's units (tip at -x, up +z)
-BODY_TRIS, LINK_TRIS = 5950, 60
+BODY_TRIS, LINK_TRIS = 5880, 60
 # the bar the chain runs round: a circle at the nose, one inside the engine [x, z, radius], measured on the model
 NOSE, BACK = (-0.395, 0.1425, 0.0785), (0.13, 0.1275, 0.0625)
 HALF, DEEP = 0.0268, 0.0185                    # half the chain's width, how far its sides reach in from its back
@@ -96,7 +96,7 @@ for y in (HALF, -HALF): cut(body, Vector((0, y, 0)), Vector((0, 1, 0)), [f for f
 for co, no in planes: cut(body, co, no, [f for f in body.faces if near(f)])
 def on_rim(f):
     c = f.calc_center_median()
-    return c.x < CHAIN_END and abs(c.y) < HALF and any((c - co).dot(no) > 1e-5 for co, no in planes)
+    return c.x < CHAIN_END and c.z < 0.27 and abs(c.y) < HALF and any((c - co).dot(no) > 1e-5 for co, no in planes)
 gone = [f for f in body.faces if on_rim(f)]
 print('chain faces taken off', len(gone))
 bmesh.ops.delete(body, geom=gone, context='FACES')
