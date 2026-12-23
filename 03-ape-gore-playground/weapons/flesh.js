@@ -13,6 +13,7 @@
 // same ones.
 import * as THREE from 'three';
 import { inside } from '../gore/slice.js';
+import { SPEC } from './models.js';
 import { patch, MOUTH } from '../gore/holes.js';
 
 export const CUT = {
@@ -30,7 +31,8 @@ export const CUT = {
   // `off`, at up to `slide` m/s; pulled or pushed along the blade faster than `yank` m/s it slips too
   hold: 0.42, off: 0.74, slide: 0.42, yank: 1.0,
 };
-const GUN = { pistol: { hole: 0.0095, exit: 0.019, push: 1.1, hurt: 0.75 }, shotgun: { hole: 0.0075, exit: 0.012, push: 0.55, hurt: 0.25, off: 2.4, whole: 5.2 } };   // off: pellets (of 8, less from far away) in one part that blow it off; whole: a body in two
+const GUN = { pistol: { hole: 0.0095, exit: 0.019, push: 1.1, hurt: 0.75 }, shotgun: { hole: 0.0075, exit: 0.012, push: 0.55, hurt: 0.25, off: 2.4, whole: 5.2 },
+  smg: { hole: 0.0065, exit: 0.012, push: 0.7, hurt: 0.4 }, rifle: { hole: 0.012, exit: 0.032, push: 3, hurt: 1.6, head: true }, spear: { hole: 0.018, exit: 0.014 }, bolt: { hole: 0.01, exit: 0.01 } };   // off: pellets (of 8, less from far away) in one part that blow it off; whole: a body in two
 const ROUND = { torso: 0.13, belly: 0.13, head: 0.11, skull: 0.11, upperarm: 0.042, forearm: 0.036, hand: 0.036 };   // m, how the skin curves
 const MAX_WOUNDS = 26;                           // drawn on one part; more replace the oldest
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, rnd = (a, b) => a + Math.random() * (b - a);
@@ -571,10 +573,11 @@ export function createFlesh(D) {
       for (const h of hs) {
         const { tp, hole, n } = h, at = tp.node.localToWorld(hole.clone()), e = exitOf(T, at.clone().addScaledVector(h.d, 0.004), h.d, 0.7);
         list.push(note(0, tp, hole, n, _v.copy(h.d).applyQuaternion(_rq.copy(tp.node.getWorldQuaternion(_rq)).invert()), h.open ? 0.001 : 0, g.hole));
-        if (e && (kind === 'pistol' || h.k > 0.75)) list.push(note(1, e.tp, e.hole, e.n, ZERO, 0, g.exit));
+        if (e && (!g.off || h.k > 0.75)) list.push(note(1, e.tp, e.hole, e.n, ZERO, 0, g.exit));
         const p = parts.get(tp) ?? parts.set(tp, { tp, n: 0, k: 0, at: new THREE.Vector3(), h }).get(tp);
         p.n++; p.k += h.k; p.at.add(hole);
-        if (!spot) { const s = D.wounds.reached(tp, hole, tp.node.worldToLocal(at.clone().addScaledVector(h.d, e ? e.t : 0.2))); if (s && (kind === 'pistol' || h.k > 0.5)) { spot = s; lethal = h; } }
+        if (!spot) { const s = D.wounds.reached(tp, hole, tp.node.worldToLocal(at.clone().addScaledVector(h.d, e ? e.t : 0.2))); if (s && (!g.off || h.k > 0.5)) { spot = s; lethal = h; } }
+        if (!spot && g.head && (tp.kind === 'head' || tp.kind === 'skull')) { spot = 'brain'; lethal = h; }   // (a rifle: any hit in the head)
       }
       wound(T, list, d, kind === 'shotgun' ? 0.7 : 0.8);
       const alive = !T.ape.dead;
@@ -582,7 +585,7 @@ export function createFlesh(D) {
         for (let i = 0; i < p.n; i++) D.wounds.stabbed(T, p.tp, p.h.hole, p.h.n, g.hurt, i ? null : d);
         if (!T.pinned) { const L = T.rag?.linkByPiece.get(p.tp); if (L) { T.sleeping = false; L.v.addScaledVector(d, Math.min(4.5, g.push * p.k * Math.min(2.5, 3 / Math.max(0.6, L.mass)))); D.NET.ownBody?.(T); } }
       }
-      if (kind === 'pistol') for (const h of hs) { const w = h.tp.node.localToWorld(h.hole.clone()); if (D.bodyOfPiece(h.tp)) D.breaks?.().shot(h.tp, w, w.clone().addScaledVector(h.d, 0.2), h.d); }
+      if (!g.off) for (const h of hs) { const w = h.tp.node.localToWorld(h.hole.clone()); if (D.bodyOfPiece(h.tp)) D.breaks?.().shot(h.tp, w, w.clone().addScaledVector(h.d, 0.2), h.d); }
       const at = lethal?.tp;
       if (g.off) blast(T, [...parts.values()], d, g);
       if (spot && alive && !T.ape.dead) { const B = D.bodyOfPiece(at); if (B) kill(B, at, lethal.hole, lethal.n, spot); }
@@ -644,16 +647,126 @@ export function createFlesh(D) {
     D.playSound('splat', p, 1.1, 0.8);
   }
 
+  // ---------- clubs, what flies, explosions (Shady, Dec 23: "add moreeeee weapons") ----------
+  // a club in your hand, this frame: it breaks what it runs into (gore/punch.js does the knock), nails leave holes, a
+  // hard swing of the hammer bursts it. pa..a, pb..b: how its head moved
+  function club(H, sp, pa, pb, a, b, speed) {
+    const F = (H.flesh ??= { cut: new Map(), in: null }), t = now(), C = sp.club;
+    if (speed < sp.speed[0] * 0.85) return;
+    let best = null;
+    for (let i = 0; i <= 3; i++) {
+      _A.lerpVectors(pa, pb, i / 3); _dir.lerpVectors(a, b, i / 3).sub(_A);
+      const len = _dir.length();
+      if (len < 1e-4) continue;
+      const d = _dir.divideScalar(len).clone(), h = ray(_A.clone(), d, len + C.r, 0.04);
+      if (h && (!best || h.t < best.h.t)) best = { h, d };
+    }
+    if (!best) return;
+    const { h, d } = best, { T, tp, hole, n } = h, ape = T.ape, was = F.cut.get(ape) ?? -9;
+    F.cut.set(ape, t);
+    if (t - was < CUT.again) return;
+    const k = clamp((speed - sp.speed[0]) / (sp.speed[1] - sp.speed[0]), 0, 1), at = tp.node.localToWorld(hole.clone());
+    D.blow({ T, tp, hole }, H.h, d, k, C.power);
+    if (C.nails) {
+      const list = [], way = d.clone().applyQuaternion(tp.node.getWorldQuaternion(_rq).invert());
+      for (let i = 0; i < C.nails; i++) {
+        _q.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).addScaledVector(n, -_q.dot(n)).normalize().multiplyScalar(0.02 * i + 0.004);
+        const p = through(tp.kit, _o.copy(hole).add(_q).addScaledVector(n, 0.06), _d.copy(n).negate(), 0.12);
+        if (p && p.in !== Infinity) list.push(note(0, tp, _o.clone().addScaledVector(_d, p.in), p.n.clone(), way, 0, 0.0045));
+      }
+      if (list.length) wound(T, list, d, 0.3 * k);
+      D.wounds.stabbed(T, tp, hole, n, 0.3 * k, null);
+    }
+    if (C.smash && k > C.smash) {
+      const B = D.bodyOfPiece(tp), big = tp.kind === 'torso' || tp.kind === 'belly';
+      if (!big && B) blowOff(B, tp, hole.clone().add(tp.kit.center), d, false);
+      else D.emitBlood(at, d, 70, 3.4, 1);
+      if (big || tp.kind === 'head' || tp.kind === 'skull') dies(ape, d.clone().multiplyScalar(2.2).setY(1), 'fist');
+    }
+    shove(ape, at, 0.9, (L) => _v.copy(d).multiplyScalar(C.power * 0.8 * (0.4 + 0.6 * k)));
+  }
+  // dead, here and for the others; whatever is left of it with a chest falls
+  function dies(ape, push, how) {
+    if (ape.dead) return;
+    const B = D.bodies.find((x) => x.ape === ape && x.pieces.some((p) => p.kind === 'torso')) ?? D.bodies.find((x) => x.ape === ape);
+    if (!B) return;
+    D.wounds.kill(B, push);
+    D.send({ k: 'k', d: ape.id, p: B.pieces[0].name, s: how });
+    D.NET.ownBody?.(B);
+  }
+  // everything loose of that ape within r of p is thrown: v(link) m/s
+  function shove(ape, p, r, v) {
+    for (const b of D.bodies) {
+      if (b.ape !== ape || !b.rag || b.pinned || b.netHeld) continue;
+      let any = false;
+      for (const L of b.rag.links) if (!L.kin && L.x.distanceTo(p) < r) { L.v.add(v(L)).clampLength(0, 11); any = true; }
+      if (any) { b.sleeping = false; if (!b.primary) D.NET.ownBody?.(b); }
+    }
+  }
+  // a point went in while it flew (spear, bolt): the wound, what it reaches, and where the thing sits now (as leave()).
+  // mesh: placed where it stops; deep: m it is in
+  function impale({ T, tp, hole, n }, mesh, axis, deep, k) {
+    tp.node.updateWorldMatrix(true, false); mesh.updateWorldMatrix(true, false);
+    const at = tp.node.localToWorld(hole.clone()), u = new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y);
+    if (u.lengthSq() < 0.05) u.set(1, 0, 0).addScaledVector(n, -n.x);
+    const list = [note(3, tp, hole, n, u.normalize(), 0.04, 0.006)], e = exitOf(T, at.clone().addScaledVector(axis, 0.015), axis, 0.7);
+    _m.copy(tp.node.matrixWorld).invert().multiply(mesh.matrixWorld).decompose(_p, _rq, _q);
+    const sits = { d: T.ape.id, p: tp.name, m: mm(_p), q: _rq.toArray().map((v) => Math.round(v * 1e4) / 1e4), h: mm(hole), n: mm(n), s: Math.round(deep * 1000) };
+    if (e && deep > e.t + 0.03) { _v.set(0, 1, 0).addScaledVector(e.n, -e.n.y); if (_v.lengthSq() < 0.05) _v.set(1, 0, 0); list.push(note(4, e.tp, e.hole, e.n, _v.normalize().clone(), 0.035, 0.005)); }
+    wound(T, list, axis, k);
+    D.wounds.stabbed(T, tp, hole, n, 0.6 + 0.4 * k, axis);
+    const spot = T.ape.dead ? null : D.wounds.reached(tp, hole, tp.node.worldToLocal(at.clone().addScaledVector(axis, deep)));
+    if (spot) kill(T, tp, hole, n, spot);
+    shove(T.ape, at, 0.5, () => _v.copy(axis).multiplyScalar(2.6 * k));
+    return sits;
+  }
+  // a saw disc goes through, flat along d, right where it hits
+  function slice({ T, tp, hole }, d, speed) {
+    const at = hole.clone().add(tp.kit.center), inv = tp.node.getWorldQuaternion(new THREE.Quaternion()).invert(), ld = d.clone().applyQuaternion(inv), N = new THREE.Vector3(0, 1, 0).applyQuaternion(inv);
+    N.addScaledVector(ld, -N.dot(ld)).normalize();
+    const a = N.clone().cross(ld).normalize(), v = d.clone().multiplyScalar(Math.min(2.6, speed * 0.2)).setY(1), j = whereCut(T, tp, at, N, 1.2);
+    if (j && j.kind !== 'mid') { sever(T, j, d, 7); return; }
+    if (through2(T, tp, at, N, a, -0.4, 0.4, 9, v)) return;
+    wound(T, [note(2, tp, hole, N.clone(), a, 0.12, 0.01)], d, 0.8);
+  }
+  // an explosion at p, r m wide: the parts closest to it are blown off (one a frame), what is alive that close dies,
+  // everything loose is thrown. clear(a, b): no wall between
+  const jobs = [];
+  function explode(p, r, clear) {
+    const near = new Map(), at = p.clone();
+    for (const T of bodies()) for (const tp of T.pieces) {
+      const c = tp.node.getWorldPosition(new THREE.Vector3()), d = c.distanceTo(at);
+      if (d > r || !clear(at, c)) continue;
+      const e = near.get(T.ape) ?? near.set(T.ape, { list: [], d: Infinity }).get(T.ape);
+      e.list.push({ tp, d, c }); e.d = Math.min(e.d, d);
+    }
+    const parts = [];
+    for (const [ape, e] of near) {
+      const away = (c, k) => c.clone().sub(at).normalize().multiplyScalar(k), seen = new Set();
+      for (const q of e.list.sort((x, y) => x.d - y.d)) {
+        const key = /torso|belly|head|skull/.test(q.tp.kind) ? q.tp.kind : q.tp.name;
+        if (q.d > r * 0.34 || seen.size > 2 || seen.has(key)) continue;
+        seen.add(key); parts.push(q);
+      }
+      const c = e.list[0].c;
+      if (e.d < r * 0.5) jobs.push(() => dies(ape, away(c, 3).setY(2.2), 'blast'));
+      else if (!ape.dead) { const T = D.bodyOfPiece(e.list[0].tp); if (T) D.wounds.stabbed(T, e.list[0].tp, new THREE.Vector3(), away(c, 1), 0.6, away(c, 1)); }
+    }
+    for (const q of parts.sort((x, y) => x.d - y.d).slice(0, 5)) jobs.unshift(() => { const B = D.bodyOfPiece(q.tp); if (B) blowOff(B, q.tp, q.tp.kit.center.clone(), q.c.clone().sub(at).normalize(), q.d < r * 0.2); });
+    jobs.push(() => { for (const ape of near.keys()) shove(ape, at, r, (L) => { const d = L.x.distanceTo(at); return _v.subVectors(L.x, at).normalize().multiplyScalar(8.5 * (1 - d / r)).add(_v2.set(0, 3.2 * (1 - d / r), 0)); }); });
+  }
+
   // ---------- a player killed by a weapon: what it does to the body they leave (the same on every screen) ----------
   // kind: the weapon; part: 'head', 'body', 'L' or 'R'; at, dir: where and which way (world)
   function finish(b, kind, part, at, dir) {
     const j = (name) => b.ape.joints.find((x) => x.name === name && x.intact), push = dir.clone().multiplyScalar(1.6).setY(1.5);
     const near = (list) => list.map((q) => [q, q.node.getWorldPosition(_v).distanceTo(at)]).sort((x, y) => x[1] - y[1])[0]?.[0];
-    if (kind === 'molotov') { D.wounds.kill(b); ignite(b); return; }
-    if (kind === 'fist') { D.wounds.kill(b, push); return; }   // (dying.js bleeds the mouth)
-    const gun = kind === 'pistol' || kind === 'shotgun', side = part === 'L' || part === 'R' ? part : null;
+    if (SPEC[kind]?.burns) { D.wounds.kill(b); ignite(b); return; }
+    const blown = !!SPEC[kind]?.boom || (kind === 'hammer' && part !== 'body');
+    if (kind === 'fist' || (SPEC[kind]?.club && !blown)) { D.wounds.kill(b, push); return; }   // (dying.js bleeds the mouth)
+    const holes = !!GUN[kind] && !GUN[kind].off, gun = holes || kind === 'shotgun' || blown, side = part === 'L' || part === 'R' ? part : null;
     const rest = () => { const r = D.bodies.filter((x) => x.ape === b.ape).find((x) => x.pieces.some((p) => p.kind === 'torso')); if (r && !b.ape.dead) D.wounds.kill(r, push); };
-    if (!gun || kind === 'shotgun') {   // cut, or blown apart, where the last hit was
+    if (!holes) {   // cut, or blown apart, where the last hit was
       const tp = near(b.pieces.filter((p) => (side ? p.side === side && /arm|hand/.test(p.kind) : p.kind === (part === 'head' ? 'head' : 'torso')))) ?? b.pieces[0], bx = tp.kit.box;
       b.obj.updateMatrixWorld(true);
       const o = tp.node.worldToLocal(at.clone()).clamp(_v.copy(bx.min).multiplyScalar(0.7), _v2.copy(bx.max).multiplyScalar(0.7)).add(tp.kit.center);
@@ -717,7 +830,8 @@ export function createFlesh(D) {
   const fresh = [];            // this frame's wounds { at, k }: what is close to them gets bloody (arms.js)
   function step(dt) {
     fresh.length = 0;
+    if (jobs.length) jobs.shift()();                       // (an explosion's work, spread over a few frames)
     burning = Math.max(0, burning - dt);
   }
-  return { bodies, joined, ray, exitOf, through, addShape, addHole, hole, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
+  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, addHole, hole, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
 }

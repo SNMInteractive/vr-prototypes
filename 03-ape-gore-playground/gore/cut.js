@@ -102,6 +102,31 @@ export function createCutting(D) {
     return up && dn ? 0 : up ? 1 : -1;
   };
 
+  // The open edges of a shape that start and end on the cut (n.p = d) but don't run along it: [points]. halved: not the middle
+  // of the body (x = 0), which has a face of its own
+  function gaps(geo, n, d, halved) {
+    const a = geo.attributes.position.array, ix = geo.index.array, at = new Map(), ids = new Int32Array(a.length / 3), P = [];
+    for (let i = 0; i < ids.length; i++) {
+      const k = Math.round((a[i * 3] + 1) * 30000) * 4294967296 + Math.round((a[i * 3 + 1] + 1) * 30000) * 65536 + Math.round((a[i * 3 + 2] + 1) * 30000);
+      let id = at.get(k);
+      if (id === undefined) { at.set(k, (id = P.length)); P.push(new THREE.Vector3(a[i * 3], a[i * 3 + 1], a[i * 3 + 2])); }
+      ids[i] = id;
+    }
+    const E = new Set(), key = (p, q) => p * 1048576 + q;
+    for (let t = 0; t < ix.length; t += 3) for (let e = 0; e < 3; e++) { const p = ids[ix[t + e]], q = ids[ix[t + (e + 1) % 3]]; if (p !== q) E.add(key(p, q)); }
+    const on = P.map((p) => Math.abs(p.dot(n) - d) < 1.5e-4), mid = (p) => halved && Math.abs(P[p].x) < 0.003, next = new Map(), out = [];
+    for (const k of E) { const p = Math.floor(k / 1048576), q = k % 1048576; if (!E.has(key(q, p)) && !(on[p] && on[q]) && !(mid(p) && mid(q))) next.set(p, q); }
+    const into = new Set(next.values());
+    for (const p0 of [...next.keys()]) {
+      if (into.has(p0) && !on[p0]) continue;
+      const l = [P[p0]];
+      let cut = on[p0];
+      for (let p = p0; next.has(p);) { const q = next.get(p); next.delete(p); l.push(P[q]); p = q; if (on[q]) { cut = true; break; } }
+      if (cut && l.length > 2) out.push(thin(l, 0.0015));
+    }
+    return out.filter((l) => l.length > 2);
+  }
+
   // broken: its bone snaps there, but the skin stays whole (gore/breaks.js): no faces, no blood, and the two ends know each other as 'break'
   function slicePart(b, p, n, d, pick, tag, like = null, broken = false) {
     D.tearing.straight(p);
@@ -157,7 +182,7 @@ export function createCutting(D) {
     }
     if (broken) for (const x of parts) for (const c of x.caps) c.joint = 'break';
     // the openings at the joints: on one side, or shared between the two
-    const owner = new Map();
+    const owner = new Map(), through = new Set();   // through: the joints the blade went through
     for (const c of kit.caps) {
       const hit = R.loops.filter((L) => L.caps.has(c)), ax = new THREE.Vector2(n.dot(c.u), n.dot(c.v)), cc = d - n.dot(c.origin);
       if (!hit.length || ax.length() < 0.12) {
@@ -166,6 +191,7 @@ export function createCutting(D) {
         x.caps.push(c); owner.set(c, x);
         continue;
       }
+      through.add(c.joint);
       const whole = Math.abs(areaOf(c.outline)), got = [];
       for (const up of [1, -1]) {
         const o = clipPoly(c.outline, ax.clone().multiplyScalar(up), cc * up);
@@ -173,14 +199,33 @@ export function createCutting(D) {
         const x = parts.find((e) => e.loops.some(([L, u]) => hit.includes(L) && u === up));
         if (!x) continue;
         const l = ax.length(), holes = c.holes.map((h) => clipPoly(h, ax.clone().multiplyScalar(up), cc * up + 0.004 * l)).filter((h) => h.length > 2 && Math.abs(areaOf(h)) > 2e-4);
-        got.push({ x, area: Math.abs(areaOf(o)), cap: { ...c, outline: o, holes, shapes: null, big: c.outline.length > 30 || c.big, bones: c.bones.filter(([bx, by]) => (ax.x * bx + ax.y * by - cc) * up > 0) } });
+        got.push({ x, area: Math.abs(areaOf(o)), cap: { ...c, outline: o, holes, shapes: null, done: false, old: !!c.done, from: c, big: c.outline.length > 30 || c.big, bones: c.bones.filter(([bx, by]) => (ax.x * bx + ax.y * by - cc) * up > 0) } });
       }
       const want = like?.on.get(c.joint);   // (the neck stays on the same side of the cut on both halves)
       got.sort((e, f) => (want ? (f.x.side === want) - (e.x.side === want) : 0) || f.area - e.area);
       got.forEach((g, i) => {
-        if (c.joint === 'mid') { g.x.caps.push(g.cap); if (!i) owner.set(c, g.x); } else if (!i) { g.x.caps.push(c); owner.set(c, g.x); } else g.x.scraps.push({ ...g.cap, joint: 'cut' });
+        if (c.joint === 'mid') { g.x.caps.push(g.cap); if (!i) owner.set(c, g.x); } else if (!i) { g.x.caps.push(g.cap); owner.set(c, g.x); } else g.x.scraps.push({ ...g.cap, joint: 'cut' });   // (each only what is left of it on its side: whole, it stood out of the cut)
       });
       if (!got.length) { root.caps.push(c); owner.set(c, root); }
+    }
+
+    // What came off may have a bit of a joint's opening along its edge that no face covers (a joint's own face lies a
+    // little inside the skin round it): close it from one end of the cut to the other
+    if (!broken) for (const x of parts) for (const pts of gaps(x.geo, n, d, x.caps.some((e) => e.joint === 'mid'))) {
+      const mid = pts.reduce((a, q) => a.add(q), new THREE.Vector3()).divideScalar(pts.length);
+      let c = null, bd = 0.02;
+      for (const e of kit.caps) { const h = Math.abs(_v.subVectors(mid, e.origin).dot(e.n)); if (h < bd && _v.length() < Math.max(...e.outline.map((q) => q.length())) + 0.04) { bd = h; c = e; } }
+      if (c && x.caps.some((e) => e === c || e.from === c)) continue;   // (closed by its own face, or the part that hangs there)
+      if (c && HOLLOW[kit.kind] && x.scraps.some((e) => e.from === c)) continue;
+      const N = new THREE.Vector3();
+      pts.forEach((a, i) => N.add(_v.copy(a).sub(mid).cross(_v2.copy(pts[(i + 1) % pts.length]).sub(mid))));
+      if (N.length() < 4e-5) continue;
+      N.normalize();
+      if (N.dot(_v.subVectors(mid, x.geo.boundingBox.getCenter(_v2))) < 0) N.negate();
+      const F = frameOf(N, mid), q = pts.map((e) => flat(F, e));
+      if (areaOf(q) < 0) q.reverse();
+      if (c) x.scraps = x.scraps.filter((e) => e.from !== c);
+      x.scraps.push({ joint: 'cut', origin: F.origin, pivot: null, u: F.u, v: F.v, n: F.n, outline: q, holes: [], bones: [], ring: false, big: false, plain: 0, seam: null, mid: null });
     }
 
     // ---------- the pieces ----------
@@ -231,11 +276,28 @@ export function createCutting(D) {
       if (k && j.intact) for (const m of o.skins) if (m.skeleton.bones[k] === p.node) { m.skeleton.bones[k] = q.node; m.skeleton.boneInverses[k].premultiply(_m.makeTranslation(-q.shift.x, -q.shift.y, -q.shift.z)); }
     }
     for (const q of all) for (const kind of kit.slots) if (!p.ape.joints.some((j) => j.intact && j.kind === kind && (j.a === q || j.b === q))) D.cutSeam(q, kind);
+    // The blade went through the opening of a joint that still holds: the part beyond it was closed by this one, and is
+    // open now where the cut took that away (Shady, Dec 23: "you can see the inside and its air"). It gets its face there.
+    for (const j of p.ape.joints) {
+      if (broken || !j.intact || j.kind === 'mid' || !through.has(j.kind) || !(all.includes(j.a) || all.includes(j.b))) continue;
+      const o = all.includes(j.a) ? j.b : j.a, f = !o.faces?.[j.kind] && o.kit.caps.find((c) => c.joint === j.kind);
+      if (!f) continue;
+      const g = face(o, f, j.kind, false, true);
+      g.userData.plug = true;
+      g.scale.setScalar(0.9);   // (a little smaller and further in: the skin over the joint bends, this doesn't)
+      g.position.addScaledVector(f.n, -0.008);
+    }
     // faces that were open already go along, or are made again where the cut went through them
     const faces = p.faces ?? {};
     p.faces = {};
     for (const [kind, g] of Object.entries(faces)) {
-      const c = g.userData.cap, x = c && owner.get(c), touched = c && (c.joint === 'mid' ? parts.filter((e) => e.caps.some((f) => f.joint === 'mid')).length > 1 || !x?.caps.includes(c) : false);
+      const c = g.userData.cap, x = c && owner.get(c);
+      if (c?.joint === 'cut' && x && !x.caps.includes(c)) {   // an older cut, cut again: made anew below, on both sides
+        g.removeFromParent();
+        for (const m of g.userData.flat ?? []) m.removeFromParent();
+        continue;
+      }
+      const touched = c && (c.joint === 'mid' ? parts.filter((e) => e.caps.some((f) => f.joint === 'mid')).length > 1 || !x?.caps.includes(c) : false);
       if (touched) {
         g.removeFromParent();
         for (const m of g.userData.flat ?? []) m.removeFromParent();
@@ -266,8 +328,8 @@ export function createCutting(D) {
     for (const q of all) {
       let hollow = false, k = 0;
       for (const f of q.kit.caps) if (f.joint === 'cut' && !f.done) {
-        f.done = true; f.clean = !rough;
-        face(q, f, `cut${cutNo}_${k++}`, true);
+        f.done = true; f.clean ??= !rough;
+        face(q, f, `cut${cutNo}_${k++}`, !f.old);
         if (f.big || f.ring) hollow = true;
       }
       if (was || (hollow && HOLLOW[q.kind])) show(q);
@@ -351,6 +413,7 @@ export function createCutting(D) {
     for (const p of parts) { if (D.bodyOfPiece(p) !== body) continue; const r = slicePart(body, p, op.n, d, i ? isMid : hit, op.t + (i ? 'x' : ''), done[0]); i++; if (r) done.push(r); }
     if (!done.length) return null;
     const ape = body.ape;
+    ape.open = true;
     ape.total = (ape.total ?? 10) + done.reduce((a, r) => a + r.made.length, 0);
     // left and right still hang together down the middle, on both sides of the cut
     if (done.length > 1) {

@@ -92,14 +92,15 @@ export function createPunch(D) {
     if (mine && !T.pinned && !T.netHeld && !T.lodge) D.NET.ownBody?.(T);
     if (head && k > 0.35) D.dying.bleedFace(T.pieces, 0.6 * k);
   }
-  function hitBody(H, h, d, k) {
+  // power: x a fist's harm (clubs: weapons/flesh.js)
+  function hitBody(H, h, d, k, power = 1) {
     const { T, tp } = H, at = tp.node.localToWorld(H.hole.clone()), dir = d.clone(), ape = T.ape;
     strike(T, tp, at, dir, k, true);
-    D.breaks?.hit(tp, H.hole, dir, k, D.breaks.BREAK.punch);   // an arm: does the bone break?
+    D.breaks?.hit(tp, H.hole, dir, Math.min(1, k * Math.sqrt(power)), D.breaks.BREAK.punch);   // an arm: does the bone break? (a bat or a hammer does it more easily)
     D.send({ k: 'f', d: ape.id, p: tp.name, a: r2(at), v: r2(dir), s: Math.round(k * 100) });
     D.pulse(h, 0.6 + 0.4 * k, 60 + 60 * k);
     if (ape.dead) return;
-    ape.hurt = (ape.hurt ?? 0) + (PUNCH.hurt[0] + (PUNCH.hurt[1] - PUNCH.hurt[0]) * k) * (PART[tp.kind] ?? 0.5);
+    ape.hurt = (ape.hurt ?? 0) + (PUNCH.hurt[0] + (PUNCH.hurt[1] - PUNCH.hurt[0]) * k) * (PART[tp.kind] ?? 0.5) * power;
     if (ape.hurt < D.wounds.HURT.bleedOut || !T.pieces.some((p) => p.kind === 'torso')) return;
     D.wounds.kill(T, _v.copy(dir).multiplyScalar(1 + 1.5 * k).setY(0.6).clone());
     D.send({ k: 'k', d: ape.id, p: tp.name, s: 'fist' });
@@ -148,5 +149,5 @@ export function createPunch(D) {
     const tp = D.findPiece(d.d, d.p), T = tp && D.bodyOfPiece(tp);
     if (T) strike(T, tp, new THREE.Vector3().fromArray(d.a), new THREE.Vector3().fromArray(d.v).normalize(), clamp((d.s ?? 50) / 100, 0, 1), false);
   }
-  return { step, fromNet, fx, fists, PUNCH };
+  return { step, fromNet, fx, fists, PUNCH, blow: hitBody };
 }

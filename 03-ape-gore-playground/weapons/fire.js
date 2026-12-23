@@ -3,11 +3,12 @@
 // round, over steps and crates but not through walls, and burns out after a few seconds, leaving soot.
 //   you: standing in it costs health, and you go on burning for a moment after you get out
 //   bodies (gore, dummies): it catches the parts it touches and climbs from part to part; they flail, char, and die
+//   the map's own fires (bowls, furnaces: mapFires) burn you and the bodies the same way, and never go out
 //   the other apes: their own games say when they burn (their pose has AW.burn); flames on them here
 // Everything that burns is drawn in one go (look/fx.js flameMaterial), the soot in another; one lamp of the fixed
 // light pool that this map doesn't use goes to the nearest fire (never a new light: Quest frame rate rules).
 //
-// X: { root, W, SND, sound, colliders(), players(), flesh, dummies(), untouchable(nr), canBurn(), hurt(damage, by) }
+// X: { mapFires(): [{ x, y, z, s }] (y: the foot of the flame, s: its width in m), root, W, SND, sound, colliders(), players(), flesh, dummies(), untouchable(nr), canBurn(), hurt(damage, by) }
 import * as THREE from 'three';
 import { flameMaterial } from '../look/fx.js';
 import { FX } from '../look/surface.js';
@@ -121,10 +122,28 @@ export function createFire(G, X) {
     return null;
   }
 
+  // the map's own fires: nobody lit them (by: -1). A flame is about half as wide again as high as its fire is wide
+  const MAP_FIRE = { by: -1 };
+  function mapFireAt(x, y0, y1, z, r) {
+    for (const f of X.mapFires?.() ?? []) if (y0 < f.y + f.s * 1.3 && y1 > f.y - 0.06 && (f.x - x) ** 2 + (f.z - z) ** 2 < (f.s * 0.42 + r) ** 2) return MAP_FIRE;
+    return null;
+  }
+  // a black mark on the floor under p, and out of the way of an explosion's fire (flight.js)
+  function scorch(p, size) {
+    const drop = ray(_o.copy(p).setY(p.y + 0.1), DOWN, 1.5);
+    if (drop >= 1.5) return;
+    soot.setMatrixAt(sootN % MAXS, _m.compose(_p.set(p.x, p.y + 0.1 - drop + 0.003 + (sootN % 40) * 0.00003, p.z), _q.setFromAxisAngle(UP, sootN * 2.4), _s.set(size * 2.5, 1, size * 2.5)));
+    sootN++;
+    soot.count = Math.min(sootN, MAXS); soot.instanceMatrix.needsUpdate = true;
+  }
+  // a flamethrower caught you: you go on burning for a moment
+  function catchMe(by) { if (!X.canBurn()) return; if (!me.on) X.sound('light', G.camera.getWorldPosition(_p), 0.9, 0.8, 2); me.on = true; me.left = FIRE.afterFor; me.by = by; }
+
   function stepMe(dt) {
     if (!X.canBurn()) { me.on = false; me.left = 0; me.acc = 0; return; }
     G.camera.getWorldPosition(_p);
-    const tall = G.playerForm?.height ?? G.settings.height, P = pools.length ? burningAt(_p.x, _p.y - tall, _p.y, _p.z, 0.15) : null;
+    const tall = G.playerForm?.height ?? G.settings.height, P = (pools.length ? burningAt(_p.x, _p.y - tall, _p.y, _p.z, 0.15) : null) ?? mapFireAt(_p.x, _p.y - tall, _p.y + 0.1, _p.z, 0.12)
+      ?? G.hands.reduce((a, h) => a ?? (h.source && !G.LOST_ARMS[h.source.handedness === 'left' ? 'L' : 'R'] ? mapFireAt(h.pos.x, h.pos.y - 0.05, h.pos.y + 0.05, h.pos.z, 0.05) : null), null);   // (a hand in a fire bowl burns too)
     if (P) { if (!me.on) X.sound('light', _p, 0.9, 0.8, 2); me.on = true; me.left = FIRE.afterFor; me.by = P.by; me.acc += FIRE.standing * dt; }
     else if (me.on) { me.left -= dt; me.acc += FIRE.after * dt; if (me.left <= 0) { me.on = false; me.acc = 0; } }
     if (me.acc >= 4) { const k = Math.floor(me.acc); me.acc -= k; for (const h of G.hands) G.pulse(h, 0.5, 60); X.hurt(k, me.by); }
@@ -136,12 +155,12 @@ export function createFire(G, X) {
   const SIZE = { torso: 0.3, head: 0.26, upperarm: 0.19, forearm: 0.17, hand: 0.14 };
   let burning = false;
   function stepBodies(dt) {
-    if (!X.flesh || (!pools.length && !burning && !X.flesh.lit)) return;
+    if (!X.flesh || (!pools.length && !burning && !X.flesh.lit && !X.mapFires?.().length)) return;
     burning = false;
     for (const b of X.flesh.bodies()) {
       let worst = 0, by = null;
       for (const p of b.pieces) {
-        const e = p.node.matrixWorld.elements, x = e[12], y = e[13], z = e[14], P = pools.length ? burningAt(x, y - 0.3, y + 0.05, z, 0.08) : null;
+        const e = p.node.matrixWorld.elements, x = e[12], y = e[13], z = e[14], P = (pools.length ? burningAt(x, y - 0.3, y + 0.05, z, 0.08) : null) ?? mapFireAt(x, y - 0.1, y + 0.05, z, 0.05);
         if (P) light(p, P.by);
         const f = p.fire;
         if (!f || f.left <= 0) continue;
@@ -217,5 +236,5 @@ export function createFire(G, X) {
     sootN = 0; soot.count = 0; n = 0; flames.visible = false; burning = false;
     if (lamp) { lamp.intensity = 0; lamp = null; }
   }
-  return { pools, me, begin, flame, burst, step, clear, light: (p, by) => { light(p, by); burning = true; }, burningAt, FIRE, mats: [mat, soot.material] };
+  return { pools, me, begin, put, flame, scorch, catchMe, burst, step, clear, light: (p, by) => { light(p, by); burning = true; }, burningAt, FIRE, mats: [mat, soot.material] };
 }

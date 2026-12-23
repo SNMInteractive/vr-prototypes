@@ -20,8 +20,8 @@ import { COATS } from '../net/remote-apes.js';
 import { buildArenaLobby } from './lobby.js';
 import { buildPit } from './pit.js';
 import { buildMeatworks } from './meatworks.js';
-import { KINDS, SPEC, createWeapons, weaponSounds } from '../weapons/models.js';
-import { createArms, AW, arr } from '../weapons/arms.js';
+import { KINDS, SPEC, withA, createWeapons, weaponSounds } from '../weapons/models.js';
+import { createArms, AW, arr, heldKind } from '../weapons/arms.js';
 import { createFire } from '../weapons/fire.js';
 
 const URLQ = new URLSearchParams(location.search);
@@ -31,6 +31,7 @@ const T = { vote: 20, voteDone: 5, match: 300, end: 10, fruit: 60, bone: 45, dea
 const HP = { ape: 100, bone: 400, regenWait: 6, regen: 10, arm: 30, bleed: 14 };
 const POINTS = { ape: 1, bone: 3 };
 const MOUTH_R = 0.17, MAX_CORPSES = 5;
+const NO_FIRES = [];
 const FRUIT_ID = 9e6;   // the fruits' item ids start here (a dropped weapon: actor number * 1000 + a count)
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -95,7 +96,7 @@ export async function createArenaGame(G) {
 
   // ---------- the weapons (weapons/arms.js) and the molotovs' fires (weapons/fire.js) ----------
   const foes = () => (game.ph === 'match' && area !== lobby ? players().filter((nr) => nr !== myNr()) : []);
-  const fire = createFire(G, { root, W, SND, sound, colliders: () => area.colliders, players, flesh: G.flesh, dummies: () => (area === lobby ? lobby.dummies : []),
+  const fire = createFire(G, { mapFires: () => (area === lobby ? NO_FIRES : area.fires ?? NO_FIRES), root, W, SND, sound, colliders: () => area.colliders, players, flesh: G.flesh, dummies: () => (area === lobby ? lobby.dummies : []),
     untouchable, canBurn: () => fighting() && !me.dead && !(me.safeT > 0), hurt: (dmg, by) => burn(dmg, by) });
   const arms = createArms(G, W, sound, {
     root, colliders: () => area.colliders, pads: () => area.pads, place: () => areas.indexOf(area), padWait: T.pad, lie: T.lie,
@@ -160,14 +161,14 @@ export async function createArenaGame(G) {
   function die(by, kind, part) {
     if (me.dead) return;
     const head = G.camera.getWorldPosition(new THREE.Vector3()), yaw = r2(hunt.headYaw(G.camera.getWorldQuaternion(_q)));
-    const st = kind === 'bone' ? me.stab : SPEC[kind] && kind !== 'molotov' && me.last?.w === kind ? me.last : null;   // what it did to your body: a stab wound, a cut, holes
-    const tear = kind === 'bone' ? 'stab' : kind === 'molotov' ? 'burnt' : part === 'head' || part === 'L' || part === 'R' ? part : 'body', id = 500000 + myNr() * 1000 + (corpseN++ % 1000), p = arr(head);
+    const st = kind === 'bone' ? me.stab : SPEC[kind] && !SPEC[kind].burns && me.last?.w === kind ? me.last : null;   // what it did to your body: a stab wound, a cut, holes
+    const tear = kind === 'bone' ? 'stab' : SPEC[kind]?.burns ? 'burnt' : part === 'head' || part === 'L' || part === 'R' ? part : 'body', id = 500000 + myNr() * 1000 + (corpseN++ % 1000), p = arr(head);
     const lostArm = hunt.lost.get(myNr())?.[tear];
     hunt.makeCorpse(id, head, yaw, G.myColor, lostArm ? 'body' : tear, myNr(), st, kind ?? 'bled');
     pruneCorpses();
     send({ k: 'died', by, w: KINDS.indexOf(kind ?? ''), p: lostArm ? 'body' : tear, id, a: p, y: yaw, ...(st ? { st: { a: st.a, d: st.d, p: st.p, s: st.s, w: st.w } } : {}) });
     if (isMaster()) score(by, myNr());
-    fall(by, st?.s ? `STABBED YOU ${G.duel.WHERE[st.s]}` : kind === 'molotov' ? 'BURNED YOU TO DEATH' : kind === 'fist' ? 'PUNCHED YOU TO DEATH' : kind ? `KILLED YOU WITH ${kind === 'axe' ? 'AN' : 'A'} ${SPEC[kind].name}` : 'LEFT YOU TO BLEED OUT');
+    fall(by, st?.s ? `STABBED YOU ${G.duel.WHERE[st.s]}` : SPEC[kind]?.burns ? 'BURNED YOU TO DEATH' : kind === 'fist' ? 'PUNCHED YOU TO DEATH' : kind ? `KILLED YOU WITH ${withA(kind)}` : 'LEFT YOU TO BLEED OUT');
   }
   // the part of dying that is the same however it came
   function fall(by, how) {
@@ -182,7 +183,7 @@ export async function createArenaGame(G) {
     G.HOOKS.stun = T.dead;                                  // you lie there: your hands don't push
     flashRed(0.85);
     for (const h of G.hands) G.pulse(h, 1, 350);
-    say(by === myNr() || by < 0 ? 'YOU DIED' : label(by), by === myNr() || by < 0 ? '' : how, T.dead, '#ff4a30');
+    say(by === myNr() || by < 0 ? 'YOU DIED' : label(by), by === myNr() || by < 0 ? (how === 'BURNED YOU TO DEATH' ? 'YOU BURNED' : '') : how, T.dead, '#ff4a30');
   }
   function onDied(d, from) {
     hunt.makeCorpse(d.id, _v.fromArray(d.a).clone(), d.y, coatOf(from), d.p, from, d.st, KINDS[d.w] || 'bled');
@@ -329,7 +330,7 @@ export async function createArenaGame(G) {
     say('A BONE FRUIT HAS GROWN', 'FIND IT AND EAT IT TO BECOME BONEGRIN', 5, '#ff8a70');
     sound('ripe', s, 2.2, 1, 14);   // (it rings from where it grew: listen)
   }
-  const someoneHasFruit = () => hands.L?.kind === 'fruit' || hands.R?.kind === 'fruit' || players().some((nr) => { const a = awOf(nr); return nr !== myNr() && ((a & 15) === 5 || ((a >> 4) & 15) === 5); });
+  const someoneHasFruit = () => hands.L?.kind === 'fruit' || hands.R?.kind === 'fruit' || players().some((nr) => { const a = awOf(nr); return nr !== myNr() && (heldKind(a, 'L') === 'fruit' || heldKind(a, 'R') === 'fruit'); });
 
   // ---------- the rules, on the master ----------
   const stateMsg = () => ({ k: 'st', ph: game.ph, t: r2(game.t), m: game.m, vo: game.votes, sc: game.sc, b: game.bg, bn: game.bgN, bt: r2(game.bgT), fr: game.fr, l: game.last });
