@@ -1,13 +1,14 @@
 // The cosmetics store (the room north of the lobby's foyer; it was "coming soon" until Dec 13).
 // Shady's cosmetics stand on low pedestals, slowly turning: the top hat and the blue glasses. The DEV badge
 // is not sold here: it is for devs only (once player IDs exist). Poke the big button in front of a stand
-// (or click it on the desktop page) to put that piece on, poke it again to take it off. Everything is free
-// for now (no coins yet). A mirror on the back wall shows you wearing it; your choice is kept and the
+// (or click it on the desktop page) to put that piece on, poke it again to take it off. Everything in here is
+// free for now (coins buy monsters: lobby/monsters.js). A mirror on the back wall shows you wearing it; your choice is kept and the
 // other players see it (cosmetics.js, the pose message's `cos`).
 // The room itself is built with the lobby's helpers (ctx), so it merges into the lobby's meshes.
 import * as THREE from 'three';
 import { loadCosmetics } from '../cosmetics.js';
 import { makeCoin, drawCoinIcon } from '../coin.js';
+import { makeDeck, createPokes } from './poke.js';
 
 // what the store sells (ids from cosmetics.js COSMETICS), either side of the mirror; dx: metres from the middle
 const STANDS = [
@@ -30,7 +31,6 @@ export function buildStore(G, ctx) {
   place(sign([{ text: 'COSMETICS STORE', size: 96, color: '#ffd77a' }, { text: 'POKE A BUTTON TO WEAR IT  ·  FREE FOR NOW', size: 34 }], 4.2, 1.0), cx, 3.05, ROOM.z0 + 0.02, FACE.south);
 
   // ---- the stands ----
-  const btnGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.05, 24), rimGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.03, 24);
   const cushionGeo = new THREE.CylinderGeometry(0.2, 0.22, 0.06, 16);
   const cloth = (c) => surface.mat(c, null, { shine: 0, bump: 0.7, grain: 5, grainAmt: 0.7, foot: 0 });
   const velvet = cloth(0x7a1c2a);
@@ -45,18 +45,14 @@ export function buildStore(G, ctx) {
     // the low console in front: a box with a sloped top and a big round button
     const lz = z + 0.62, LH = 0.4;
     box2(x - 0.22, 0, lz - 0.16, x + 0.22, LH, lz + 0.16, MAT.woodDark);
-    const deck = new THREE.Group(); deck.position.set(x, LH + 0.02, lz); deck.rotation.x = 0.3; group.add(deck);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.36), MAT.iron); top.position.y = -0.02; deck.add(top);
-    const rim = new THREE.Mesh(rimGeo, MAT.iron); rim.position.y = 0.015; deck.add(rim);
-    const btnMat = new THREE.MeshBasicMaterial({ color: 0x555555 });
-    const btn = new THREE.Mesh(btnGeo, btnMat); btn.position.y = 0.035; deck.add(btn);
+    const deck = makeDeck(group, MAT, x, LH, lz);
     // the price card behind the piece, on a post: name, price, and whether you have it on
     const cc = document.createElement('canvas'); cc.width = 512; cc.height = 240;
     const ctex = new THREE.CanvasTexture(cc); ctex.colorSpace = THREE.SRGBColorSpace; ctex.anisotropy = 4;
     const card = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.42), new THREE.MeshBasicMaterial({ map: ctex, toneMapped: false }));
     place(card, x, 1.36, z - 0.32, FACE.south);
     box2(x - 0.03, PED_H, z - 0.37, x + 0.03, 1.15, z - 0.33, MAT.woodDark, false);
-    const st = { ...s, x, z, card, btn, btnMat, deck, show: null, down: 0, cool: 0, bit: G.COSMETICS?.find((c) => c.id === s.id)?.bit ?? 0 };
+    const st = { ...s, ...deck, x, z, card, show: null, bit: G.COSMETICS?.find((c) => c.id === s.id)?.bit ?? 0 };
     stands.push(st);
     drawCard(st);
   });
@@ -137,7 +133,9 @@ export function buildStore(G, ctx) {
     bi++;
   }
   place(sign([{ text: 'HATS · GLASSES · MORE SOON', size: 40 }], 2.4, 0.3), ROOM.x1 - 0.02, 2.25, ROOM.z1 - 2.9, FACE.west);
-  place(sign([{ text: 'TILL', size: 60 }, { text: 'COINS COMING SOON', size: 30, color: '#c8b890' }], 1.6, 0.5, { draw: (x, w, h) => { drawCoinIcon(x, 80, h / 2 - 18, 34); drawCoinIcon(x, w - 80, h / 2 - 18, 34); } }), ROOM.x0 + 0.02, 1.55, tz, FACE.east);
+  const tillSign = () => sign([{ text: 'TILL', size: 60 }, { text: `YOU HAVE ${G.wallet.coins} COINS`, size: 30, color: '#c8b890' }], 1.6, 0.5, { draw: (x, w, h) => { drawCoinIcon(x, 80, h / 2 - 18, 34); drawCoinIcon(x, w - 80, h / 2 - 18, 34); } });
+  const till = place(tillSign(), ROOM.x0 + 0.02, 1.55, tz, FACE.east);
+  G.wallet.onChange(() => { till.material.map.dispose(); till.material.map = tillSign().material.map; });
   // the coin (Shady's design): a big one turning on a little iron stand by the till, and stacks of small ones
   const coinStand = { x: ROOM.x0 + 0.4, z: tz - 0.75 };
   put(new THREE.CylinderGeometry(0.07, 0.09, 0.03, 10), MAT.iron, coinStand.x, 0.685, coinStand.z);
@@ -176,39 +174,16 @@ export function buildStore(G, ctx) {
   rugEdge.rotation.x = -Math.PI / 2; rugEdge.position.set(cx, 0.004, rug.position.z); group.add(rugEdge);
 
   // ---- each frame: the pieces turn, the buttons press when a hand comes onto them ----
-  const inside = new Map(), _l = new THREE.Vector3();
+  const pokes = createPokes(G, stands, press);
   let t = 0, worn = -1;
   function step(dt) {
     t += dt;
     if (bigCoin) { bigCoin.rotation.y += dt * 1.2; bigCoin.position.y = 1.01 + Math.sin(t * 2) * 0.01; }
     if (worn !== G.myCosmetics) { worn = G.myCosmetics; for (const s of stands) drawCard(s); }   // (changed elsewhere: ?wear=)
     for (const st of stands) {
-      st.cool -= dt; st.down = Math.max(0, st.down - dt);
-      st.btn.position.y = 0.035 - (st.down > 0 ? 0.022 : 0);
       if (st.show) { st.show.rotation.y += dt * 0.6; st.show.position.y = SHOW_Y + Math.sin(t * 1.6 + st.x) * 0.02; }
     }
-    if (!G.renderer.xr.isPresenting) return;
-    for (const h of G.hands) {
-      if (!h.source) continue;
-      let hit = null;
-      for (const st of stands) {   // the palm, or the tip of the finger you see
-        st.deck.worldToLocal(_l.copy(h.pos));
-        if (_l.y > -0.03 && _l.y < 0.1 && Math.hypot(_l.x, _l.z) < 0.15) hit = st;
-        else if (G.indexTip(h, _l) && st.deck.worldToLocal(_l) && _l.y > -0.03 && _l.y < 0.055 && Math.hypot(_l.x, _l.z) < 0.12) hit = st;
-      }
-      const was = inside.get(h);
-      inside.set(h, hit);
-      if (hit && hit !== was) press(hit, h);   // a poke counts when the hand comes onto it
-    }
+    pokes.step(dt);
   }
-  // desktop page: click a button (or the piece)
-  function click(ray) {
-    const targets = stands.flatMap((s) => [s.btn, ...(s.show ? [s.show] : [])]);
-    const hit = ray.intersectObjects(targets, true)[0];
-    if (!hit) return false;
-    const st = stands.find((s) => { let o = hit.object; while (o) { if (o === s.btn || o === s.show) return true; o = o.parent; } return false; });
-    if (st) { st.cool = 0; press(st, null); }
-    return !!st;
-  }
-  return { stands, step, click, press, lightPos: new THREE.Vector3(cx, ROOM.h - 0.6, (ROOM.z0 + ROOM.z1) / 2) };
+  return { stands, step, click: pokes.click, press, lightPos: new THREE.Vector3(cx, ROOM.h - 0.6, (ROOM.z0 + ROOM.z1) / 2) };
 }

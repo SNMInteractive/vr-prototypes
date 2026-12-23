@@ -139,7 +139,7 @@ export function createTunnels(D) {
       if (!other) continue;
       const pos = Float32Array.from(other.pos), d = _v.subVectors(p.kit.center, o.kit.center);
       for (let i = 0; i < pos.length; i += 3) { pos[i] += d.x; pos[i + 1] += d.y; pos[i + 2] += d.z; }
-      out.get(o).push({ pos, nor: other.nor, col: other.col, uv: other.uv, idx: other.idx });
+      out.get(o).push({ pos, nor: other.nor, col: other.col, uv: other.uv, idx: other.idx, hole: other.hole });
     }
     for (const [p, list] of out) if (p.shapes?.length || list.length) { p.shapes = list; p.redraw = true; }
   }

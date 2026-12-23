@@ -13,7 +13,7 @@ import { HIDDEN } from './batch.js';
 const ATTRS = { position: 3, normal: 3, color: 3, tone: 3, toneUv: 2, skinIndex: 4, skinWeight: 4 };
 const _m = new THREE.Matrix4(), _c = new THREE.Vector3(), _p = new THREE.Vector3();
 
-// D: scene, bodies, woundMat, spatter() (the blood on them, gore/spatter.js)
+// D: scene, bodies, woundMat, holeMat (bullet holes, gore/holes.js), spatter() (the blood on them, gore/spatter.js)
 export function createSkins(D) {
   const apes = new Map();      // ape -> { parts, bones, mesh, own, wounds }
   const root = new THREE.Group();
@@ -53,7 +53,7 @@ export function createSkins(D) {
     let geo, own = !fresh;
     if (fresh && whole?.key === key) { geo = whole.geo; let v = 0, i = 0, b = 0; for (const s of parts) { s.v0 = v; s.i0 = i; s.base = b; v += s.nv; i += s.ni; b += s.nb; for (const k in ATTRS) { s.seen[k] = s.geo.attributes[k]; s.vers[k] = s.geo.attributes[k].version; } } }
     else { geo = build(parts); if (fresh && !whole) whole = { key, geo }; else own = true; }
-    if (!S) { S = { ape, mesh: null, wounds: null }; apes.set(ape, S); }
+    if (!S) { S = { ape, mesh: null, wounds: null, holes: null }; apes.set(ape, S); }
     else if (S.own) S.mesh.geometry.dispose();
     if (S.skel) S.skel.dispose();
     const skel = new THREE.Skeleton(Array(nb).fill(stub), Array(nb).fill(stub.matrixWorld));
@@ -153,12 +153,12 @@ export function createSkins(D) {
     }
     sh.skin = g.attributes.skinIndex; sh.si = I; sh.sw = W;
   }
-  function drawWounds(S) {
-    S.woundsOld = false;
+  function drawWounds(S) { S.woundsOld = false; S.woundSkel = S.skel; drawSome(S, 'wounds', D.woundMat, false); drawSome(S, 'holes', D.holeMat, true); }
+  function drawSome(S, kind, mat, hole) {   // (bullet holes have a material of their own: two draws at most)
     let nv = 0, ni = 0;
-    for (const s of S.parts) for (const sh of s.p.shapes ?? []) { nv += sh.pos.length / 3; ni += sh.idx.length; }
-    if (S.wounds) S.wounds.geometry.dispose();
-    if (!nv) { if (S.wounds) S.wounds.visible = false; return; }
+    for (const s of S.parts) for (const sh of s.p.shapes ?? []) if (!sh.hole === !hole) { nv += sh.pos.length / 3; ni += sh.idx.length; }
+    if (S[kind]) S[kind].geometry.dispose();
+    if (!nv) { if (S[kind]) S[kind].visible = false; return; }
     const g = new THREE.BufferGeometry(), at = (n, T = Float32Array) => new THREE.BufferAttribute(new T(nv * n), n);
     const pos = at(3), nor = at(3), col = at(3), uv = at(2), si = at(4, Uint16Array), sw = at(4), idx = new (nv > 65535 ? Uint32Array : Uint16Array)(ni);
     let v = 0, k = 0;
@@ -168,6 +168,7 @@ export function createSkins(D) {
       done.add(s.p);
       const c = s.p.kit.center;
       for (const sh of s.p.shapes ?? []) {
+        if (!sh.hole !== !hole) continue;
         if (sh.skin !== s.m.geometry.attributes.skinIndex) weigh(sh, s.p, s.m);
         const n = sh.pos.length / 3;
         for (let i = 0; i < n; i++) { pos.array[(v + i) * 3] = sh.pos[i * 3] + c.x; pos.array[(v + i) * 3 + 1] = sh.pos[i * 3 + 1] + c.y; pos.array[(v + i) * 3 + 2] = sh.pos[i * 3 + 2] + c.z; }
@@ -179,23 +180,23 @@ export function createSkins(D) {
     }
     g.setAttribute('position', pos); g.setAttribute('normal', nor); g.setAttribute('color', col); g.setAttribute('uv', uv); g.setAttribute('skinIndex', si); g.setAttribute('skinWeight', sw);
     g.setIndex(new THREE.BufferAttribute(idx, 1));
-    if (!S.wounds) {
-      S.wounds = new THREE.SkinnedMesh(g, D.woundMat);
-      S.wounds.matrixAutoUpdate = false;
-      S.wounds.boundingSphere = S.mesh.boundingSphere;
-      root.add(S.wounds);
+    let W = S[kind];
+    if (!W) {
+      W = S[kind] = new THREE.SkinnedMesh(g, mat);
+      W.matrixAutoUpdate = false;
+      W.boundingSphere = S.mesh.boundingSphere;
+      root.add(W);
     }
-    S.wounds.geometry = g;
-    S.wounds.visible = true;
-    S.wounds.bindMode = 'detached';
-    S.wounds.bind(S.skel, _m.identity());
-    S.woundSkel = S.skel;
+    W.geometry = g;
+    W.visible = true;
+    W.bindMode = 'detached';
+    W.bind(S.skel, _m.identity());
   }
 
   function drop(S) {
     if (S.own) S.mesh.geometry.dispose();
     S.mesh.removeFromParent();
-    if (S.wounds) { S.wounds.geometry.dispose(); S.wounds.removeFromParent(); }
+    for (const W of [S.wounds, S.holes]) if (W) { W.geometry.dispose(); W.removeFromParent(); }
     S.skel.dispose();
     apes.delete(S.ape);
     D.spatter()?.drop(S.ape);
@@ -210,10 +211,10 @@ export function createSkins(D) {
       const S = apes.has(ape) ? check(apes.get(ape), pieces) : make(ape, pieces);
       for (const s of S.parts) s.shown = true;
       for (const p of pieces) if (p.redraw) { p.redraw = false; S.woundsOld = true; }
-      if (S.woundsOld || (S.wounds && S.woundSkel !== S.skel)) drawWounds(S);
+      if (S.woundsOld || ((S.wounds || S.holes) && S.woundSkel !== S.skel)) drawWounds(S);
     }
     for (const b of D.bodies) if (b.pieces && !b.obj.visible) for (const p of b.pieces) { const s = apes.get(b.ape)?.byPiece.get(p); if (s) s.shown = false; }
     for (const S of apes.values()) pose(S);
   }
-  return { apes, sync, root, HIDDEN };
+  return { apes, sync, root, weigh, HIDDEN };
 }

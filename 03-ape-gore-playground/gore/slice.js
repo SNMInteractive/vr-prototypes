@@ -376,7 +376,7 @@ export function cutShape(sh, n, d, c) {
     const M = maker(g), ix = sh.idx;
     for (let t = 0; t < ix.length; t += 3) M.piece([ix[t], ix[t + 1], ix[t + 2]], s, up);
     const G = M.empty ? null : M.done(), h = G?.attributes, i2 = G?.index.array;
-    out[up] = G && { pos: h.position.array, nor: h.normal.array, col: h.color.array, uv: h.uv.array, idx: i2 };
+    out[up] = G && { pos: h.position.array, nor: h.normal.array, col: h.color.array, uv: h.uv.array, idx: i2, hole: sh.hole };
   }
   return { up: out[1], down: out[-1] };
 }
