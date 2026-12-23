@@ -19,7 +19,7 @@ import { createTerminal } from './terminal.js';
 import { bracket, nlerpQ } from './smooth.js';
 
 const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app (free plan: 20 players online at once)
-const APP_VERSION = 'ape-playground-6';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists)
+const APP_VERSION = 'ape-playground-8';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20 };
