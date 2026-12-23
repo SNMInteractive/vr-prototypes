@@ -334,7 +334,8 @@ export function createArms(G, W, sound, X) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * sp.spread;
       _pd.copy(d).addScaledVector(_rt, Math.cos(a) * r).addScaledVector(_up, Math.sin(a) * r).normalize();
       let t = rayWorld(o, _pd, sp.reach);
-      const wall = t < sp.reach;
+      const wall = t < sp.reach && _hitN.lengthSq() > 0;
+      const to = t;
       _end.copy(o).addScaledVector(_pd, t);
       if (mine) for (const it of items.values()) if (it.kind === 'molotov' && !it.broke && segSeg(o, _end, it.p, _v.copy(it.p).setY(it.p.y + 0.12)) < 0.07) { it.broke = new THREE.Vector3(0, 1, 0); it.live = it.rest = true; }   // (a bottle lying there: shot, it goes up)
       const ape = mine ? rayApes(o, _pd, t) : null, body = mine ? ape?.nr : hitOf(o, _pd, t, struck);   // (the same pellets, so the same holes on every screen)
@@ -353,6 +354,8 @@ export function createArms(G, W, sound, X) {
         _end.copy(o).addScaledVector(_pd, t);
       }
       if (i < 5) W.tracer(o, _end);
+      // its hole in the wall: a bullet goes on through an ape into it, shot stays in
+      if (wall && (kind !== 'shotgun' || !(ape || body != null || (!mine && X.flesh?.ray(o, _pd, to))))) G.marks.bullet(_v.copy(o).addScaledVector(_pd, to), _pd, X.flesh?.GUN[kind]?.hole ?? 0.008);
       if (wall && !ape && i % 2 === 0) W.spray(_end, _hitN, 0xffc070, 4);
     }
     for (const nr of left) pierce(nr, kind, o, d, false);   // (they stood a little elsewhere on this screen)
@@ -484,7 +487,25 @@ export function createArms(G, W, sound, X) {
         W.spray(H.prev.b, _hitN, 0xffe0a0, 7); sound('clang', _bb, 0.55, 1, 2); G.pulse(H.h, 0.7, 40);
       }
     }
+    if (!sp.club) score(H, speed > sp.speed[0] * 0.7 && !H.flesh?.in);
     H.prev.a.copy(_ba); H.prev.b.copy(_bb); H.prev.rel.copy(_rel);
+  }
+  // Where the blade runs into a wall, floor or prop it scores it, from where it went in to where it came out (look/marks.js)
+  const _sc = new THREE.Vector3();
+  function score(H, fast) {
+    const len = _sc.subVectors(_bb, _ba).length(), d = _sc.divideScalar(len), t = fast ? rayWorld(_ba, d, len) : len, M = H.score;
+    if (t < len && _hitN.lengthSq() > 0) {
+      const at = _v.copy(_ba).addScaledVector(d, t);
+      if (M && M.n.equals(_hitN) && M.a.distanceTo(at) < 0.9) { M.b.copy(at); return; }
+      if (M) scored(H, M);
+      H.score = { a: at.clone(), b: at.clone(), n: _hitN.clone(), way: _sw.clone() };
+    } else if (M) scored(H, M);
+  }
+  function scored(H, M) {
+    H.score = null;
+    if (M.a.distanceTo(M.b) < 0.04) M.b.copy(M.a).addScaledVector(M.way.addScaledVector(M.n, -M.way.dot(M.n)).normalize(), 0.04);   // (just a nick)
+    G.marks.slash(M.a, M.b, M.n);
+    send({ k: 'mk', a: arr(M.a), b: arr(M.b), n: arr(M.n) });
   }
   function onMelee(d, from) {   // (a hit from a blade, or a broken bone: gore/duel.js)
     const dir = new THREE.Vector3().fromArray(d.d), at = new THREE.Vector3().fromArray(d.a);
@@ -567,6 +588,7 @@ export function createArms(G, W, sound, X) {
     else if (d.k === 'dw') { if (W.has(KINDS[d.w])) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; if (d.b) { it.in = d.b; it.wait = 1.5; X.flesh?.lodged(d.b, it.mesh); } if (it.kind === 'molotov') thrown(it); if (d.f) sendOff(it, false); } }
     else if (d.k === 'sh') onShot(d, from);
     else if (d.k === 'hit') onMelee(d, from);
+    else if (d.k === 'mk') G.marks.slash(new THREE.Vector3().fromArray(d.a), new THREE.Vector3().fromArray(d.b), new THREE.Vector3().fromArray(d.n));
     else if (d.k === 'bm') { removeItem(d.i); X.fire.burst(new THREE.Vector3().fromArray(d.p), new THREE.Vector3().fromArray(d.n), d.s, from); }
     else return air.onMessage(d, from);
     return true;

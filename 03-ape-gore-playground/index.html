@@ -79,6 +79,7 @@ import { createFeel } from './gore/feel.js';
 import { createCutting } from './gore/cut.js';
 import { createTunnels } from './gore/tunnels.js';
 import { createHoles, holeMaterial } from './gore/holes.js';
+import { createMarks } from './look/marks.js';
 import { createFlesh } from './weapons/flesh.js';
 import { buildFruitStand } from './weapons/playground.js';
 import { RACKS, buildRack } from './weapons/racks.js';
@@ -4242,6 +4243,8 @@ const wounds = createWounds({ bodies, kit: () => APE_KIT, NET, emitBlood, playSo
 
 const holes = createHoles({ mat: HOLE_MAT, spatter, skins, emitBlood, flesh: () => flesh });   // bullet holes, also in living players (gore/holes.js)
 
+const marks = createMarks(scene, world);   // what shots and blades leave on walls, floors and props (look/marks.js)
+
 // cutting a body anywhere (gore/cut.js)
 const dying = createDying({ bodies, batches, spatter, emitBlood, playSound, eyeMat: EYE_MAT, kit: () => APE_KIT });   // eyes and mouths (gore/dying.js)
 const cutting = createCutting({ scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, buildRag, ragFromNodes, unstretch, spreadPoints, addStrand, emitBlood, gush, spawnGib, playSound, cutSeam, bodyOfPiece, findPiece,
@@ -4278,7 +4281,7 @@ function clearBodies() {
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
   tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
-  blood.clear(); spatter.wash();
+  blood.clear(); spatter.wash(); marks.clear();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
 }
@@ -4290,7 +4293,7 @@ function resetDummies() {
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
   tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
-  blood.clear(); spatter.wash();
+  blood.clear(); spatter.wash(); marks.clear();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
   armoryReset?.();
@@ -4323,6 +4326,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB) ripApe(b, null, null, pA, pB);
 });
 window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto.marks = marks;
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -5873,6 +5877,7 @@ function teleport(pos, yaw) {
 // Everything the online code (net/) and the baboon game (baboon/) use from here
 const G = {
   NET, CLEAN, batches, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, feel, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
+  marks,
   toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
@@ -5940,7 +5945,7 @@ function monsterMap(m) {
 }
 let arenaArea = null;
 function setArea(a) {
-  arenaArea = a;
+  arenaArea = a; marks.clear();
   colliders = a.colliders;
   spawnPoint = a.spawn; spawnYaw = a.spawnYaw;
   envNow = { ...a.env, lamp: 0 };
@@ -6047,7 +6052,7 @@ function prewarmShaders(root, extra = []) {
   for (const p of APE_KIT?.pieces ?? []) for (const o of p.organs ?? []) gore.add(o.mat);
   // (what draws them all together, gore/batch.js and skins.js, are shaders of their own; warmGore() has filled the batches by then)
   for (const m of [M.bone, M.boneRim]) batches.ready(m);
-  const together = () => { const g = new THREE.Group(), s = new THREE.SkinnedMesh(PREWARM_GEO, M.wound); g.add(s, new THREE.SkinnedMesh(PREWARM_GEO, HOLE_MAT), new THREE.SkinnedMesh(PREWARM_GEO, APE_LOOKS[0].body.userData.bloody(CLEAN))); return prewarmShaders(batches.root).then(() => prewarmShaders(g)); };
+  const together = () => { const g = new THREE.Group(), s = new THREE.SkinnedMesh(PREWARM_GEO, M.wound); g.add(s, new THREE.Mesh(PREWARM_GEO, marks.mat), new THREE.SkinnedMesh(PREWARM_GEO, HOLE_MAT), new THREE.SkinnedMesh(PREWARM_GEO, APE_LOOKS[0].body.userData.bloody(CLEAN))); return prewarmShaders(batches.root).then(() => prewarmShaders(g)); };
   prewarmShaders(null, [...gore]).then(() => prewarmShaders(blood.root)).then(together).then(() => prewarmShaders(world)).then(() => prewarmShaders(lobby.group));
 }
 
@@ -6092,7 +6097,7 @@ const STEPS = [
   function gutsStep(dt) { guts.step(dt); },
   stepHandBlood, stepBlood,
   function dyingStep(dt) { dying.step(dt); },
-  function spatterStep(dt) { spatter.step(dt); holes.step(); },
+  function spatterStep(dt) { spatter.step(dt); holes.step(); marks.step(); },
   stepMapButtons, stepModePickers,
   function lobbyStep(dt) { if (currentMap === 'lobby') lobby.step(dt); },
   function airStep(dt) { if (currentMap === 'playground') { worldBeam.step(dt); worldAir(dt, camera.getWorldPosition(_apePos)); } },
