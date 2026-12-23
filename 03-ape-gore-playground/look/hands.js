@@ -67,7 +67,8 @@ export function shrinkPlayerHands(scene, info) {
   // the wrist joint on the grip (x to the hand's side, y up the arm): right at the hand's bone, where the arm's skin ends
   const w = bones.hand_L.getWorldPosition(new THREE.Vector3()).sub(V(info.grips.L.origin));
   info.wristAt = [-w.dot(V(info.grips.L.x)), w.dot(V(info.grips.L.y))];
-  for (const S of ['L', 'R']) for (const m of skins) if (m.name.endsWith(`hand_${S}`)) tuck(m.geometry, V(info.grips[S].origin), V(info.grips[S].y), S === 'L' ? -1 : 1, info.wristAt[1]);
+  // (a welded wrist is one skin with the arm: there is no end to tuck away, and moving it would open the join)
+  if (info.wrist !== 'welded') for (const S of ['L', 'R']) for (const m of skins) if (m.name.endsWith(`hand_${S}`)) tuck(m.geometry, V(info.grips[S].origin), V(info.grips[S].y), S === 'L' ? -1 : 1, info.wristAt[1]);
   info.arm_lower = bones.forearm_L.getWorldPosition(new THREE.Vector3()).distanceTo(bones.hand_L.getWorldPosition(new THREE.Vector3()));
   for (const w of [info.watch, info.hud]) if (w) {   // (as far above the joint as they were: a bent wrist doesn't push the arm over the watch's face)
     const k = across(w.y);
