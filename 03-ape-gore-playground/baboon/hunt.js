@@ -264,6 +264,7 @@ export function createHunt(G, kit, X) {
   function makeCorpse(id, head, yaw, color, tear, nr, stab = null, how = null) {
     const cry = (at) => { if (X.deathCry) X.deathCry(at, tear, nr, how); else if (tear !== 'stab' && tear !== 'burnt') sound('roar', at, 2.4, 1.1); };
     const b = spawnDummyAt(id, head, yaw, color);
+    G.holes?.onto(b, nr === myNr() ? 'me' : nr);
     const gone = nr === myNr() ? G.LOST_ARMS : lost.get(nr);
     for (const S of ['L', 'R']) if (gone?.[S]) { const { arm } = tearArmOff(b, S, true); if (arm) { G.disposeApe(arm); G.removeBody(arm); } }
     if (stab?.w) {   // killed by a weapon: what it did to the body (weapons/flesh.js)

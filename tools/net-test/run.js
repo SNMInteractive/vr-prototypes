@@ -357,15 +357,17 @@ async function weaponChecks(browser) {
   await B.evaluate(async () => { await X.head(1.6, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.25, 1.25, 0.45); window.__xr.controllers.right.position.set(0.25, 1.25, 0.45); window.__proto.duel.me.safe = 0; await X.frames(6); });
   await A.evaluate(() => X.head(-0.4, 0, 3.6, [1, 0]));
   await sleep(600);
-  let shots = 0;
+  let shots = 0, worn = null;
   for (; shots < 5 && !(await B.evaluate(() => window.__proto.duel.me.dead)); shots++) {
     const saw = await A.evaluate(async (n) => { const s = X.w.shapesOf(n).find((x) => x.part === 'body'); if (!s) return false; const t = s.a.clone().lerp(s.b, 0.4).toArray(); await X.aim('right', [t[0] - 1.3, t[1], t[2]], t); await X.shoot(); return true; }, nB);
     if (!saw) console.log('  A doesn\'t see B');
     await sleep(350);
+    if (shots === 1) { const n = (q, k) => q.evaluate((key) => { const P = window.__proto, W = P.holes.worn.get(P.spatter.hosts.get(key)); return W ? [W.list.filter((e) => !e.out).length, W.list.filter((e) => e.out).length, [...W.meshes.values()].reduce((t, m) => t + m.geometry.index.count, 0) > 0] : [0, 0, false]; }, k); worn = [await n(A, nB), await n(B, 'me')]; }
   }
+  ok(worn?.every(([i, o, drawn]) => i === 2 && o >= 1 && drawn), `two shots in, B is alive with two bullet holes in it, on both screens (${JSON.stringify(worn)}: in, out)`);
   const dead = await until(B, () => window.__proto.duel.me.dead, null, 3000);
-  const holes = await both(() => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8 && b.pieces.some((q) => q.shapes?.length)));
-  ok(dead && shots === 4 && holes, `A shoots B: dead after ${shots} shots in the chest, its body with the holes in it on both screens`);
+  const holes = await both(() => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8 && b.ape.holed >= 4 && b.pieces.reduce((n, q) => n + (q.shapes?.filter((e) => e.hole).length ?? 0), 0) >= 4)) && await both(() => !window.__proto.holes.worn.size);
+  ok(dead && shots === 4 && holes, `A shoots B: dead after ${shots} shots in the chest, its body with all those holes in it on both screens`);
   ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100, null, 7000), 'B is back a few seconds later');
   // a molotov thrown at dummy 3: fire there for both, it burns to death; B steps in it and burns too
   await A.evaluate(() => X.press('right', 'squeeze', 0));
