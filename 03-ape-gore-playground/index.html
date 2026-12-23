@@ -2263,7 +2263,7 @@ function stepBleeding(b, dt) {
 
 function checkRips(dt = 0.0139) {
   for (const b of bodies.slice()) {
-    if (b.rag) for (const J of b.rag.joints) J.slack = 0;
+    if (b.rag) for (const J of b.rag.joints) J.pull = 0;
     b.stretch = null;
     if ((b.kind !== 'dummy' && b.kind !== 'ape') || !b.primary || !b.secondary) { b.pullWas = null; b.pullV = 0; continue; }
     if (!HOOKS.canRip()) continue;   // the baboon map: only the baboon tears things
@@ -2340,7 +2340,7 @@ function stretchJoint(b, pull, half = false) {
     if (j.kind === 'mid') continue;
     const A = R.linkByPiece.get(j.a), B = R.linkByPiece.get(j.b);
     const slack = k * (STRETCH_CAP[j.kind] ?? 0.1) * (j === pick ? 1 : STRETCH_SIDE);
-    for (const J of R.joints) if ((J.A === A && J.B === B) || (J.A === B && J.B === A)) J.slack = slack;
+    for (const J of R.joints) if ((J.A === A && J.B === B) || (J.A === B && J.B === A)) J.pull = slack;
     most = Math.max(most, slack);
   }
   b.stretchT = (b.stretchT ?? 0) - 1;
@@ -2366,20 +2366,24 @@ function unstretch(b) {
   b.stretched = null;
   b.obj.updateMatrixWorld(true);
 }
-function applyStretch(b) {
+// how much a joint counts as the one about to tear: the widest does, those near it partly (picking just one made the
+// arm hop when two gaps were about the same)
+const neckShare = (gap, topGap) => THREE.MathUtils.smoothstep(gap / topGap, 0.65, 1);
+const STRETCH_BACK = 13;      // 1/s: how fast the torn end of a stretched arm shrinks back (it was its old length again in one frame)
+function applyStretch(b, dt = 1 / 72) {
   unstretch(b);
   const R = b.rag;
   if (!R || b.sleeping || !b.obj.visible) { b.stretch = null; return; }
   // the joint gaps; the biggest is the one about to tear
-  let top = null, topGap = 0.02, any = false;
+  let topGap = 0.02, any = false;
   for (const J of R.joints) {
     jointEnds(J);
     J.gap = _stA.distanceTo(_stB);
     if (J.gap > 0.004) any = true;
-    if (J.gap > topGap) { topGap = J.gap; top = J; }
+    topGap = Math.max(topGap, J.gap);
   }
   const mid = b.stretch?.mid && R.links.includes(b.stretch.mid) && b.primary && b.secondary ? b.stretch : null;
-  if (!any && !mid) { b.stretch = null; return; }
+  if (!any && !mid && !b.pieces.some((p) => p.torn)) { b.stretch = null; return; }
   const held = (p) => p === b.primary?.piece || p === b.secondary?.piece;
   const canStretch = (L) => L.parts.length === 1 && STRETCHY[L.kind] && !held(L.parts[0].piece);
   const out = [];
@@ -2390,7 +2394,7 @@ function applyStretch(b) {
     const p = L.parts[0].piece, off = L.parts[0].off;
     // its two ends (the joint pivots, or the cap where a joint already tore): where they are now, and
     // where they go to fill the gaps
-    let moved = false;
+    let moved = p.torn = false;
     ENDS[p.kind].forEach((kind, e) => {
       const c = p.kit.caps.find((c_) => c_.joint === kind);
       const J = R.joints.find((J_) => J_.kind === kind && (J_.A === L || J_.B === L));
@@ -2399,12 +2403,19 @@ function applyStretch(b) {
         lp.copy(J.A === L ? J.rA : J.rB).sub(off);   // node-local pivot
         jointEnds(J);
         const own = J.A === L ? _stA : _stB, other = J.A === L ? _stB : _stA;
-        const f = (J === top ? 1 - STRETCH_NECK : 1) * (canStretch(J.A === L ? J.B : J.A) ? 0.5 : 1);
+        const f = (1 - STRETCH_NECK * neckShare(J.gap, topGap)) * (canStretch(J.A === L ? J.B : J.A) ? 0.5 : 1);
         tp.copy(own).lerp(other, J.gap > 0.004 ? f : 0);
         if (J.gap > 0.004) moved = true;
+        ((p.pulled ??= {})[kind] ??= new THREE.Vector3()).subVectors(tp, own).applyQuaternion(_stQ.copy(L.q).conjugate());   // (in the part's frame)
       } else {
         lp.copy(c ? (c.pivot ?? c.origin) : p.kit.center).sub(p.kit.center);
         tp.copy(lp).add(off).applyQuaternion(L.q).add(L.x);
+        const back = p.pulled?.[kind];   // it has torn here: what it was stretched by goes back
+        if (back) {
+          back.multiplyScalar(Math.exp(-STRETCH_BACK * dt));
+          if (back.lengthSq() > 9e-6) { tp.add(_stE.copy(back).applyQuaternion(L.q)); moved = p.torn = true; }
+          else delete p.pulled[kind];
+        }
       }
     });
     if (!moved) continue;
@@ -2890,7 +2901,13 @@ function spawnApe(x, y, z, id = 0, opts = {}) {
 // how much of its bounding box each part fills (mass): the big round cartoon head much less than the rest,
 // so a body held up by one hand hangs head up, below the shoulder
 const RAG_FILL = { head: 0.3, skull: 0.3 };
-const RAG = { sub: 8, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, maxPop: 2, holdK: 4000, holdDamp: 12, density: 450 };
+const RAG = { sub: 8, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, maxPop: 2, maxTurn: 6, maxSpin: 22, maxSpeed: 9, maxShove: 1.5, recoil: [1, 7], hang: [16, 9], holdK: 4000, holdDamp: 12, density: 450 };
+// What stops a dummy from jumping when it is ripped (Shady, Dec 23: "when you try to rip them they some times can
+// glitch"): a stretched joint goes back at recoil[0] m/s + recoil[1] m/s per m of gap (it closed in one frame, so the
+// arms shot across at 100+ m/s when something tore); a joint bent past its limit turns back at maxTurn rad/s; an arm
+// inside the body is pushed out at maxShove m/s; a body torn in half swings between your hands at up to hang[1] rad/s,
+// closing hang[0] of the way a second. No part goes maxSpeed m/s faster than the
+// one that is held, or spins faster than maxSpin rad/s (a loose hand on the end of a whipped arm did).
 const RAG_LIMITS = {   // radians
   neck: { swing: 0.45, twist: 0.6 },
   shoulder: { swing: 1.8, twist: 1.0 },
@@ -2968,14 +2985,21 @@ function ragAngle(b1, b2, n) {
   return Math.atan2(_rg.crossVectors(_re, _rf).dot(n), _re.dot(_rf));
 }
 // Keep the angle about n between lo and hi.
-function ragLimit(A, B, b1, b2, n, lo, hi) {
+// How much of an overshoot (a joint past its limit, an arm inside the body) to undo this substep: at most `most`. What
+// is left is let be (o[k]) and goes down by `most` a substep, so the parts come back at a steady pace: pushing on it
+// every substep would add up to a speed that whips them back and forth.
+function ragOver(o, k, over, most) {
+  const keep = (o[k] = Math.max(0, (o[k] ?? 0) - most, over - most));
+  return Math.max(0, over - keep);
+}
+function ragLimit(J, A, B, b1, b2, n, lo, hi, most) {
   const phi = ragAngle(b1, b2, n);
-  if (phi > hi) ragAngular(A, B, n, phi - hi);
-  else if (phi < lo) ragAngular(A, B, n, phi - lo);
+  const back = ragOver(J, 'overTurn', Math.max(phi - hi, lo - phi), most);
+  if (back > 0) ragAngular(A, B, n, phi > hi ? back : -back);
 }
 
 function ragJoint(J, h) {
-  const A = J.A, B = J.B;
+  const A = J.A, B = J.B, most = RAG.maxTurn * h;
   _ra.copy(J.rA).applyQuaternion(A.q);
   _rb.copy(J.rB).applyQuaternion(B.q);
   _rs.copy(B.x).add(_rb).sub(A.x).sub(_ra);
@@ -2990,25 +3014,27 @@ function ragJoint(J, h) {
     const a1 = _ra.copy(J.axis).applyQuaternion(A.q), a2 = _rb.copy(J.axis).applyQuaternion(B.q);
     _rh.crossVectors(a1, a2);
     const s = _rh.length();
-    if (s > 1e-6) ragAngular(A, B, _rh.divideScalar(s), Math.asin(Math.min(1, s)));
+    const off = ragOver(J, 'overSwing', Math.atan2(s, a1.dot(a2)), most);
+    if (s > 1e-6 && off > 0) ragAngular(A, B, _rh.divideScalar(s), off);
     _rh.copy(J.axis).applyQuaternion(A.q);
-    ragLimit(A, B, _ra.copy(J.ref).applyQuaternion(A.q), _rb.copy(J.ref).applyQuaternion(B.q), _rh, L.lo - J.rest, L.hi - J.rest);
+    ragLimit(J, A, B, _ra.copy(J.ref).applyQuaternion(A.q), _rb.copy(J.ref).applyQuaternion(B.q), _rh, L.lo - J.rest, L.hi - J.rest, most);
     return;
   }
   // swing: the part's axis stays inside a cone round the parent's cone axis
   const aw = _rb.copy(J.axis).applyQuaternion(B.q), cw = _ra.copy(J.cone).applyQuaternion(A.q);
   const ang = Math.acos(Math.max(-1, Math.min(1, cw.dot(aw))));
-  if (ang > L.swing) {
+  const out = ragOver(J, 'overSwing', ang - L.swing, most);
+  if (out > 0) {
     _rh.crossVectors(cw, aw);
     const s = _rh.length();
-    if (s > 1e-6) ragAngular(A, B, _rh.divideScalar(s), ang - L.swing);
+    if (s > 1e-6) ragAngular(A, B, _rh.divideScalar(s), out);
   }
   // twist about the part's axis
   _rh.copy(J.axis).applyQuaternion(A.q).add(_rb.copy(J.axis).applyQuaternion(B.q));
   const len = _rh.length();
   if (len < 0.2) return;
   _rh.divideScalar(len);
-  ragLimit(A, B, _ra.copy(J.perp).applyQuaternion(A.q), _rb.copy(J.perp).applyQuaternion(B.q), _rh, -L.twist, L.twist);
+  ragLimit(J, A, B, _ra.copy(J.perp).applyQuaternion(A.q), _rb.copy(J.perp).applyQuaternion(B.q), _rh, -L.twist, L.twist, most);
 }
 
 // Build the ragdoll of an ape body from its parts as they are now (world poses of the part nodes).
@@ -3120,6 +3146,12 @@ function ragFromNodes(b, R = b.rag) {
     pc.piece.node.matrixWorld.decompose(L.x, L.q, _rs);
     L.x.sub(_rd.copy(pc.off).applyQuaternion(L.q));
   }
+  ragKeepGaps(R);
+}
+// The body was put in place by something else than the ragdoll (it tore, another player let go of it): joints that are
+// open now close at their own pace (stepRagdoll) instead of in one frame.
+function ragKeepGaps(R) {
+  for (const J of R.joints) { jointEnds(J); const gap = _stA.distanceTo(_stB); J.slack = gap > 0.003 ? gap : 0; }
 }
 
 // Part nodes from the link poses (the body's root follows its heaviest link).
@@ -3153,18 +3185,28 @@ function ragHold(b, h) {
 
 // A body being torn in half hangs between your two hands instead of from the first one: turned so its two sides
 // face the hands that hold them, its middle half way between.
-const _bh = new THREE.Vector3(), _bh2 = new THREE.Vector3(), _bhq = new THREE.Quaternion();
-function betweenHands(b, held) {
+// It starts from where the body is (b.hang) and swings over from there, so it never jumps, whichever way the hands
+// are when they take hold; turning the first hand still turns it.
+const _bh = new THREE.Vector3(), _bh2 = new THREE.Vector3(), _bhq = new THREE.Quaternion(), _bhq2 = new THREE.Quaternion();
+function betweenHands(b, held, dt) {
   const T = tearing.tearOf(b), A = b.primary, B = b.secondary;
-  if (!T?.hands || A.ragLink !== held || B.ragLink !== held) return;
-  const w = Math.min(1, T.age * 5);
+  if (!T?.hands || A.ragLink !== held || B.ragLink !== held) { b.hang = null; return; }
   _bh.subVectors(B.ragPt, A.ragPt);
   _bh2.subVectors(B.pos, A.pos);
-  if (_bh.length() < 0.03 || _bh2.length() < 0.03) return;
+  if (_bh.length() < 0.03 || _bh2.length() < 0.03) { b.hang = null; return; }
+  const H = (b.hang ??= { q: _kq.clone() }), k = 1 - Math.exp(-RAG.hang[0] * dt);
+  // turned along with the first hand since last frame...
+  _bhq2.copy(H.q).invert().premultiply(_kq);
+  H.q.copy(_kq);
+  _kq.copy(held.q).premultiply(_bhq2).normalize();
+  // ...then turned the shortest way so its sides face the hands
   _bhq.setFromUnitVectors(_bh.normalize().applyQuaternion(_kq), _bh2.normalize()).multiply(_kq);
-  _kq.slerp(_bhq, w);
-  _bh.addVectors(A.ragPt, B.ragPt).multiplyScalar(-0.5).applyQuaternion(_bhq).addScaledVector(A.pos, 0.5).addScaledVector(B.pos, 0.5);
-  _kx.lerp(_bh, w);
+  const turn = _kq.angleTo(_bhq);
+  if (turn > 1e-5) _kq.slerp(_bhq, Math.min(k, RAG.hang[1] * dt / turn));
+  _bh.addVectors(A.ragPt, B.ragPt).multiplyScalar(-0.5).applyQuaternion(_kq).addScaledVector(A.pos, 0.5).addScaledVector(B.pos, 0.5);
+  _kx.copy(held.x);
+  if (b.lift) _kx.sub(b.lift);
+  _kx.lerp(_bh, k);
 }
 
 // your two hands (h1, h2) take the two sides of a body that has already started to give: go on pulling and it tears
@@ -3178,6 +3220,17 @@ function holdHalves(b, h1, h2) {
   b.ripStart = 0.24;
 }
 
+// Hold a body down so that the rest of it is squeezed into the floor (or a wall) and the part in your hand gives way:
+// it comes up as far as it has to, and goes back to your hand when there is room again.
+function ragLift(b, dt) {
+  const lift = (b.lift ??= new THREE.Vector3());
+  let worst = null;
+  for (const L of b.rag.links) if (!L.kin && L.hit && L.overIn > (worst?.overIn ?? 0.004)) worst = L;
+  if (worst) lift.addScaledVector(worst.hitN, Math.min(3 * dt, worst.overIn * 0.35));
+  else if (!b.rag.links.some((L) => L.hit && !L.kin && L.hitN.dot(lift) > 0)) lift.setLength(Math.max(0, lift.length() - 0.4 * dt));   // (not while it still lies on it: that would bob)
+  return lift;
+}
+
 function stepRagdoll(b, dt) {
   if (b.pinned && !b.stand) return;
   const R = b.rag;
@@ -3188,6 +3241,7 @@ function stepRagdoll(b, dt) {
   const spit = b.spit && !stand && R.links.includes(b.spit.L) && b.spit.L !== b.primary?.ragLink ? b.spit : null;   // on a blade (weapons/flesh.js)
   const held = spit ? spit.L : b.primary ? b.heldLink : lodge ?? stand?.L;
   if (b.sleeping && !held && !b.stabPins) return;
+  const lift = b.primary && !spit && !lodge && !stand ? ragLift(b, dt) : (b.lift = null);
   for (const L of R.links) L.kin = L === held;
   if (held) {
     if (stand) _m.copy(wounds.rock(b, dt));
@@ -3195,7 +3249,8 @@ function stepRagdoll(b, dt) {
     else if (lodge) _m.multiplyMatrices(b.lodge.tp.node.matrixWorld, b.lodge.rel);
     else _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
     _m.decompose(_kx, _kq, _rs);
-    if (b.primary && b.secondary && !spit) betweenHands(b, held);
+    if (b.primary && b.secondary && !spit) betweenHands(b, held, dt); else b.hang = null;
+    if (lift) _kx.add(lift);
     if (!lodge && !stand) holdAboveGround(held.samples, _kx, _kq);
     if (spit) spit.pushed(_rs.subVectors(_kx, spit.x));   // (against the floor the blade goes further in)
     _kx0.copy(held.x); _kq0.copy(held.q);
@@ -3212,7 +3267,10 @@ function stepRagdoll(b, dt) {
       L.x.addScaledVector(L.v, h);
       ragRotate(L, _rs.copy(L.w).multiplyScalar(h));
     }
-    for (const J of R.joints) ragJoint(J, h);
+    for (const J of R.joints) {   // (a little every substep: all of a frame's worth in one would be a kick)
+      J.slack = Math.max(J.pull ?? 0, (J.slack ?? 0) - (RAG.recoil[0] + RAG.recoil[1] * (J.slack ?? 0)) * h);
+      ragJoint(J, h);
+    }
     if (soft) {   // second hand: a stiff spring from its grab point to the hand
       const L = soft.ragLink;
       _ra.copy(soft.ragPt).applyQuaternion(L.q);
@@ -3227,7 +3285,8 @@ function stepRagdoll(b, dt) {
       ragPull(L, _ra, _rs, 1 / RAG.holdK, h, pin.fmax * h * h);
     }
     for (const C of R.cols) {   // arms against torso and head
-      const T = C.T, L = C.L;
+      const T = C.T, L = C.L, most = RAG.maxShove * h;
+      C.over = Math.max(0, (C.over ?? 0) - most);
       for (const sp of C.samples) {
         _rb.copy(sp).applyQuaternion(L.q);
         const pl = _re.copy(L.x).add(_rb).sub(T.x).applyQuaternion(_rtq.copy(T.q).conjugate()).sub(C.c);
@@ -3235,11 +3294,17 @@ function stepRagdoll(b, dt) {
         if (k >= 1 || k < 0.15) continue;
         _rt.copy(pl).divideScalar(k).add(C.c).applyQuaternion(T.q);   // nearest-ish surface point, from T's centre
         _rs.copy(L.x).add(_rb).sub(T.x).sub(_rt);
+        const deep = _rs.length();
+        if (deep - C.over > most) C.over = deep - most;
+        if (deep <= C.over) continue;
+        _rs.multiplyScalar((deep - C.over) / deep);
         ragPositional(T, _rt, L, _rb, _rs, 0, h);
       }
     }
     for (const L of R.links) {   // the floor and the boxes
       if (L.kin) continue;
+      L.hit = 0;   // the deepest it is in something (L.overIn: how much of that is still to come out)
+      L.overIn = held ? Math.max(0, (L.overIn ?? 0) - RAG.maxPop * h) : 0;
       for (const sp of L.samples) {
         _rb.copy(sp).applyQuaternion(L.q);
         _rh.copy(L.x).add(_rb);
@@ -3250,12 +3315,19 @@ function stepRagdoll(b, dt) {
         // would give it (that shot dummies off at hundreds of m/s): only RAG.maxPop m/s of it becomes speed
         const extra = depth - RAG.maxPop * h;
         // (the whole body moves, so the joints don't yank the other parts after it)
-        if (extra > 0) {
+        // (one you hold can't move out of the way: its parts come out bit by bit, or its joints would pull them back in,
+        // and it shook when you pressed it on the floor)
+        if (held) {
+          if (extra > L.overIn) L.overIn = extra;
+          depth -= L.overIn;
+          if (depth <= 0) continue;
+        } else if (extra > 0) {
           for (const K of R.links) if (!K.kin) { K.x.addScaledVector(_cn, extra); K.xp.addScaledVector(_cn, extra); }
           _rh.addScaledVector(_cn, extra); depth -= extra;
         }
         const vn = _rs.crossVectors(L.w, _rb).add(L.v).dot(_cn);
         if (vn < impact) { impact = vn; _cp.copy(_rh); }
+        if (depth > L.hit) { L.hit = depth; L.hitV = Math.max(0, vn); (L.hitN ??= new THREE.Vector3()).copy(_cn); (L.hitR ??= new THREE.Vector3()).copy(sp); }
         ragPositional(null, null, L, _rb, _rs.copy(_cn).multiplyScalar(-depth), 0, h);
         // friction: undo the sliding of the contact point this substep, up to friction x the push
         _rb.copy(sp).applyQuaternion(L.q);
@@ -3270,6 +3342,15 @@ function stepRagdoll(b, dt) {
       L.v.subVectors(L.x, L.xp).divideScalar(h);
       _rq.copy(L.qp).conjugate().premultiply(L.q);
       L.w.set(_rq.x, _rq.y, _rq.z).multiplyScalar((_rq.w >= 0 ? 2 : -2) / h);
+    }
+    for (const L of R.links) {   // being pushed out of the floor is not a jump: it leaves no faster than it was already going
+      if (L.kin || !L.hit) continue;
+      _ra.copy(L.hitR).applyQuaternion(L.q);
+      const up = _rs.crossVectors(L.w, _ra).add(L.v).dot(L.hitN) - L.hitV;
+      if (up <= 0) continue;
+      _rp.copy(L.hitN).multiplyScalar(-up / ragW(L, _ra, L.hitN));
+      L.v.addScaledVector(_rp, L.invM);
+      L.w.add(ragInvI(L, _rn.crossVectors(_ra, _rp), _ri));
     }
     const jd = 1 - Math.exp(-RAG.jointDamp * h);
     for (const J of R.joints) {   // joints are a little stiff: they damp the swinging
@@ -3307,7 +3388,10 @@ function stepRagdoll(b, dt) {
       }
     }
     const ld = (1 - RAG.linDamp * h) * R.settle, ad = (1 - RAG.angDamp * h) * R.settle;
-    for (const L of R.links) if (!L.kin) { L.v.multiplyScalar(ld); L.w.multiplyScalar(ad); }
+    for (const L of R.links) if (!L.kin) {
+      L.v.multiplyScalar(ld); L.w.multiplyScalar(ad).clampLength(0, RAG.maxSpin);
+      if (held) L.v.sub(held.v).clampLength(0, RAG.maxSpeed).add(held.v);
+    }
   }
   if (impact < -1 && clock.elapsedTime - (b.lastSound ?? -1) > 0.15) {   // thud on hard landings
     b.lastSound = clock.elapsedTime;
@@ -3343,6 +3427,7 @@ function ragNetApply(b, a, k = 1) {
     L.q.slerp(_rq.fromArray(a, i * 7 + 3).normalize(), k);
     L.v.set(0, 0, 0); L.w.set(0, 0, 0);
   });
+  ragKeepGaps(R);
   ragToNodes(b);
 }
 // Pose and motion of every link, for network sync: [x y z, qx qy qz qw, vx vy vz, wx wy wz] per link.
@@ -5963,7 +6048,7 @@ const STEPS = [
   function gameAfterNet(dt) { mapGame()?.afterNet(dt); },   // (held apes sit in the baboon's hand)
   function fleshStep(dt) { flesh.step(dt); },
   function lodgedStep(dt) { stepLodged(lodged, dt); },
-  function stretchStep() { for (const b of bodies) if (b.rag) applyStretch(b); },
+  function stretchStep(dt) { for (const b of bodies) if (b.rag) applyStretch(b, dt); },
 ];
 const DRAW = [
   function skinsDraw() { SKIN_TICK++; /* (bones are posed for this frame now) */ scene.updateMatrixWorld(); skins.sync(); },

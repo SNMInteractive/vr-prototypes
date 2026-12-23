@@ -15,6 +15,7 @@
 // FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
 // nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
 // WALL_ONLY=1: pushing off walls and running along them.
+// RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -678,6 +679,51 @@ async function fuzzChecks(browser) {
   ok(!errs.length && res.every((r) => !r.err) && alive.every((n) => n > 3), `${secs} s of anything on ${maps.join(', ')} (seed ${seed}): no errors, and the game still runs`);
 }
 
+// ---------- ripping dummies: nothing jumps ----------
+// The game's own loop is stopped and stepped by hand at 72 Hz, two hands pull a dummy apart, and points on its skin are
+// followed from frame to frame. (Before Dec 23 an arm next to a tear jumped up to 0.9 m in one frame.)
+function ripMotion([from, to, speed, dir]) {
+  const P = window.__proto, G = P.G, V = G.scene.position.constructor, dt = 1 / 72, [h1, h2] = P.hands;
+  G.renderer.setAnimationLoop(null);
+  for (const h of P.hands) { h.held = h.piece = h.eye = null; }
+  P.resetDummies();
+  const b = P.bodies.find((x) => x.ape && x.pinned), at = (n) => b.pieces.find((p) => p.name === n).node.getWorldPosition(new V());
+  const put = (h, p) => { const was = h.pos.clone(); G.scene.attach(h.grip); h.grip.matrixAutoUpdate = true; h.grip.position.copy(p); h.grip.updateMatrixWorld(true); h.pos.copy(p); h.vel.subVectors(p, was).divideScalar(dt); };
+  const x1 = at(from), x2 = at(to), d = dir ? new V(...dir).normalize() : x2.clone().sub(x1).normalize(), last = new Map();
+  [[h1, 'left', x1], [h2, 'right', x2]].forEach(([h, side, x]) => { h.source = { handedness: side, gamepad: { buttons: [{ value: 0 }], axes: [0, 0, 0, 0] } }; put(h, x); h.vel.set(0, 0, 0); P.grab(h); });
+  let jump = 0, shake = 0, n = 0, torn = false;
+  for (let f = 0; f < 150; f++) {
+    const m = Math.min(0.75, Math.max(0, (f - 10) * dt * speed)) / 2;
+    put(h1, x1.clone().addScaledVector(d, -m)); put(h2, x2.clone().addScaledVector(d, m));
+    P.checkRips(dt);
+    for (const o of P.bodies.slice()) if (o.rag && !o.pinned) P.stepRagdoll(o, dt);
+    P.tearing.step(dt);
+    const mine = P.bodies.filter((o) => o.ape === b.ape);
+    torn ||= mine.length > 1;
+    for (const o of mine) {
+      P.applyStretch(o, dt); o.obj.updateMatrixWorld(true);
+      for (const p of o.pieces) for (const u of [0.13, 0.37, 0.61, 0.89]) {
+        const mesh = p.skins[0], pos = mesh.geometry.attributes.position, i = (u * p.kit.meshes[0].geo.attributes.position.count) | 0;
+        const x = mesh.applyBoneTransform(i, new V().fromBufferAttribute(pos, i)).applyMatrix4(mesh.matrixWorld), k = p.name + u, was = last.get(k), v = was && x.clone().sub(was.x);
+        if (v) jump = Number.isFinite(v.length()) ? Math.max(jump, v.length()) : Infinity;
+        if (was?.v && f > 40) { shake += v.distanceTo(was.v); n++; }
+        last.set(k, { x, v });
+      }
+    }
+  }
+  return { torn, jump: +jump.toFixed(3), shake: +(1000 * shake / n).toFixed(2) };
+}
+async function ripChecks(browser) {
+  const A = await openClient(browser, 'A');
+  const out = {};
+  for (const c of [['head_L', 'forearm_R', 0.35], ['upperarm_L', 'forearm_R', 0.35], ['forearm_L', 'head_L', 1.2], ['head_L', 'forearm_L', 0.35], ['hand_L', 'upperarm_R', 0.35], ['torso_L', 'torso_R', 0.35]]) out[c.slice(0, 2).join(' > ')] = await A.evaluate(ripMotion, c);
+  console.log('  rips', JSON.stringify(out));
+  ok(Object.values(out).every((r) => r.torn && r.jump < 0.2), `ripped anywhere, no part jumps (most in a frame: ${Math.max(...Object.values(out).map((r) => r.jump))} m)`);
+  const down = await A.evaluate(ripMotion, ['head_L', 'hand_R', 0.6, [-0.3, 1, 0.2]]);
+  console.log('  squeezed', JSON.stringify(down));
+  ok(down.shake < 4, `squeezed against the floor it doesn't shake (${down.shake} mm)`);
+}
+
 // ---------- the lobby in a pretend headset: every button and paint tin with the tip of the finger you see ----------
 async function lobbyChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
@@ -809,6 +855,7 @@ async function roomsCheck(p, room) {
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
+  if (process.env.RIPS_ONLY) { await ripChecks(browser); await browser.close(); return; }
   if (process.env.FRUIT_ONLY) { await fruitChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');
   if (process.env.ROOMS_ONLY) { await roomsCheck(A, 'public-1'); await browser.close(); return; }
@@ -1203,6 +1250,7 @@ async function roomsCheck(p, room) {
   await roomsCheck(bab, 'code-42');
   await A.screenshot({ path: path.join(OUT, 'A-desktop.png') });
   for (const p of [A, B, C]) { leave(p); await p.close(); }
+  await ripChecks(browser);
   await weaponChecks(browser);
   await arenaChecks(browser);
   await browser.close();
