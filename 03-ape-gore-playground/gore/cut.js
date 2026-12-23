@@ -251,7 +251,7 @@ export function createCutting(D) {
     for (const w of ws.splice(0)) { const q = nearest(w.artery ?? w.pts[0]); for (const pt of w.pts) pt.sub(q.shift); w.artery?.sub(q.shift); w.piece = q; q.wounds.push(w); }
     for (const s of sh) {
       const q0 = nearest(_v2.set(s.pos[0], s.pos[1], s.pos[2]).clone()), two = cutShape(s, n, d, c0);
-      const put = (e, q) => { if (!e) return; const pos = Float32Array.from(e.pos); for (let i = 0; i < pos.length; i += 3) { pos[i] -= q.shift.x; pos[i + 1] -= q.shift.y; pos[i + 2] -= q.shift.z; } (q.shapes ??= []).push({ pos, nor: e.nor, col: e.col, uv: e.uv, idx: e.idx }); q.redraw = true; };
+      const put = (e, q) => { if (!e) return; const pos = Float32Array.from(e.pos); for (let i = 0; i < pos.length; i += 3) { pos[i] -= q.shift.x; pos[i + 1] -= q.shift.y; pos[i + 2] -= q.shift.z; } (q.shapes ??= []).push({ pos, nor: e.nor, col: e.col, uv: e.uv, idx: e.idx, hole: e.hole }); q.redraw = true; };
       if (!two.up || !two.down || !deep) put(s, q0);
       else { put(two.up, all.find((q) => q.part.side > 0) ?? q0); put(two.down, all.find((q) => q.part.side < 0) ?? q0); }
     }
