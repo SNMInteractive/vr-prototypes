@@ -51,8 +51,13 @@ export function createHunt(G, kit, X) {
     }
   }
   const kitOf = (nr) => X.kitOf?.(nr) ?? kit;
+  // the computer Bonegrin's dead foot scrapes along: a smear of blood where it was dragged
+  function smear(from, to, speed) {
+    if (speed < 0.6 || Math.random() < 0.4) return;
+    G.addDecal((from.x + to.x) / 2, from.y, (from.z + to.z) / 2, 0.1 + Math.random() * 0.05, { stretch: 2.6, angle: Math.atan2(to.x - from.x, to.z - from.z) });
+  }
   function makeMonster(of = kit) {
-    const m = createBaboon(of, { groundAt: X.map.groundAt, onPlant: (k, p, s, l, mode) => onPlant(k, p, s, l, m, mode) });
+    const m = createBaboon(of, { groundAt: X.map.groundAt, onPlant: (k, p, s, l, mode) => onPlant(k, p, s, l, m, mode), onDrag: smear });
     m.bloody = true;
     m.kit = of;
     m.dripT = 0;
@@ -255,7 +260,9 @@ export function createHunt(G, kit, X) {
   }
   // tear: what comes off; 'cloth': nothing yet, whoever holds it is about to tear it slowly (gore/tear.js); 'stab':
   // nothing, a bone did it (stab: where, gore/duel.js)
-  function makeCorpse(id, head, yaw, color, tear, nr, stab = null) {
+  // how: the weapon it was, for the Arena's X.deathCry (nothing: a monster tore it apart)
+  function makeCorpse(id, head, yaw, color, tear, nr, stab = null, how = null) {
+    const cry = (at) => { if (X.deathCry) X.deathCry(at, tear, nr, how); else if (tear !== 'stab' && tear !== 'burnt') sound('roar', at, 2.4, 1.1); };
     const b = spawnDummyAt(id, head, yaw, color);
     const gone = nr === myNr() ? G.LOST_ARMS : lost.get(nr);
     for (const S of ['L', 'R']) if (gone?.[S]) { const { arm } = tearArmOff(b, S, true); if (arm) { G.disposeApe(arm); G.removeBody(arm); } }
@@ -264,14 +271,14 @@ export function createHunt(G, kit, X) {
       G.flesh.finish(b, stab.w, tear, at, new THREE.Vector3().fromArray(stab.d).normalize());
       G.emitBlood(at, _v2.set(0, 1, 0), 40, 3.2, 1.2);
       G.addDecal(head.x, X.map.groundAt(head.x, head.z, head.y), head.z, 0.5, { grow: 1.5 });
-      sound('roar', at, 2.4, 1.1);
+      cry(at);
       return { part: bodyOf(pA), pA, partB: bodyOf(pB), pB };
     }
     if (tear === 'cloth' || tear === 'stab' || tear === 'burnt') {   // (it stays whole)
       const pA = piece(b, 'torso_L'), pB = piece(b, 'torso_R');
       if (stab) G.duel.woundIt(b, stab); else G.wounds.kill(b);
       if (tear === 'burnt') G.flesh.ignite(b);
-      if (tear === 'cloth') { pA.node.getWorldPosition(_v); sound('roar', _v, 2.4, 1.1); }
+      cry(pA.node.getWorldPosition(_v));
       return { part: b, pA, partB: b, pB };
     }
     const [a, c] = TEARS[tear] || TEARS.body;
@@ -282,7 +289,7 @@ export function createHunt(G, kit, X) {
     G.emitBlood(_v, _v2.set(0, 1, 0), 40, 3.2, 1.2);
     const g = X.map.groundAt(head.x, head.z, head.y);
     G.addDecal(head.x, g, head.z, 0.6, { grow: 1.5 });
-    sound('roar', _v, 2.4, 1.1);
+    cry(_v);
     return { part: bodyOf(pA), pA, partB: bodyOf(pB), pB };
   }
   // an arm torn off an ape, hanging by its hand from the baboon's hand (at), held there if it is yours (h)

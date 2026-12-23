@@ -19,6 +19,7 @@
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
 // MAIN_ONLY=1: without the rips, weapons, monsters and Arena at the end (they have their own switches: run them side by side).
 // MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
+// BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -465,6 +466,42 @@ async function punchApes(browser, iwer, until) {
   ok(ahp < 95 && ahp > 65, `a punch in an Arena match takes health (${Math.round(ahp)} left)`);
   for (const q of [A, B]) { leave(q); await q.close(); }
 }
+// ---------- the computer Bonegrin's limp (baboon/limp.js) ----------
+async function limpChecks(browser) {
+  const C = await openClient(browser, 'C', '?map=baboon&monstermap=lair');
+  await C.waitForFunction(() => window.__proto.baboon?.ai.m?.root.visible, null, { timeout: 120000 });
+  const got = await C.evaluate(() => {
+    // it runs on its own clock here: 60 steps a second, the ape held in front of it or out of its sight
+    const g = window.__proto.baboon, ai = g.ai, cam = window.__net.G.camera, V = ai.pos.constructor, dt = 1 / 60, was = cam.position.clone(), w = new V();
+    const run = (secs, chase) => {
+      const o = { surge: 0, n: 0, went: 0, miss: 0, down: 0, headMin: 9, headMax: 0, jump: 0, bad: 0 }, prev = ai.pos.clone(), head = ai.m.model.getObjectByName('Head'), h0 = new V(), h1 = new V();
+      let first = true;
+      for (let i = 0; i < secs / dt; i++) {
+        if (chase) { ai.state = 'run'; ai.lostT = 0; ai.t = Math.min(ai.t, 0.5); ai.stuck = 0; ai.ballT = 9; cam.position.set(ai.pos.x + Math.sin(i * dt * 0.7) * 6, 1, ai.pos.z + Math.cos(i * dt * 0.7) * 6); }
+        else cam.position.set(0, 60, 0);
+        cam.updateMatrixWorld(true);
+        g.debug.stepAI(dt);
+        o.n++; o.surge += ai.m.surge; o.went += Math.hypot(ai.pos.x - prev.x, ai.pos.z - prev.z); prev.copy(ai.pos);
+        head.getWorldPosition(h1); if (!isFinite(h1.x + h1.y + h1.z)) o.bad++;
+        o.headMin = Math.min(o.headMin, h1.y - ai.pos.y); o.headMax = Math.max(o.headMax, h1.y - ai.pos.y);
+        if (!first) o.jump = Math.max(o.jump, h1.distanceTo(h0)); first = false; h0.copy(h1);
+        for (const l of ai.m.limbs) if (l.hand && l.plant && !l.sw && ai.state !== 'notice') { ai.m.model.getObjectByName(l.k + '_Hand').getWorldPosition(w); o.down++; o.miss += Math.hypot(w.x - l.cur.x, w.z - l.cur.z); }
+      }
+      return { surge: +(o.surge / o.n).toFixed(2), speed: +(o.went / secs).toFixed(2), miss: +(o.miss / Math.max(1, o.down)).toFixed(3), headMin: +o.headMin.toFixed(2), headMax: +o.headMax.toFixed(2), jump: +o.jump.toFixed(2), bad: o.bad };
+    };
+    ai.state = 'walk'; ai.t = 0; ai.alert = 0;
+    const walk = run(60, false);
+    // the chase in the open, round in a circle: nothing in the way for a while
+    const walls = g.map.colliders.splice(0); ai.pos.set(0, 0, -8); ai.vel.set(0, 0, 0); ai.jump = null; ai.m.teleport();
+    const chase = run(40, true);
+    g.map.colliders.push(...walls); cam.position.copy(was);
+    return { walk, chase };
+  });
+  ok(got.walk.speed > 0.5 && got.walk.headMax - got.walk.headMin > 0.2 && got.walk.headMin > 0.4 && got.walk.miss < 0.06 && !got.walk.bad, `Bonegrin limps about: it gets somewhere, its body heaves, its head stays off the ground, its hands stay where they are planted (${JSON.stringify(got.walk)})`);
+  ok(got.chase.speed > 3.3 && got.chase.speed < 3.9 && got.chase.headMin > 0.4 && got.chase.miss < 0.12 && got.chase.jump < 0.35 && !got.chase.bad, `its chase lurches but is as fast on average as the smooth one was (3.6 m/s round this circle), and nothing jumps (${JSON.stringify(got.chase)})`);
+  leave(C); await C.close();
+}
+
 async function punchBonegrin(browser, iwer, until, map, name) {
   // alone with the computer Bonegrin: a hard punch staggers him, a second right after does not, he comes on
   const C = await openClient(browser, 'C', `?map=baboon&monstermap=${map}`, iwer);
@@ -507,7 +544,8 @@ async function monsterChecks(browser) {
   const where = (p) => p.evaluate(() => { const P = window.__proto, g = P.baboon; return [g.map.id, P.colliders === g.map.colliders, g.maps.filter((m) => m.group.visible).map((m) => m.id).join('+')].join(); });
   await sleep(600);
   ok(mapWheel && after && await where(A) === 'crypt,true,crypt' && await where(B) === 'crypt,true,crypt', `the map wheel, then everybody is in the crypt (A ${await where(A)}, B ${await where(B)})`);
-  const start = (nr) => A.evaluate((n) => window.__proto.baboon.debug.setPhase('round', 170, { order: [1, 2], pick: n, dead: new Set(), win: null }), nr);
+  const master = await A.evaluate(() => { const r = window.__net.G.NET.roster(); return r.master === r.me; }) ? A : B;   // (its word counts)
+  const start = (nr) => master.evaluate((n) => window.__proto.baboon.debug.setPhase('round', 170, { order: [1, 2], pick: n, dead: new Set(), win: null }), nr);
   const seenAs = (p, nr) => p.evaluate((n) => { const m = window.__proto.baboon.debug.remoteMonsters.get(n); return m ? `${m.monster.id}${m.root.visible ? '' : ' hidden'}` : 'none'; }, nr);
   await start(nB);
   await until(B, () => window.__proto.baboon.iAmBaboon); await until(A, (n) => window.__proto.baboon.debug.remoteMonsters.get(n)?.monster.id === 'gravetail', nB);
@@ -531,10 +569,11 @@ async function monsterChecks(browser) {
   const on = await aimAt(0), risen = await until(A, (n) => window.__proto.baboon.debug.remoteMonsters.get(n)?.tail.up > 0.6, nB, 4000);
   ok(aside[0] === 0 && aside[1] && calledOff === 0 && on[0] === nA && on[2] > 0.6 && risen, `the tail is aimed: beside A it marks nobody, closing the grip calls it off, on A it locks, and A sees it rise (${aside}; ${calledOff}; ${on}; ${risen})`);
   await letGo();
+  const cd = await B.evaluate(() => window.__proto.baboon.debug.whip.cooldown);
   const whipped = await until(A, () => window.__proto.baboon.dead, null, 5000);
   const again = await aimAt(0); await letGo();
-  const cd = await B.evaluate(() => window.__proto.baboon.debug.whip.cooldown), kills1 = await B.evaluate(() => window.__proto.baboon.game.dead.size);
-  ok(whipped && kills1 - kills0 === 1 && !again[1] && cd > 10 && cd < 20, `let go: the tail kills A, and it is not ready again (${whipped}, ${kills1 - kills0} dead, aiming again shows ${again[1]}, ${cd.toFixed(1)} s to go)`);
+  const kills1 = await B.evaluate(() => window.__proto.baboon.game.dead.size);
+  ok(whipped && kills1 - kills0 === 1 && !again[1] && cd > 10 && cd <= 20, `let go: the tail kills A, and it is not ready again (${whipped}, ${kills1 - kills0} dead, aiming again shows ${again[1]}, ${cd.toFixed(1)} s to go)`);
   await until(A, () => window.__net.G.wallet.coins === 60, null, 9000);
   // a new round: the tail is fresh; into the safe zone it does nothing
   await start(nB); await until(A, () => !window.__proto.baboon.dead); await until(B, () => window.__proto.baboon.iAmBaboon);
@@ -633,6 +672,12 @@ async function arenaChecks(browser) {
   const A = await openClient(browser, 'A', '?map=arena', iwer), B = await openClient(browser, 'B', '?map=arena', iwer);
   for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.arena && window.__net.net.map === 'arena' && window.__net.net.joined, null, { timeout: 120000 }); await enterVR(p); }
   const until = (p, fn, ms = 8000, arg = null) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  // the voices a page starts (arena/cries.js, and the roar), by name
+  for (const p of [A, B]) await p.evaluate(() => {
+    const start = AudioBufferSourceNode.prototype.start; window.__cries = [];
+    AudioBufferSourceNode.prototype.start = function (...a) { for (const n of ['cry', 'choke', 'burn', 'roar']) if ([X.d.SND[n]].flat().includes(this.buffer)) window.__cries.push(n); return start.apply(this, a); };
+  });
+  const heard = async () => { const l = []; for (const p of [A, B]) l.push(await p.evaluate(() => window.__cries.splice(0).join('+'))); return l.join(' / '); };
   const nr = (p) => p.evaluate(() => window.__net.net.myNr);
   const nA = await nr(A), nB = await nr(B);
   ok(rooms.get('arena-public-1')?.members.size === 2 && await until(B, () => X.d.game.ph === 'vote') && await A.evaluate(() => X.d.game.ph === 'vote' && X.d.area === X.d.lobby), 'Arena: two apes in its lobby, the vote opens');
@@ -694,6 +739,8 @@ async function arenaChecks(browser) {
   const holed = (p) => until(p, () => window.__proto.bodies.some((b) => b.ape?.id >= 500000 && b.ape.dead && b.pieces.some((q) => q.shapes?.length)), 3000);
   const sc = await B.evaluate(() => X.d.game.sc);
   ok(died && sc[nA]?.[0] === 1 && sc[nB]?.[1] === 1 && await holed(A) && await holed(B), `4 shots kill: 1 point for A, a death for B, a body with the holes in it on both screens (${JSON.stringify(sc)})`);
+  const h1 = await heard();
+  ok(h1 === 'cry / cry', `a shot ape cries out, for both, and no monster roars (${h1})`);
   const back = await until(B, () => !X.d.me.dead && X.d.me.hp === 100, 7000);
   ok(back && await B.evaluate(() => { const c = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])); return X.d.area.spawns.some((s) => Math.hypot(s.x - c.x, s.z - c.z) < 1.2); }), 'B is back at a spawn a few seconds later, whole');
   // A lets go: the pistol lies there for both; an empty gun clicks
@@ -754,6 +801,7 @@ async function arenaChecks(browser) {
   const seesBone = await until(A, (n) => X.d.game.bg === n && X.d.hunt.remoteMonsters.has(n), 6000, nB);
   ok(ate.got === 'fruit' && ate.before === -1 && isBone && seesBone, 'B picks the fruit up, eats it and is Bonegrin; A sees the monster');
   // Bonegrin grabs A with both hands and pulls: A is torn apart, 1 point
+  await heard();
   await A.evaluate((s) => X.head(s[0], 0, s[1], [s[2], s[3]]), spot);
   await B.evaluate((s) => X.head(s[0] + s[2] / 2.2, 0, s[1] + s[3] / 2.2, [-s[2], -s[3]]), spot);
   await A.evaluate(() => { X.d.me.safeT = 0; });
@@ -775,6 +823,8 @@ async function arenaChecks(browser) {
   const sc2 = await A.evaluate(() => X.d.game.sc);
   for (const side of ['left', 'right']) await B.evaluate((s) => X.press(s, 'squeeze', 0), side);
   ok(rip.R && rip.L && ripped && sc2[nB]?.[0] === 1 && sc2[nA]?.[1] === 1, `Bonegrin rips A apart by hand (${JSON.stringify(rip)}): 1 point (${JSON.stringify(sc2)})`);
+  const h2 = await heard();
+  ok(/^roar\+(cry|choke) \/ roar\+(cry|choke)$/.test(h2), `the torn ape cries and Bonegrin roars over it (${h2})`);
   await until(A, () => !X.d.me.dead, 7000);
   // killing Bonegrin: 3 points, and it is an ape again
   await B.evaluate((n) => { X.d.takeHit(window.__net.net.myNr, n, 249, 'head', 'shotgun', X.V([0, 0, 1])); X.d.takeHit(window.__net.net.myNr, n, 249, 'head', 'shotgun', X.V([0, 0, 1])); }, nA);
@@ -782,6 +832,16 @@ async function arenaChecks(browser) {
   const k3 = await A.evaluate(() => ({ sc: X.d.game.sc, bg: X.d.game.bg, m: X.d.hunt.remoteMonsters.size }));
   await until(B, () => !X.d.me.dead, 7000);
   ok(k3.sc[nA][0] === 4 && k3.bg === -1 && await B.evaluate(() => !X.d.hunt.on && window.__proto.playerBody.scale.x === 1), 'killing Bonegrin is 3 points, and it comes back as an ape');
+  const h3 = await heard();
+  ok(h3 === 'roar / roar', `a dying Bonegrin roars, it doesn't cry like an ape (${h3})`);
+  // burnt, stabbed: these deaths used to be silent
+  for (const [kind, want] of [['molotov', 'burn'], ['bone', 'choke']]) {
+    await B.evaluate(([n, k]) => { X.d.me.safeT = 0; X.d.me.stab = null; X.d.takeHit(window.__net.net.myNr, n, 249, 'body', k, X.V([0, 0, 1])); }, [nB, kind]);
+    await sleep(800);
+    const h = await heard();
+    ok(h === `${want} / ${want}`, `killed by a ${kind}: ${want}, for both (${h})`);
+    await until(B, () => !X.d.me.dead, 7000);
+  }
   // a third ape comes in during the match, and gets what is going on
   const C = await openClient(browser, 'C', '?map=arena');
   const cIn = await until(C, () => window.__proto.arena?.debug.game.ph === 'match' && window.__proto.arena.debug.area === window.__proto.arena.debug.maps[1], 60000);
@@ -1049,6 +1109,7 @@ async function roomsCheck(p, room) {
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
   if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
+  if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
@@ -1452,6 +1513,7 @@ async function roomsCheck(p, room) {
   for (const p of [A, B, C]) { leave(p); await p.close(); }
   if (process.env.MAIN_ONLY) { await browser.close(); return; }
   await ripChecks(browser);
+  await limpChecks(browser);
   await weaponChecks(browser);
   await monsterChecks(browser);
   await arenaChecks(browser);

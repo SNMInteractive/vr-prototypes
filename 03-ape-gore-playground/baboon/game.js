@@ -598,8 +598,10 @@ export async function createBaboonGame(G) {
     if (_v.lengthSq() > 1e-6) _v.normalize().multiplyScalar(speed);
     ai.vel.x += (_v.x - ai.vel.x) * Math.min(1, dt * 5);
     ai.vel.z += (_v.z - ai.vel.z) * Math.min(1, dt * 5);
-    ai.pos.x += ai.vel.x * dt;
-    ai.pos.z += ai.vel.z * dt;
+    // it lurches along (limp.js): hauled forward, then stalling, around the same average speed
+    const lurch = ai.state === 'hurt' ? 1 : ai.m.surge;
+    ai.pos.x += ai.vel.x * lurch * dt;
+    ai.pos.z += ai.vel.z * lurch * dt;
     // walls: anything taller than a step pushes it out, round its body (the push is remembered for steering)
     _wn.set(0, 0, 0);
     for (const c of map.colliders) {
