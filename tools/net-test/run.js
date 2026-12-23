@@ -1073,8 +1073,7 @@ async function mapFireChecks(browser) {
   const until = (fn, ms = 8000) => A.waitForFunction(fn, null, { timeout: ms }).then(() => true, () => false);
   await until(() => window.__proto.arena && window.__net.net.map === 'arena' && window.__net.net.joined, 120000);
   await enterVR(A);
-  await until(() => X.d.game.ph !== 'match' && (X.d.game.t = 0, X.d.game.ph === 'vote'));
-  await A.evaluate(() => { X.d.game.votes = { [window.__net.net.myNr]: 0 }; X.d.game.t = 0; });
+  await until(() => X.d.game.ph === 'vote' && (X.d.game.votes = { [window.__net.net.myNr]: 0 }, X.d.game.t = 0, true), 30000);   // (the vote and its end at once: no coin toss between)
   await until(() => X.d.game.ph === 'match' && X.d.area === X.d.maps[0], 20000);
   const at = (hand) => A.evaluate(async (hand) => {   // beside the first bowl, a hand over it or well away from it
     const f = X.d.area.fires[0];
