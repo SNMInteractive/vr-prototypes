@@ -473,13 +473,14 @@ export function buildLobby(G) {
     { label: 'PLAYGROUND', sub: 'RIP DUMMIES APART', color: 0x30c060, map: 'playground' },
     { label: 'BONEGRIN', sub: 'THE DARK MAP. 2-20 APES', color: 0xd02020, map: 'baboon' },
     { label: 'ARENA', sub: 'FREE FOR ALL. 2-20 APES', color: 0xe08a20, map: 'arena' },
+    { label: 'ROULETTE', sub: 'ONE LOADED CHAMBER. 1-6 APES', color: 0x9a5ad0, map: 'roulette' },
   ];
   const pickX = MODE.x0 + 3.6, pickZ = -14;
   const picker = G.makeModePicker?.(group, new THREE.Vector3(pickX, 0, pickZ), FACE.east, MODES, (map) => G.setMap(map), colliders);
   if (!picker) {   // (an older game page: the push buttons)
     MODES.filter((m) => !m.soon).forEach((b, i) => G.makeMapButton?.(group, new THREE.Vector3(pickX, 0, pickZ + 1.4 - i * 2.8), FACE.east, b.label, b.sub, b.color, () => G.setMap(b.map), colliders));
   }
-  place(sign([{ text: 'PICK A MODE', size: 84, color: '#ffd77a' }, { text: 'PLAYGROUND  ·  BONEGRIN  ·  ARENA', size: 34 }], 3.2, 0.75), MODE.x0 + 0.03, 2.75, pickZ, FACE.east);
+  place(sign([{ text: 'PICK A MODE', size: 84, color: '#ffd77a' }, { text: 'PLAYGROUND  ·  BONEGRIN  ·  ARENA  ·  ROULETTE', size: 34 }], 3.2, 0.75), MODE.x0 + 0.03, 2.75, pickZ, FACE.east);
   bones(-22.6, -17.2, 10, 41); bones(-20.5, -19.2, 6, 43);
   crate(-13, -19.3, 0.7); crate(-13.8, -19.35, 0.55); barrel(-13.1, -8.7);
   plant(-12.7, -10.8, 1.0, 9); plant(-12.7, -17.2, 1.0, 13);
