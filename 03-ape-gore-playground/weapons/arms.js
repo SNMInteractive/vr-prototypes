@@ -313,8 +313,9 @@ export function createArms(G, W, sound, X) {
   const rng = (seed) => { let a = seed | 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
   const _o = new THREE.Vector3(), _pd = new THREE.Vector3(), _rt = new THREE.Vector3(), _up = new THREE.Vector3(), _end = new THREE.Vector3();
   // the pellets of one shot fly the same on every screen (the seed); mine: they also hit
-  function pellets(kind, o, d, seed, mine) {
-    const sp = SPEC[kind], rnd = rng(seed), hits = new Map();
+  // struck: whom it hit, on another player's word (nr, damage, part)
+  function pellets(kind, o, d, seed, mine, struck = []) {
+    const sp = SPEC[kind], rnd = rng(seed), hits = new Map(), left = new Set(struck.map((x) => x[0]));
     hits.flesh = [];
     _rt.crossVectors(d, UP); if (_rt.lengthSq() < 1e-4) _rt.set(1, 0, 0); _rt.normalize(); _up.crossVectors(_rt, d);
     for (let i = 0; i < sp.pellets; i++) {
@@ -324,7 +325,8 @@ export function createArms(G, W, sound, X) {
       const wall = t < sp.reach;
       _end.copy(o).addScaledVector(_pd, t);
       if (mine) for (const it of items.values()) if (it.kind === 'molotov' && !it.broke && segSeg(o, _end, it.p, _v.copy(it.p).setY(it.p.y + 0.12)) < 0.07) { it.broke = new THREE.Vector3(0, 1, 0); it.live = it.rest = true; }   // (a bottle lying there: shot, it goes up)
-      const ape = mine ? rayApes(o, _pd, t) : null;
+      const ape = mine ? rayApes(o, _pd, t) : null, body = mine ? ape?.nr : hitOf(o, _pd, t, struck);   // (the same pellets, so the same holes on every screen)
+      if (body != null) { left.delete(body); pierce(body, kind, o, _pd, mine); }
       if (ape) {
         t = ape.t;
         const far = THREE.MathUtils.clamp((t - sp.near) / Math.max(1, sp.reach - sp.near), 0, 1), k = 1 - 0.8 * far;
@@ -341,7 +343,26 @@ export function createArms(G, W, sound, X) {
       if (i < 5) W.tracer(o, _end);
       if (wall && !ape && i % 2 === 0) W.spray(_end, _hitN, 0xffc070, 4);
     }
+    for (const nr of left) pierce(nr, kind, o, d, false);   // (they stood a little elsewhere on this screen)
     return hits;
+  }
+  const myOwn = [{ a: new THREE.Vector3(), b: new THREE.Vector3(), r: GRAB.head + 0.015 }, { a: new THREE.Vector3(), b: new THREE.Vector3(), r: GRAB.body.r + 0.01 }];
+  function myShapes() {   // your own head and body, as the others hit them (shapesOf)
+    const [h, b] = myOwn;
+    G.camera.getWorldPosition(h.a); h.b.copy(h.a).y -= 0.01;
+    b.a.copy(h.a).y -= GRAB.body.top; b.b.copy(h.a).y -= GRAB.body.bottom - 0.08;
+    return myOwn;
+  }
+  function hitOf(o, d, t, struck) {
+    let best = null, bt = t;
+    _re.copy(o).addScaledVector(d, t);
+    for (const [nr] of struck) for (const s of nr === X.myNr() ? myShapes() : shapesOf(nr)) if (segSeg(o, _re, s.a, s.b) < s.r && segS * t < bt) { bt = segS * t; best = nr; }
+    return best;
+  }
+  // a pellet's hole in a player (gore/holes.js)
+  function pierce(nr, kind, o, d, mine) {
+    const g = X.flesh?.GUN[kind];
+    if (g && !X.big(nr) && !X.safe(nr)) G.holes.shot(nr === X.myNr() ? 'me' : nr, o, d, g.hole, kind === 'pistol' ? g.exit : 0, mine);
   }
   function fire(H) {
     const sp = SPEC[H.kind], h = H.h;
@@ -362,7 +383,7 @@ export function createArms(G, W, sound, X) {
     for (const [key, x] of hits) {
       if (typeof key === 'object') { key.hit(x.dmg); W.spray(x.at, _v.copy(d).negate(), 0xc8a452, 8); mark(h, false); continue; }
       out.push([key, Math.round(x.dmg), x.part]);
-      bleed(x.at, d, x.dmg);
+      bleed(x.at, d, x.dmg, true);
       mark(h, x.part === 'head');
     }
     if (hits.flesh.length) mark(h, X.flesh.shot(H.kind, hits.flesh, d));
@@ -373,9 +394,9 @@ export function createArms(G, W, sound, X) {
     if (kind === 'pistol') W.shell(_v.copy(o).addScaledVector(d, -0.22), _v2.crossVectors(d, UP).normalize());
     sound(kind, o, kind === 'shotgun' ? 1.8 : 1.3, 1, kind === 'shotgun' ? 6 : 4.5);
   }
-  function bleed(at, d, dmg) {
+  function bleed(at, d, dmg, shot = false) {
     G.emitBlood(at, _v2.copy(d).setY(d.y + 0.3).normalize(), Math.min(26, 5 + dmg * 0.25), 2.2, 1.1);
-    G.spatter.hit(at, d, 0.013 + dmg / 4500, Math.min(1, dmg / 60));
+    if (!shot) G.spatter.hit(at, d, 0.013 + dmg / 4500, Math.min(1, dmg / 60));
     X.flesh?.fresh.push({ at: at.clone(), k: 0.35 });
   }
   function mark(h, head) { sound('mark', h.pos, 0.7, head ? 1.45 : 1, 2); G.pulse(h, 0.6, 40); }   // you hit someone
@@ -383,7 +404,7 @@ export function createArms(G, W, sound, X) {
     const kind = KINDS[d.w];
     if (!SPEC[kind]?.pellets) return;
     const o = new THREE.Vector3().fromArray(d.a), dir = new THREE.Vector3().fromArray(d.d).normalize();
-    pellets(kind, o, dir, d.s, false);
+    pellets(kind, o, dir, d.s, false, d.h);
     shotFx(kind, o, dir);
     for (const [v, dmg, part] of d.h ?? []) X.takeHit(v, from, dmg, part, kind, dir, { a: arr(_v.copy(o).addScaledVector(dir, 0.4)), d: d.d });
   }
