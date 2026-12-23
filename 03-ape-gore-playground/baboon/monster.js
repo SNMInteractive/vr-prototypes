@@ -62,6 +62,14 @@ const JUMP = {
   lean: [[0, 0.05], [0.5, 0.3], [1, 0.55]],
   squash: 0.18, landLean: 0.2,
 };
+// Your own arms as Bonegrin (Shady, Dec 23: "fix bonegrin hands when you eat the fruit too short"). His shoulders sit
+// 0.9 m behind his eyes, so an outstretched controller was half a metre further than his hands could get: they stopped
+// short and folded back on the wrist. A player's arm now grows as long as it must be to reach (up to ARM.most times;
+// thinner as it does), its elbow lies where your own forearm comes from, and the turn of the wrist is shared out
+// along the forearm (ARM.twist: elbow, middle, wrist end) instead of wringing the skin at the wrist.
+// Through his own eyes (own) the arms are thinner still and come from lower and further forward (m), as yours do:
+// else the forearms hide the hands.
+const ARM = { bend: 0.965, most: 1.75, thin: 0.5, follow: 0.9, twist: [0.25, 0.33, 0.27], own: { thin: 0.62, down: 0.34, fwd: 0.3 } };
 const ramp = (keys, k) => {   // piecewise smooth through (k, value) keys, k 0..1
   if (k <= keys[0][0]) return keys[0][1];
   for (let i = 1; i < keys.length; i++) if (k <= keys[i][0]) { const [a, va] = keys[i - 1], [b, vb] = keys[i], u = (k - a) / (b - a); return va + (vb - va) * u * u * (3 - 2 * u); }
@@ -260,6 +268,14 @@ export function createBaboon(kit, opts = {}) {
   // A player's baboon hand follows the controller like the ape's: the wrist turns with it and the fingers
   // curl with its buttons. Each hand's rest frame in WebXR grip-space terms (+Y back along the forearm,
   // -Z toward the thumb, X = Y x Z), from where its middle finger and thumb point in the rest pose.
+  const _long = new THREE.Vector3();
+  function setLength(A, k, wide = 1) {   // k times as long, wide: as thick (on top of thinning as it stretches)
+    if (k === A.k && wide === A.wide) return;
+    A.k = k; A.wide = wide;
+    const w = wide * k ** -ARM.thin;
+    for (const { ax: d, on, off } of [A.su, A.sf]) for (const [m, l, c] of [[on, k, w], [off, 1 / k, 1 / w]]) { const e = l - c; m.set(c + e * d.x * d.x, e * d.x * d.y, e * d.x * d.z, 0, e * d.y * d.x, c + e * d.y * d.y, e * d.y * d.z, 0, e * d.z * d.x, e * d.z * d.y, c + e * d.z * d.z, 0, 0, 0, 0, 1); }
+    A.up.updateWorldMatrix(false, true);
+  }
   const FINGERS = { Thumb: ['thumb', [0.5, 0.6, 0.5]], Index: ['index', [1.1, 1.3, 0.9]], Mid: ['big', [1.1, 1.3, 0.9]], Ring: ['big', [1.1, 1.3, 0.9]], Pinky: ['big', [1.1, 1.3, 0.9]] };
   for (const s of ['L', 'R']) {
     const A = arms[s], hp = R(A.ha).p;
@@ -269,6 +285,24 @@ export function createBaboon(kit, opts = {}) {
     const Y = f.clone().negate(), Z = th.clone().negate(), X = new THREE.Vector3().crossVectors(Y, Z);
     A.restFrameQi = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z)).invert();
     A.palmLen = R(A.mid).p.distanceTo(hp) * HAND_LEN;
+    A.along = R(A.ha).p.clone().sub(R(A.fo).p).normalize();
+    A.twists = [B(`${s}_ForearmTwist01`), B(`${s}_ForearmTwist02`)].filter(Boolean);
+    A.tw = 0; A.k = 1; A.wide = 1;
+    // longer arms (ARM): each of the two bones is stretched along itself and thinned across; its child takes that
+    // stretch off again, so only its place moves
+    const stretch = (o, next) => { const ax = R(next).p.clone().sub(R(o).p).normalize().applyQuaternion(R(o).q.clone().invert()); return { ax, on: new THREE.Matrix4(), off: new THREE.Matrix4() }; };
+    A.su = stretch(A.up, A.fo); A.sf = stretch(A.fo, A.ha);
+    const longer = (o, mine, from) => {
+      o.updateMatrix = function () {
+        this.matrix.compose(this.position, this.quaternion, this.scale);
+        if (A.k !== 1 || A.wide !== 1) {
+          if (from) { _long.copy(this.position).applyMatrix4(from.on); this.matrix.setPosition(_long).premultiply(from.off); }
+          if (mine) this.matrix.multiply(mine.on);
+        }
+        this.matrixWorldNeedsUpdate = true;
+      };
+    };
+    longer(A.up, A.su, null); longer(A.fo, A.sf, A.su); longer(A.ha, null, A.sf);
     // smaller and thinner (HAND_LEN, HAND_W): a stretch along the hand's length and across it, in the hand
     // bone's own frame (its axes don't line up with the hand), applied after its position and turn every time
     // three.js rebuilds its matrix. The fingers are its children, so they shrink with it.
@@ -278,7 +312,8 @@ export function createBaboon(kit, opts = {}) {
       k * d.y * d.x, HAND_W + k * d.y * d.y, k * d.y * d.z, 0,
       k * d.z * d.x, k * d.z * d.y, HAND_W + k * d.z * d.z, 0,
       0, 0, 0, 1);
-    A.ha.updateMatrix = function () { this.matrix.compose(this.position, this.quaternion, this.scale).multiply(shape); this.matrixWorldNeedsUpdate = true; };
+    const place = A.ha.updateMatrix;
+    A.ha.updateMatrix = function () { place.call(this); this.matrix.multiply(shape); };
     A.ha.updateMatrix();
     const palmN = s === 'R' ? X.clone().negate() : X.clone();   // the back of a right hand is +X in grip space
     A.fingers = [];
@@ -291,7 +326,7 @@ export function createBaboon(kit, opts = {}) {
       A.fingers.push({ o, ax: ax.applyQuaternion(R(o).q.clone().invert()), ang: angs[i - 1], key });
     }
   }
-  const _fq = new THREE.Quaternion(), _hm = new THREE.Quaternion(), _gy = new THREE.Vector3();
+  const _fq = new THREE.Quaternion(), _wr = new THREE.Quaternion(), _hm = new THREE.Quaternion(), _gy = new THREE.Vector3();
   function poseFingers(A, curl) {
     for (const F of A.fingers) {
       F.o.quaternion.copy(R(F.o).l);
@@ -303,20 +338,43 @@ export function createBaboon(kit, opts = {}) {
   // target and handDir in the model frame; pole: which way the elbow points; handQm: the controller's
   // rotation in the model frame (the hand then turns with it instead of pointing along handDir)
   function poseArm(A, target, handDir, pole, handQm) {
+    setLength(A, 1);   // (solved with the arm as it is: a stretched bone has no clean turn to read)
+    for (const o of A.twists) o.quaternion.copy(R(o).l);
+    A.up.position.copy(R(A.up).lp);
+    if (handQm && firstPerson) {
+      A.up.position.add(_gy.set(0, -ARM.own.down / S, ARM.own.fwd / S).applyQuaternion(modelQ(A.cl, _fq).invert()));
+      A.up.updateWorldMatrix(false, true);
+    }
     modelP(A.up, _sh);
     _d.subVectors(target, _sh);
     let dist = _d.length();
-    const max = (A.a + A.b) * 0.999, min = Math.abs(A.a - A.b) + 1e-3;
+    const k = handQm ? THREE.MathUtils.clamp(dist / ((A.a + A.b) * ARM.bend), 1, ARM.most) : 1, a = A.a * k, b = A.b * k;
+    const max = (a + b) * 0.999, min = Math.abs(a - b) + 1e-3;
     _d.divideScalar(Math.max(1e-6, dist));
     dist = Math.min(max, Math.max(min, dist));
     _t.copy(_sh).addScaledVector(_d, dist);
-    const along = (A.a * A.a - A.b * A.b + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, A.a * A.a - along * along));
-    _pole.copy(pole).addScaledVector(_d, -pole.dot(_d)).normalize();
+    const along = (a * a - b * b + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, a * a - along * along));
+    _pole.copy(pole);
+    if (handQm) _pole.normalize().addScaledVector(_gy.set(0, 1, 0).applyQuaternion(handQm), ARM.follow);
+    _pole.addScaledVector(_d, -pole.dot(_d)).normalize();
     _el.copy(_sh).addScaledVector(_d, along).addScaledVector(_pole, h);
     aim(A.up, R(A.fo).p, _v3.subVectors(_el, _sh));
     aim(A.fo, R(A.ha).p, _v3.subVectors(_t, _el));
-    if (handQm) setModelQ(A.ha, _hm.copy(handQm).multiply(A.restFrameQi).multiply(R(A.ha).q));
+    if (handQm) {
+      _hm.copy(handQm).multiply(A.restFrameQi);   // how far the hand has turned from its rest (model frame)
+      // of that, the roll about the forearm that the forearm hasn't made
+      modelQ(A.fo, _fq).multiply(_wr.copy(R(A.fo).q).invert());
+      _wr.copy(_fq).invert().multiply(_hm);
+      let w = 2 * Math.atan2(_wr.x * A.along.x + _wr.y * A.along.y + _wr.z * A.along.z, _wr.w);
+      w -= Math.PI * 2 * Math.round((w - A.tw) / (Math.PI * 2));   // (the nearest to where it was: no flip half way round)
+      if (Math.abs(w) > 3.8) w -= Math.PI * 2 * Math.sign(w);
+      A.tw = w;
+      setModelQ(A.fo, _fq.multiply(_wr.setFromAxisAngle(A.along, w * ARM.twist[0])).multiply(R(A.fo).q));
+      A.twists.forEach((o, i) => { setDelta(o, _wr.setFromAxisAngle(A.along, w * ARM.twist[i + 1])); });
+      setModelQ(A.ha, _hm.multiply(R(A.ha).q));
+    }
     else if (handDir) aim(A.ha, R(A.mid).p, handDir);
+    setLength(A, k, handQm && firstPerson ? ARM.own.thin : 1);
   }
 
   // ---------- the legs: rigid, swung from the hip ----------
