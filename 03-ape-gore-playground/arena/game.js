@@ -576,7 +576,7 @@ export async function createArenaGame(G) {
     stepPanel();
     W.step(frameDt);
     stepBanner(dt);
-    area.step(frameDt, G.camera.getWorldPosition(_eye));
+    if (area.step(frameDt, G.camera.getWorldPosition(_eye))) G.applyMapLights();   // (true: it moved a light)
     uiT -= dt;
     if (uiT <= 0 && area === lobby) { uiT = 0.25; drawBoards(); }
   }

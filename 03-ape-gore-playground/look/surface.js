@@ -35,6 +35,9 @@ uniform float aHard;
 uniform highp sampler2DShadow aSun;
 uniform mat4 aSunM;
 #endif
+#ifdef A_GLOW
+uniform highp sampler3D aGlow;
+#endif
 #ifdef A_WET
 uniform float aWet;
 #endif
@@ -92,6 +95,9 @@ float aVis[ 8 ] = float[ 8 ]( 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 );
 #else
 	aVis[ 0 ] = aV.g; aVis[ 1 ] = aV.b; aVis[ 2 ] = aV.a;
 #endif
+#ifdef A_GLOW
+	aVis[ 3 ] = 0.0;   // (the fourth light goes round with you, for the apes: here its light is in the glow)
+#endif
 `;
 const LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace(
   /(getPointLightInfo\( pointLight, geometryPosition, directLight \);)([\s\S]*?)(RE_Direct\([^;]*;)/,
@@ -108,6 +114,12 @@ const OCCLUDE = /* glsl */`
 	reflectedLight.indirectDiffuse *= aV.r;
 #endif
 reflectedLight.directDiffuse *= 0.55 + 0.45 * aV.r;
+#ifdef A_GLOW
+	{
+		vec3 aE = texture( aGlow, ( vAW + aG * aOff - aVol0 ) * aVolS ).rgb;
+		reflectedLight.directDiffuse += aE * aE * GLOW_MAX * ( 0.68 + 0.32 * inverseTransformDirection( normal, viewMatrix ).y ) * BRDF_Lambert( diffuseColor.rgb );
+	}
+#endif
 `;
 const SHINE = /* glsl */`
 	#ifdef A_SHINE
@@ -127,12 +139,15 @@ const SHINE = /* glsl */`
 `;
 
 // what every material is made of: shine, how tight the shine is, bumps, grain (per metre, how strong), stains
+const GLOW_MAX = 8;   // the brightest the glow can hold (kept as square roots, so the dark end has steps enough)
 const PLAIN = { shine: 0.12, hard: 18, bump: 0.35, grain: 0.9, grainAmt: 0.5, stain: 0.35, foot: 1, top: 0, wet: 0, late: 0 };
 
 // box: [x0, y0, z0, x1, y1, z1] of the map; cell: size of the light volume's cells (m)
 // sun: which light (0 or 2) stands far off and throws sharp shadows; wide: the map is too big to see from where
 // it stands, so its picture is taken flat, along its direction. foot: { color, height, amount } sand or dirt.
-export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps = null }) {
+// glow: the map has more lamps than the light pool: bakeVolume also gets a list of them, and their light on the
+// map is worked out once, into a second volume (a frame looks it up, however many there are)
+export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps = null, glow = false }) {
   const [x0, y0, z0, x1, y1, z1] = box;
   const nx = Math.ceil((x1 - x0) / cell), ny = Math.ceil((y1 - y0) / cell), nz = Math.ceil((z1 - z0) / cell);
   const data = new Uint8Array(nx * ny * nz * 4).fill(255);
@@ -144,6 +159,14 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
     aVol0: { value: new THREE.Vector3(x0, y0, z0) }, aVolS: { value: new THREE.Vector3(1 / (nx * cell), 1 / (ny * cell), 1 / (nz * cell)) },
     aFootC: { value: new THREE.Color(foot.color) },
   };
+  let glowData = null;
+  if (glow) {
+    glowData = new Uint8Array(nx * ny * nz * 4);
+    const g = new THREE.Data3DTexture(glowData, nx, ny, nz);
+    g.minFilter = g.magFilter = THREE.LinearFilter;
+    g.needsUpdate = true;
+    U.aGlow = { value: g };
+  }
   let sunRT = null;
   const hasSun = sun >= 0;
   if (hasSun) {
@@ -167,7 +190,7 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
     const wet = p.wet > 0;
     mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, U, own);
-      const defs = (hasSun ? `#define A_SUN ${sun}\n` : '') + (wet ? '#define A_WET\n' : '') + (wet && lamps ? '#define A_LAMPS\n' : '') + (shine ? '#define A_SHINE\n' : '');
+      const defs = (hasSun ? `#define A_SUN ${sun}\n` : '') + (glow ? `#define A_GLOW\n#define GLOW_MAX ${GLOW_MAX.toFixed(1)}\n` : '') + (wet ? '#define A_WET\n' : '') + (wet && lamps ? '#define A_LAMPS\n' : '') + (shine ? '#define A_SHINE\n' : '');
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAW;')
         .replace('#include <fog_vertex>', '#include <fog_vertex>\nvAW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
       s.fragmentShader = defs + s.fragmentShader.replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\n' + HEAD)
@@ -176,14 +199,15 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
         .replace('#include <aomap_fragment>', OCCLUDE)
         .replace('#include <envmap_fragment>', SHINE);
     };
-    mat.customProgramCacheKey = () => `map-surface${hasSun ? `s${sun}` : ''}${wet ? 'w' : ''}${wet && lamps ? 'l' : ''}${shine ? 'g' : ''}`;
+    mat.customProgramCacheKey = () => `map-surface${hasSun ? `s${sun}` : ''}${glow ? 'e' : ''}${wet ? 'w' : ''}${wet && lamps ? 'l' : ''}${shine ? 'g' : ''}`;
     return mat;
   }
   // tex: { map, normalMap } from textures.js, or none for a plain colour
   const mat = (color, tex, o = {}, extra = {}) => dress(new THREE.MeshLambertMaterial({ color, ...(tex ?? {}), ...extra }), o);
 
   // ---- the light volume, from the colliders ----
-  function bakeVolume(colliders, lights) {
+  // glows: the lamps of a map with a glow, written like the lights: [x, y, z, colour, intensity, distance, decay]
+  function bakeVolume(colliders, lights, glows = []) {
     const N = nx * ny * nz, occ = new Float32Array(N), sx = 1, sy = nx, sz = nx * ny;
     const span = (a, b, o, n) => [Math.max(0, Math.floor((a - o) / cell)), Math.min(n - 1, Math.floor((b - o) / cell - 1e-4))];
     const part = (a, b, o, i) => Math.max(0, Math.min(b, o + (i + 1) * cell) - Math.max(a, o + i * cell)) / cell;
@@ -213,19 +237,22 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
     const ss = THREE.MathUtils.smoothstep;
     for (let c = 0; c < N; c++) data[c * 4] = 255 * (1 - 0.62 * ss(near[c], 0.26, 0.8)) * (1 - 0.5 * ss(far[c], 0.3, 0.75));
     // how much of a light gets to each cell: carried outward from the lamp, cell by cell, stopped by what is solid
-    const seen = (l, ch) => {
+    // (R: no further than this, in m; to(c, v): what to do with cell c)
+    const out = new Float32Array(N);
+    const flood = (l, R, to) => {
       const L = [l[0] - x0, l[1] - y0, l[2] - z0].map((v, i) => Math.min([nx, ny, nz][i] - 1, Math.max(0, Math.floor(v / cell))));
-      const out = new Float32Array(N);
-      const order = (n, m) => { const a = []; for (let i = m; i < n; i++) a.push(i); for (let i = m - 1; i >= 0; i--) a.push(i); return a; };
+      const rc = Math.ceil(Math.min(R, 1e4) / cell);
+      const order = (n, m) => { const a = [], e = Math.min(n, m + rc + 1), s = Math.max(0, m - rc); for (let i = m; i < e; i++) a.push(i); for (let i = m - 1; i >= s; i--) a.push(i); return a; };
       const I = order(nx, L[0]), J = order(ny, L[1]), K = order(nz, L[2]);
       for (const k of K) for (const j of J) for (const i of I) {
         const c = i + j * sy + k * sz, dx = i - L[0], dy = j - L[1], dz = k - L[2], w = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
         let v = 1;
         if (w > 1) v = (Math.abs(dx) * (dx ? out[c - Math.sign(dx) * sx] : 0) + Math.abs(dy) * (dy ? out[c - Math.sign(dy) * sy] : 0) + Math.abs(dz) * (dz ? out[c - Math.sign(dz) * sz] : 0)) / w;
-        data[c * 4 + ch] = 255 * Math.min(1, v * 1.25);
+        to(c, Math.min(1, v * 1.25), i, j, k);
         out[c] = w > 2 ? v * (1 - occ[c]) : v;
       }
     };
+    const seen = (l, ch) => flood(l, Infinity, (c, v) => { data[c * 4 + ch] = 255 * v; });
     if (hasSun) {
       const sky = new Float32Array(N);   // open to the sky, softly
       for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) { let v = 1; for (let j = ny - 1; j >= 0; j--) { const c = i + j * sy + k * sz; sky[c] = v; v *= 1 - occ[c]; } }
@@ -234,12 +261,25 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
       if (sun === 0) { if (lights[1]) seen(lights[1], 2); } else { seen(lights[0], 2); seen(lights[1], 3); }
     } else lights.slice(0, 3).forEach((l, i) => seen(l, i + 1));
     vol.needsUpdate = true;
+    if (!glow) return;
+    const E = new Float32Array(N * 3), col = new THREE.Color();
+    for (const l of glows) {
+      col.setHex(l[3]);
+      flood(l, l[5], (c, v, i, j, k) => {   // (it falls off as three.js's point lights do)
+        const d = Math.hypot(x0 + (i + 0.5) * cell - l[0], y0 + (j + 0.5) * cell - l[1], z0 + (k + 0.5) * cell - l[2]), f = Math.max(0, 1 - (d / l[5]) ** 4) ** 2;
+        const e = v * l[4] * f / Math.max(0.5, d) ** l[6];
+        E[c * 3] += col.r * e; E[c * 3 + 1] += col.g * e; E[c * 3 + 2] += col.b * e;
+      });
+    }
+    for (let c = 0; c < N; c++) for (let q = 0; q < 3; q++) glowData[c * 4 + q] = 255 * Math.sqrt(Math.min(1, E[c * 3 + q] / GLOW_MAX));
+    U.aGlow.value.needsUpdate = true;
   }
 
   // ---- the sun's picture of the map (drawn once, and once more when the models are in) ----
   function bakeSun(renderer, group, light) {
     if (!hasSun) return;
-    const cam = wide ? new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 300) : new THREE.PerspectiveCamera(66, 1, 8, 90), scene = new THREE.Scene(), mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 });
+    const off = Math.hypot(light[0] - (x0 + x1) / 2, light[1], light[2] - (z0 + z1) / 2);   // (from the sun to the middle)
+    const cam = wide ? new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 300) : new THREE.PerspectiveCamera(66, 1, off * 0.16, off * 1.85), scene = new THREE.Scene(), mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 });
     cam.position.set(light[0], light[1], light[2]);
     cam.lookAt((x0 + x1) / 2, 0, (z0 + z1) / 2);
     cam.updateMatrixWorld();
