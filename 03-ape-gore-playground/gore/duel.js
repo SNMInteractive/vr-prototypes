@@ -80,7 +80,7 @@ export function createDuel(G, D) {
             const k = clamp((sp - D.STAB.speed) / 3, 0, 1), n = o.spot ? 250 : Math.round((o.part === 'head' ? HIT.head : o.part === 'body' ? HIT.body : HIT.hand) * (0.75 + 0.45 * k));
             fx(o.at, _a, k, o.spot);
             D.bloody(bl);
-            G.pulse(h, 1, o.spot ? 260 : 140);
+            G.feel.play(h, o.spot ? 'kill' : 'stabbone', k);
             const msg = { v: o.nr, n, p: o.part, s: o.spot ?? 0 };
             if (G.HOOKS.stabbing) G.HOOKS.stabbing.hit(msg, o.at, _a, h); else D.send({ k: 'p', ...msg, a: arr(o.at), d: arr(_a) });
           }
@@ -92,8 +92,8 @@ export function createDuel(G, D) {
   function fx(at, axis, k, spot) {
     G.emitBlood(at, _v.copy(axis).negate().setY(0.35 - axis.y).normalize(), (spot ? 85 : 24) + 26 * k, spot ? 3 : 1.7, spot ? 1.1 : 0.7);
     G.spatter.hit(at, axis, 0.026, spot ? 1 : 0.5 + 0.3 * k);
-    G.playSound('stab', at, 1 + 0.4 * k, 0.9);
-    G.playSound('crunch', at, spot ? 1.3 : 0.5, spot ? 0.85 : 1.1);
+    G.playSound('bonestab', at, 1 + 0.3 * k, spot ? 0.85 : 1);
+    if (spot) G.playSound('suck', at, 0.8, 0.75, 0.08);
   }
 
   // your fist landed on them (gore/punch.js)

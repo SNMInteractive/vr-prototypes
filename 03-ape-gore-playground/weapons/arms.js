@@ -470,7 +470,7 @@ export function createArms(G, W, sound, X) {
         const cooling = best && now - (H.hits.get(key) ?? -9) < sp.cool;
         if (best) H.hits.set(key, now);      // (one swing, one cut: it has to come out of them before it cuts again)
         if (cooling) return null;
-        if (best) { G.pulse(H.h, 0.9, 80); if (sp.club) G.punchFx(best.at, _v.copy(_sw).normalize().clone(), 0.5 + 0.5 * k, best.part === 'head'); else sound('cut', best.at, 1.1, 1, 2.5); }
+        if (best) { G.feel.play(H.h, sp.club ? 'chop' : 'slice', 0.4 + 0.6 * k); if (sp.club) G.punchFx(best.at, _v.copy(_sw).normalize().clone(), 0.5 + 0.5 * k, best.part === 'head'); else { G.playSound('slice', best.at, 1); if (k > 0.6) G.playSound('crunch', best.at, 0.5, 1.1, 0.02); } }
         return best;
       };
       for (const y of X.dummies()) { const b = strike(y.shapes, y); if (b) { y.hit(base * (b.part === 'head' ? 1.4 : 1)); W.spray(b.at, _v.copy(_sw).normalize(), 0xc8a452, 10); } }
@@ -513,7 +513,7 @@ export function createArms(G, W, sound, X) {
     if (!sp) return;
     if (sp.jet) { if (d.v === myNr()) X.fire.catchMe(from); }
     else if (KINDS[d.w] === 'fist') G.punchFx(at, dir, Math.min(1, d.n / 24), d.p === 'head');
-    else { bleed(at, dir, d.n); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else sound('cut', at, 1.1, 1, 2.5); }
+    else { bleed(at, dir, d.n); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else { G.playSound('slice', at, 1); if (d.n > 40) G.playSound('crunch', at, 0.5, 1.1, 0.02); } }
     X.takeHit(d.v, from, d.n, d.p, KINDS[d.w], dir, d);
   }
 
