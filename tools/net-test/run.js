@@ -17,6 +17,7 @@
 // WALL_ONLY=1: pushing off walls and running along them.
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
+// BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -465,6 +466,42 @@ async function punchApes(browser, iwer, until) {
   ok(ahp < 95 && ahp > 65, `a punch in an Arena match takes health (${Math.round(ahp)} left)`);
   for (const q of [A, B]) { leave(q); await q.close(); }
 }
+// ---------- the computer Bonegrin's limp (baboon/limp.js) ----------
+async function limpChecks(browser) {
+  const C = await openClient(browser, 'C', '?map=baboon');
+  await C.waitForFunction(() => window.__proto.baboon?.ai.m, null, { timeout: 120000 });
+  const got = await C.evaluate(() => {
+    // it runs on its own clock here: 60 steps a second, the ape held in front of it or out of its sight
+    const g = window.__proto.baboon, ai = g.ai, cam = window.__net.G.camera, V = ai.pos.constructor, dt = 1 / 60, was = cam.position.clone(), w = new V();
+    const run = (secs, chase) => {
+      const o = { surge: 0, n: 0, went: 0, miss: 0, down: 0, headMin: 9, headMax: 0, jump: 0, bad: 0 }, prev = ai.pos.clone(), head = ai.m.model.getObjectByName('Head'), h0 = new V(), h1 = new V();
+      let first = true;
+      for (let i = 0; i < secs / dt; i++) {
+        if (chase) { ai.state = 'run'; ai.lostT = 0; ai.t = Math.min(ai.t, 0.5); ai.stuck = 0; ai.ballT = 9; cam.position.set(ai.pos.x + Math.sin(i * dt * 0.7) * 6, 1, ai.pos.z + Math.cos(i * dt * 0.7) * 6); }
+        else cam.position.set(0, 60, 0);
+        cam.updateMatrixWorld(true);
+        g.debug.stepAI(dt);
+        o.n++; o.surge += ai.m.surge; o.went += Math.hypot(ai.pos.x - prev.x, ai.pos.z - prev.z); prev.copy(ai.pos);
+        head.getWorldPosition(h1); if (!isFinite(h1.x + h1.y + h1.z)) o.bad++;
+        o.headMin = Math.min(o.headMin, h1.y - ai.pos.y); o.headMax = Math.max(o.headMax, h1.y - ai.pos.y);
+        if (!first) o.jump = Math.max(o.jump, h1.distanceTo(h0)); first = false; h0.copy(h1);
+        for (const l of ai.m.limbs) if (l.hand && l.plant && !l.sw && ai.state !== 'notice') { ai.m.model.getObjectByName(l.k + '_Hand').getWorldPosition(w); o.down++; o.miss += Math.hypot(w.x - l.cur.x, w.z - l.cur.z); }
+      }
+      return { surge: +(o.surge / o.n).toFixed(2), speed: +(o.went / secs).toFixed(2), miss: +(o.miss / Math.max(1, o.down)).toFixed(3), headMin: +o.headMin.toFixed(2), headMax: +o.headMax.toFixed(2), jump: +o.jump.toFixed(2), bad: o.bad };
+    };
+    ai.state = 'walk'; ai.t = 0; ai.alert = 0;
+    const walk = run(60, false);
+    // the chase in the open, round in a circle: nothing in the way for a while
+    const walls = g.map.colliders.splice(0); ai.pos.set(0, 0, -8); ai.vel.set(0, 0, 0); ai.jump = null; ai.m.teleport();
+    const chase = run(40, true);
+    g.map.colliders.push(...walls); cam.position.copy(was);
+    return { walk, chase };
+  });
+  ok(got.walk.speed > 0.5 && got.walk.headMax - got.walk.headMin > 0.2 && got.walk.headMin > 0.4 && got.walk.miss < 0.06 && !got.walk.bad, `Bonegrin limps about: it gets somewhere, its body heaves, its head stays off the ground, its hands stay where they are planted (${JSON.stringify(got.walk)})`);
+  ok(got.chase.speed > 3.3 && got.chase.speed < 3.9 && got.chase.headMin > 0.4 && got.chase.miss < 0.12 && got.chase.jump < 0.35 && !got.chase.bad, `its chase lurches but is as fast on average as the smooth one was (3.6 m/s round this circle), and nothing jumps (${JSON.stringify(got.chase)})`);
+  leave(C); await C.close();
+}
+
 async function punchBonegrin(browser, iwer, until) {
   // alone with the computer Bonegrin: a hard punch staggers him, a second right after does not, he comes on
   const C = await openClient(browser, 'C', '?map=baboon', iwer);
@@ -982,6 +1019,7 @@ async function roomsCheck(p, room) {
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
   if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
+  if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
@@ -1381,6 +1419,7 @@ async function roomsCheck(p, room) {
   await A.screenshot({ path: path.join(OUT, 'A-desktop.png') });
   for (const p of [A, B, C]) { leave(p); await p.close(); }
   await ripChecks(browser);
+  await limpChecks(browser);
   await weaponChecks(browser);
   await arenaChecks(browser);
   await browser.close();

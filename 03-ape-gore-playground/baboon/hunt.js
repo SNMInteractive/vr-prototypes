@@ -49,8 +49,13 @@ export function createHunt(G, kit, X) {
       G.emitBlood(_v.copy(pos).setY(pos.y + 0.15), _v2.set(0, 1, 0), 3, 0.8, 0.6);
     }
   }
+  // the computer Bonegrin's dead foot scrapes along: a smear of blood where it was dragged
+  function smear(from, to, speed) {
+    if (speed < 0.6 || Math.random() < 0.4) return;
+    G.addDecal((from.x + to.x) / 2, from.y, (from.z + to.z) / 2, 0.1 + Math.random() * 0.05, { stretch: 2.6, angle: Math.atan2(to.x - from.x, to.z - from.z) });
+  }
   function makeMonster() {
-    const m = createBaboon(kit, { groundAt: X.map.groundAt, onPlant: (k, p, s, l, mode) => onPlant(k, p, s, l, m, mode) });
+    const m = createBaboon(kit, { groundAt: X.map.groundAt, onPlant: (k, p, s, l, mode) => onPlant(k, p, s, l, m, mode), onDrag: smear });
     m.bloody = true;
     m.dripT = 0;
     X.map.group.add(m.root);
