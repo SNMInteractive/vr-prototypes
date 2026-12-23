@@ -50,13 +50,14 @@ export function createArms(G, W, sound, X) {
       for (const m of p.mesh.children) if (m.material === W.metalMat || m.material === W.matteMat) G.batches?.add(m);   // (all the pads together: one draw for the metal, one for the rest)
     }
   }
-  const HOVER = 0.42;
+  const HOVER = 0.42, PAD_SEEN = 34;   // m: past this a weapon is a dot, and not drawn
   const padAt = (p, out) => out.copy(p.pos).setY(p.pos.y + (p.rot ? 0 : p.still ? (lies(p.kind) ? 0.1 : 0.04) : HOVER + (SPEC[p.kind].float ?? 0)));
   function stepPads(dt) {
     clockT += dt;
+    G.camera.getWorldPosition(_eye);
     for (const p of X.pads()) {
       if (p.t > 0 && (p.t -= dt) <= 0) { p.t = 0; W.spray(padAt(p, _v), _v2.set(0, 1, 0), 0xffd070, 6, 1.4); }
-      p.mesh.visible = p.t <= 0;
+      p.mesh.visible = p.t <= 0 && p.pos.distanceToSquared(_eye) < PAD_SEEN * PAD_SEEN;
       if (!p.mesh.visible) continue;
       padAt(p, p.mesh.position);
       if (p.still || p.rot) continue;

@@ -1,7 +1,9 @@
 // Arena map 1, THE BONE PIT: a fighting pit of old sandstone under a low red sun. A sand floor with a skull
-// altar in the middle, two stone bridges to fight on and under, broken pillars and walls for cover, and two
-// steps of stands all round, with a dark gate in the middle of each side. The map is the same from each side
-// (it repeats every quarter turn), so no start is better than another.
+// altar in the middle, two stone bridges to fight on and under, broken pillars and walls for cover, a ruined
+// tower in each corner, a dead giant's ribs in front of the north and south gates and a row of prison cells in
+// front of the east and west ones, and two steps of stands all round, with a dark gate in the middle of each side.
+// The map is the same from opposite sides (most of it repeats every quarter turn), so no start is better than another.
+// (Shady, Dec 23: "make the map bigger": the sand went from 40 to 60 m across.)
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createBuilder, seeded, scatterBones, splat, clothGeo } from './build.js';
@@ -9,14 +11,16 @@ import { createSurface } from '../look/surface.js';
 import { TEX } from '../look/textures.js';
 import { createAir, createSky } from '../look/fx.js';
 
-const HALF = 20;                      // m, the sand is 40 x 40
+const HALF = 30;                      // m, the sand is 60 x 60
 const LOW = { d: 3, h: 1.5 }, HIGH = { d: 2.4, h: 3 };   // the stands: depth and height of each step
 const GATE = 2;                       // m, half a gate's width
 const WALL_H = 7.5;
-const SUN = [24, 26, -34];   // where the low sun stands (a far light with no falloff)
+const TOWER = 22, TOP = 3.2;           // the corner towers: their middle (both ways) and the height of their deck
+const CELL = { z0: -23.4, z1: -20.6, top: 2.6 };   // the prison cells: back, front and roof, as seen from the north side
+const SUN = [33.6, 36.4, -47.6];   // where the low sun stands (a far light with no falloff)
 
 export function buildPit(parent) {
-  const surface = createSurface({ box: [-26, -0.8, -26, 26, 8.4, 26], cell: 0.4, sun: 0, foot: { color: 0x9c6c3c, height: 0.42, amount: 0.9 } });
+  const surface = createSurface({ box: [-36, -0.8, -36, 36, 8.4, 36], cell: 0.5, sun: 0, foot: { color: 0x9c6c3c, height: 0.42, amount: 0.9 } });
   const B = createBuilder(parent, 'BonePit', surface);
   const { group, put, round, shade } = B;
   const rnd = seeded(777), mat = surface.mat;
@@ -36,6 +40,7 @@ export function buildPit(parent) {
     const [a, b] = turn(q, x0, z0), [c, d] = turn(q, x1, z1);
     B.box2(Math.min(a, c), y0, Math.min(b, d), Math.max(a, c), y1, Math.max(b, d), mat, solid, tile);
   };
+  const tcollide = (q, x0, y0, z0, x1, y1, z1) => { const [a, b] = turn(q, x0, z0), [c, d] = turn(q, x1, z1); return B.collide(Math.min(a, c), y0, Math.min(b, d), Math.max(a, c), y1, Math.max(b, d)); };
   const four = (fn) => { for (let q = 0; q < 4; q++) fn(q, -q * Math.PI / 2); };   // (ry that turns a thing with its side)
 
   const OUT = HALF + LOW.d + HIGH.d;
@@ -52,8 +57,7 @@ export function buildPit(parent) {
       // steps up to the first stand beside each gate, and from there to the second
       const g0 = s * (GATE + 1.6);
       for (let i = 0; i < 3; i++) tbox(q, Math.min(g0, g0 + s * 1.8), 0, z, Math.max(g0, g0 + s * 1.8), LOW.h * (3 - i) / 4, z + 0.5 * (i + 1) + 0.08 * (i === 0 ? 0 : 0), M.dark);
-      const g1 = s * 11.5;
-      for (let i = 0; i < 3; i++) tbox(q, Math.min(g1, g1 + s * 1.8), LOW.h, z - LOW.d, Math.max(g1, g1 + s * 1.8), LOW.h + (HIGH.h - LOW.h) * (3 - i) / 4, z - LOW.d + 0.45 * (i + 1), M.dark);
+      for (const g1 of [s * 11.5, s * 22]) for (let i = 0; i < 3; i++) tbox(q, Math.min(g1, g1 + s * 1.8), LOW.h, z - LOW.d, Math.max(g1, g1 + s * 1.8), LOW.h + (HIGH.h - LOW.h) * (3 - i) / 4, z - LOW.d + 0.45 * (i + 1), M.dark);
     }
     // the corner block (this side's right end): as high as the second step, with a brazier tower on it
     tbox(q, HALF, 0, z - LOW.d - HIGH.d, HALF + LOW.d + HIGH.d, HIGH.h, z, M.step);
@@ -75,7 +79,7 @@ export function buildPit(parent) {
       }
       const [jx, jz] = turn(q, 0, z + 0.74); put(new THREE.BoxGeometry(0.34, 0.2, 0.22), M.bone, jx, 2.52, jz, ry); }
     // cloths down the outer wall
-    for (const x of [-15, -8.5, 8.5, 15]) { const [cx, cz] = turn(q, x, -OUT + 0.09); put(clothGeo(1.7, 3.2, 20 + q * 7 + x), Math.abs(x) < 10 ? M.cloth : M.clothB, cx, 5.35, cz, ry); const [rx, rz] = turn(q, x, -OUT + 0.08); put(new THREE.CylinderGeometry(0.05, 0.05, 2.1, 6), M.wood, rx, 6.98, rz, ry, 0, Math.PI / 2); }
+    for (const x of [-26, -20.5, -15, -8.5, 8.5, 15, 20.5, 26]) { const [cx, cz] = turn(q, x, -OUT + 0.09); put(clothGeo(1.7, 3.2, 20 + q * 7 + x), Math.abs(x) < 10 || Math.abs(x) === 20.5 ? M.cloth : M.clothB, cx, 5.35, cz, ry); const [rx, rz] = turn(q, x, -OUT + 0.08); put(new THREE.CylinderGeometry(0.05, 0.05, 2.1, 6), M.wood, rx, 6.98, rz, ry, 0, Math.PI / 2); }
     // spikes leaning out from the foot of the stands, in the corners
     for (let i = 0; i < 5; i++) { const [sx, sz] = turn(q, HALF - 0.5 - i * 0.55, z + 0.25); put(new THREE.ConeGeometry(0.07, 1.1, 6), M.wood, sx, 0.45, sz, ry, 0.55, 0); }
   });
@@ -133,6 +137,86 @@ export function buildPit(parent) {
     for (const sx of [-1, 1]) for (const [a, b] of [[-4.2, -1.5], [1.5, 4.2]]) B.box2(x + sx * 1.1 - 0.12, 2.6, a, x + sx * 1.1 + 0.12, 3.0, b, M.dark);   // parapets, open in the middle
     B.stairs(x, 4.2 + 2.4, 'z-', 5, 0.48, 1.8, 2.12, M.dark); B.stairs(x, -4.2 - 2.4, 'z+', 5, 0.48, 1.8, 2.12, M.dark);
   }
+  // ---- the outer ring (called below, once the rest stands) ----
+  function outerRing() {
+    four((q, ry) => {
+      const at = (x, z) => turn(q, x, z);
+      // a ruined tower: a room with two doorways toward the middle, a deck on top with a broken parapet, steps up its back
+      const a = TOWER - 3, b = TOWER + 3, w = 0.5, door = 0.95, H = TOP - 0.3;
+      tbox(q, a, 0, -b, b, H, -b + w, M.wall); tbox(q, b - w, 0, -b + w, b, H, -a, M.wall);                                      // the two closed sides
+      for (const [l, r] of [[a, TOWER - door], [TOWER + door, b - w]]) tbox(q, l, 0, -a - w, r, H, -a, M.wall);                   // the side toward the middle
+      for (const [l, r] of [[-b + w, -TOWER - door], [-TOWER + door, -a - w]]) tbox(q, a, 0, l, a + w, H, r, M.wall);
+      tbox(q, TOWER - door, 2.2, -a - w + 0.02, TOWER + door, H, -a - 0.02, M.dark); tbox(q, a + 0.02, 2.2, -TOWER - door, a + w - 0.02, H, -TOWER + door, M.dark);   // lintels
+      tbox(q, a - 0.12, H, -b - 0.12, b + 0.12, TOP, -a + 0.12, M.step);                                                          // the deck
+      for (const [x0, z0, x1, z1, h] of [[a, -a - 0.4, a + 1.7, -a, 0.9], [a + 3.4, -a - 0.4, b, -a, 0.55], [a, -b, a + 0.4, -a - 3.6, 0.7], [b - 0.4, -b + 2.2, b, -a - 0.4, 1.1]]) tbox(q, x0, TOP, z0, x1, TOP + h, z1, M.wall);
+      for (let i = 0; i < 7; i++) tbox(q, a + i * 0.72, 0, -b - 1.35, a + (i + 1) * 0.72, TOP * (i + 1) / 8, -b - 0.12, M.dark);   // (its last step ends at the deck's far corner)
+      tbox(q, a + 5.04, 0, -b - 1.35, b, TOP - 0.02, -b - 0.12, M.dark);
+      { const [x, z] = at(TOWER, -TOWER - 0.6); shade(x, z, 6, 7); }
+      { const [x, z] = at(b - 0.4, -b + 1.85); tbox(q, b - 0.75, TOP, -b + 1.5, b - 0.05, TOP + 1.25, -b + 2.2, M.wall); bowl(x, z, TOP + 1.25); }
+      for (const [x, z] of [[a - 0.9, -TOWER - 1.9], [TOWER + 1.7, -a + 0.8]]) { const [px, pz] = at(x, z); put(new THREE.DodecahedronGeometry(0.42, 0), M.drum, px, 0.2, pz, rnd() * 6); put(new THREE.DodecahedronGeometry(0.24, 0), M.drum, px + 0.5, 0.12, pz + 0.35, rnd() * 6); }   // fallen stones
+      // pillars on the open sand, and a long broken wall to hide behind
+      let p = at(13.4, -20.6); pillar(p[0], p[1], 5.2, true);
+      p = at(-17.6, -13.6); pillar(p[0], p[1], 1.9 + 0.4 * q, false);
+      tbox(q, -16.2, 0, -23.6, -12.6, 1.25, -23.05, M.wall); tbox(q, -12.6, 0, -23.6, -10.9, 0.7, -23.05, M.wall); tbox(q, -16.2, 0, -25.2, -15.65, 0.95, -23.6, M.wall);
+      { const [x, z] = at(-13.5, -23.3); shade(x, z, q % 2 ? 0.6 : 5.2, q % 2 ? 5.2 : 0.6); }
+      for (const [sx, sh, y] of [[-15.6, 0.6, 1.25], [-13.1, 0.45, 1.25]]) { const [x, z] = at(sx, -23.3); put(new THREE.CylinderGeometry(0.02, 0.03, sh, 5), M.wood, x, y + sh / 2, z); put(new THREE.SphereGeometry(0.11, 8, 6), M.bone, x, y + sh, z, ry, 0, 0, 0.95, 0.95, 1.1); }
+      if (q % 2) cells(q); else giant(q, ry);
+    });
+  }
+  // the bones of a giant, half sunk in the sand: you walk in under its ribs and can run along its spine
+  function giant(q, ry) {
+    const at = (x, z) => turn(q, x, z), R = 2.5, TALL = 3.3, tube = 0.15;
+    for (let i = 0; i < 7; i++) {
+      const z = -25.6 + i * 1.4, k = 1 - 0.035 * (i - 3) ** 2, rx = R * k, short = (i * 5 + q) % 7;   // (short: a rib that broke off)
+      for (const s of [-1, 1]) {
+        const arc = short === (s > 0 ? 2 : 5) ? 0.75 : Math.PI / 2 + 0.02, up = arc < 1 ? Math.PI / 2 - arc : 0;   // from the spine down; a broken one hangs short of the sand
+        const g = new THREE.TorusGeometry(1, tube / R, 6, 9, arc).rotateZ(up), [x, zz] = at(0, z);
+        put(g, M.bone, x, 0, zz, ry + (s < 0 ? Math.PI : 0), 0, 0, rx, TALL, R);
+        for (let j = 0; j < 4; j++) {   // boxes along the curve, inside the bone's own width
+          const a0 = up + (Math.PI / 2 - up) * j / 4, a1 = up + (Math.PI / 2 - up) * (j + 1) / 4, xa = Math.cos(a1) * rx, xb = Math.cos(a0) * rx;
+          tcollide(q, s < 0 ? -xb - 0.05 : xa - 0.05, Math.sin(a0) * TALL, z - 0.13, s < 0 ? -xa + 0.05 : xb + 0.05, Math.sin(a1) * TALL, z + 0.13);
+        }
+      }
+    }
+    for (let i = 0; i < 18; i++) {   // the spine
+      const z = -26.4 + i * 0.6, [x, zz] = at(0, z);
+      put(new THREE.CylinderGeometry(0.27, 0.27, 0.46, 9), M.bone, x, TALL + 0.05, zz, ry, Math.PI / 2, 0); put(new THREE.BoxGeometry(0.1, 0.3, 0.26), M.bone, x, TALL + 0.36, zz, ry, -0.3, 0);
+    }
+    tcollide(q, -0.24, TALL - 0.2, -26.6, 0.24, TALL + 0.32, -15.95);
+    // the neck comes down to the skull, which lies on its jaw, looking at the altar
+    for (const [y, z] of [[3.0, -15.6], [2.6, -15.1]]) { const [x, zz] = at(0, z); put(new THREE.CylinderGeometry(0.25, 0.27, 0.46, 9), M.bone, x, y, zz, ry, Math.PI / 2 + 0.7, 0); tcollide(q, -0.2, y - 0.25, z - 0.22, 0.2, y + 0.25, z + 0.22); }
+    const skull = (geo, m, lx, y, lz, rx = 0, rz = 0, sx = 1, sy = 1, sz = 1) => { const [x, z] = at(lx, lz); put(geo, m, x, y, z, ry, rx, rz, sx, sy, sz); };
+    const ball = new THREE.SphereGeometry(1, 14, 10);
+    skull(ball, M.bone, 0, 1.45, -14.3, 0, 0, 1.0, 0.95, 1.05);
+    for (const s of [-1, 1]) skull(ball, M.bone, s * 0.36, 1.68, -13.45, 0, -s * 0.15, 0.44, 0.14, 0.25);   // the brow
+    skull(ball, M.bone, 0, 0.85, -13.45, 0, 0, 0.62, 0.6, 0.6);                                           // the muzzle
+    for (const s of [-1, 1]) {
+      skull(ball, M.black, s * 0.4, 1.4, -13.42, 0, 0, 0.25, 0.23, 0.16); skull(ball, M.black, s * 0.12, 1.02, -12.92, 0, 0, 0.07, 0.12, 0.1);
+      skull(new THREE.ConeGeometry(0.1, 0.55, 7), M.bone, s * 0.36, 0.42, -12.98, Math.PI);                // fangs
+      skull(new THREE.CylinderGeometry(0.1, 0.12, 1.5, 7), M.bone, s * 0.62, 0.3, -13.7, Math.PI / 2 - 0.1);   // the jaw
+    }
+    for (let i = 0; i < 6; i++) skull(new THREE.BoxGeometry(0.1, 0.2, 0.09), M.bone, -0.25 + i * 0.1, 0.42, -12.92);
+    tcollide(q, -0.85, 0, -14.95, 0.85, 1.9, -13.6); tcollide(q, -0.6, 1.9, -14.75, 0.6, 2.25, -13.85); tcollide(q, -0.5, 0.2, -13.6, 0.5, 1.25, -13.0);
+    { const [x, z] = at(0, -14); shade(x, z, 2.2, 2.6); }
+  }
+  // a row of four cells: open to the middle through a gap in the bars, a flat roof with steps up at one end
+  function cells(q) {
+    const at = (x, z) => turn(q, x, z), { z0, z1, top } = CELL, W = 3;
+    tbox(q, -6.25, 0, z0, 6.25, top - 0.3, z0 + 0.5, M.wall);                                              // the back
+    for (let i = 0; i <= 4; i++) { const x = (i - 2) * W; tbox(q, x - 0.25, 0, z0 + 0.5, x + 0.25, top - 0.3, z1, M.wall); }
+    tbox(q, -6.4, top - 0.3, z0 - 0.15, 6.4, top, z1 + 0.15, M.step);
+    for (let i = 0; i < 4; i++) {
+      const x0 = (i - 2) * W + 0.25, left = i % 2;   // the gap: at one side of each cell
+      for (let k = 0; k < 4; k++) { const x = left ? x0 + 1.35 + k * 0.33 : x0 + 0.17 + k * 0.33, [bx, bz] = at(x, z1 - 0.2); put(new THREE.CylinderGeometry(0.035, 0.035, top - 0.3, 6), M.iron, bx, (top - 0.3) / 2, bz); tcollide(q, x - 0.03, 0, z1 - 0.23, x + 0.03, top - 0.3, z1 - 0.17); }
+      const r0 = left ? x0 + 1.25 : x0, r1 = left ? x0 + 2.5 : x0 + 1.25;
+      for (const y of [0.45, 1.75]) tbox(q, r0, y, z1 - 0.24, r1, y + 0.07, z1 - 0.16, M.iron, false);
+      const [cx, cz] = at(x0 + 1.25, z0 + 0.56);                                                           // chains on the back wall
+      for (const s of [-1, 1]) for (let k = 0; k < 6; k++) { const [lx, lz] = at(x0 + 1.25 + s * 0.4, z0 + 0.54); put(new THREE.TorusGeometry(0.045, 0.012, 4, 8), M.iron, lx, 1.62 - k * 0.075, lz, k * 1.57); }
+      splat(B, cx, cz, 1.1, i * 2);
+    }
+    for (let i = 0; i < 6; i++) tbox(q, 6.4 + (5 - i) * 0.5, 0, z0 + 0.5, 6.4 + (6 - i) * 0.5, top * (i + 1) / 7, z1 - 0.4, M.dark);
+    { const [x, z] = at(0, (z0 + z1) / 2); shade(x, z, q % 2 ? 3 : 12.6, q % 2 ? 12.6 : 3); }
+  }
   // north and south: a wrecked cart each, on its side
   for (const s of [-1, 1]) {
     const x = -s * 1.8, z = s * 11;
@@ -141,9 +225,10 @@ export function buildPit(parent) {
     for (const wx of [-0.85, 0.85]) { put(new THREE.TorusGeometry(0.42, 0.06, 6, 16), M.wood, x + wx, 0.62, z - 0.24); for (let k = 0; k < 4; k++) put(new THREE.BoxGeometry(0.8, 0.05, 0.05), M.wood, x + wx, 0.62, z - 0.24, 0, 0, k * Math.PI / 4); }
     shade(x, z + 0.2, 2.6, 0.9);
   }
+  outerRing();
   // old blood, bones
-  for (let i = 0; i < 16; i++) { const a = rnd() * 6.283, d = 5.4 + rnd() * 13; splat(B, Math.cos(a) * d, Math.sin(a) * d, 1 + rnd() * 1.6, rnd() * 6); }
-  for (const [x, z, n] of [[-17.5, -17.5, 12], [17.8, 17.2, 12], [4.8, 15.8, 8], [-16.5, 9.5, 8], [16, -12, 8], [-6.6, -6.2, 6], [1.2, -8, 5]]) scatterBones(B, M.bone, x, z, n, 1.7, 100 + x);
+  for (let i = 0; i < 30; i++) { const a = rnd() * 6.283, d = 5.4 + rnd() * 23; splat(B, Math.cos(a) * d, Math.sin(a) * d, 1 + rnd() * 1.6, rnd() * 6); }
+  for (const [x, z, n] of [[-27.5, -27.5, 12], [27.8, 27.2, 12], [4.8, 15.8, 8], [-16.5, 9.5, 8], [16, -12, 8], [-6.6, -6.2, 6], [1.2, -8, 5], [-22, 1.8, 10], [22, -4.6, 10], [21, 22.6, 7], [-22.6, -21, 7], [2.4, -24, 6], [-2, 22, 6]]) scatterBones(B, M.bone, x, z, n, 1.7, 100 + x);
   B.finish();
 
   const stepSky = createSky(group, SUN);
@@ -162,7 +247,7 @@ export function buildPit(parent) {
       }
     }),
   ]).catch((e) => console.warn('arena: pit models failed to load', e));
-  const STATUES = [[-4.2, -17.6, 0], [4.2, 17.6, Math.PI], [17.6, -4.2, -Math.PI / 2], [-17.6, 4.2, Math.PI / 2]];
+  const ST = HALF - 2.4, STATUES = [[-4.2, -ST, 0], [4.2, ST, Math.PI], [ST, -4.2, -Math.PI / 2], [-ST, 4.2, Math.PI / 2]];
   for (const [x, z, yaw] of STATUES) {   // (quarter turns: the boxes fit the model, 0.58 x 0.64 at the foot, 0.42 x 0.62 above)
     const s = 2.5, side = Math.abs(Math.sin(yaw)) > 0.5, ext = (w, d) => (side ? [d * s / 2, w * s / 2] : [w * s / 2, d * s / 2]);
     const [a, b] = ext(0.56, 0.62), [c, d] = ext(0.4, 0.5);
@@ -170,9 +255,9 @@ export function buildPit(parent) {
   }
 
   const stepAir = createAir(group, fires, { n: 90, color: 0x6a4424, box: [9, 5, 9] });
-  // the sky and the dust stay round your eyes, inside the camera's 60 m
+  // the sky and the dust stay round your eyes, inside what the camera sees
   function step(dt, eye) { stepSky(dt, eye); stepAir(dt, eye); }
-  const lights = [[...SUN, 0xffb878, 2.7, 0, 0], [0, 3.6, 0, 0xff8a40, 12, 14, 1.6], [-20, 14, 26, 0x8a6ac8, 0.6, 0, 0]];   // the sun, fire light at the altar, the sky's cool side
+  const lights = [[...SUN, 0xffb878, 2.7, 0, 0], [0, 3.6, 0, 0xff8a40, 12, 14, 1.6], [-28, 20, 36, 0x8a6ac8, 0.6, 0, 0]];   // the sun, fire light at the altar, the sky's cool side
   surface.bakeVolume(B.colliders, lights);
 
   // where weapons lie, where you start, where the fruit can grow: each once per side
@@ -180,31 +265,44 @@ export function buildPit(parent) {
   const P = (kind, x, y, z) => pads.push({ kind, pos: new THREE.Vector3(x, y, z) });
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   four((q) => {
-    let p = turn(q, 0, -15); P(q % 2 ? 'katana' : 'sword', p[0], 0, p[1]);
+    let p = turn(q, 0, -18.2); P(q % 2 ? 'katana' : 'sword', p[0], 0, p[1]);
     p = turn(q, 11.6, -12.2); P(q % 2 ? 'axe' : 'pistol', p[0], 0, p[1]);
-    p = turn(q, 17, -17); P(q % 2 ? 'pistol' : 'axe', p[0], 0, p[1]);
-    p = turn(q, -15, -21.5); P('pistol', p[0], LOW.h, p[1]);
+    p = turn(q, HALF - 3, 3 - HALF); P(q % 2 ? 'pistol' : 'axe', p[0], 0, p[1]);
+    p = turn(q, -15, -HALF - 1.5); P('pistol', p[0], LOW.h, p[1]);
     p = turn(q, 5.2, -9.4); P('molotov', p[0], 0, p[1]);
     p = turn(q, 9.2, -17.2); P('dagger', p[0], 0, p[1]);
     p = turn(q, 16, -1.6); spawns.push(V(p[0], 0, p[1]));
-    p = turn(q, -13, -17.6); spawns.push(V(p[0], 0, p[1]));
-    p = turn(q, 0, -21.6); spawns.push(V(p[0], 0, p[1]));
-    p = turn(q, 14.6, -21.5); spawns.push(V(p[0], LOW.h, p[1]));
+    p = turn(q, -13, 2.4 - HALF); spawns.push(V(p[0], 0, p[1]));
+    p = turn(q, 0, -HALF - 1.6); spawns.push(V(p[0], 0, p[1]));
+    p = turn(q, 14.6, -HALF - 1.5); spawns.push(V(p[0], LOW.h, p[1]));
     p = turn(q, 7, -17.2); spawns.push(V(p[0], 0, p[1]));
     p = turn(q, 7, -13.55); fruit.push(V(p[0], 0, p[1]));              // behind a broken wall
-    p = turn(q, 18.9, -18.9); fruit.push(V(p[0], 0, p[1]));            // deep in a corner
-    p = turn(q, 1.4, -23.8); fruit.push(V(p[0], 0, p[1]));             // at the back of a gate
+    p = turn(q, HALF - 1.1, 1.1 - HALF); fruit.push(V(p[0], 0, p[1]));            // deep in a corner
+    p = turn(q, 1.4, -HALF - 3.8); fruit.push(V(p[0], 0, p[1]));             // at the back of a gate
     p = turn(q, HALF + 1.2, -HALF - 4.6); fruit.push(V(p[0], HIGH.h, p[1]));   // up behind a corner tower
+    // the outer ring: the towers (in them and on top), the open sand between
+    p = turn(q, TOWER, -TOWER); P(q % 2 ? 'shotgun' : 'katana', p[0], 0, p[1]); P('pistol', p[0], TOP, p[1]);
+    p = turn(q, 16.6, -26); P('molotov', p[0], 0, p[1]);
+    p = turn(q, -9.4, -26.4); P(q % 2 ? 'dagger' : 'sword', p[0], 0, p[1]);
+    p = turn(q, -16.6, -17.4); P(q % 2 ? 'sword' : 'axe', p[0], 0, p[1]);
+    p = turn(q, 9.6, -23.2); spawns.push(V(p[0], 0, p[1]));            // (6 a side: 24; a count that 7 divides would put two apes on one spot at the start)
+    p = turn(q, TOWER + 2, -TOWER - 2); fruit.push(V(p[0], 0, p[1]));  // in a tower's dark corner
+    p = turn(q, -13.4, -24.3); fruit.push(V(p[0], 0, p[1]));           // behind a long broken wall
   });
+  for (const s of [-1, 1]) { P('molotov', s * 21.8, 0, s * 4.6); P('axe', s * 22, CELL.top, 0); fruit.push(V(s * 22.6, 0, -s * 4.6)); }   // the cells, and their roof
   P('shotgun', 11.2, 2.6, 0); P('shotgun', -11.2, 2.6, 0);             // on the bridges
   P('shotgun', 0, 0.8, 2.2); P('axe', 0, 0.8, -2.2);                   // at the altar
   fruit.push(V(11.2, 0, 1.9), V(-11.2, 0, -1.9));                      // under the bridges
   // the later weapons (Shady, Dec 23: "add moreeeee weapons"): where, and what lies there on each of the four sides
   for (const [x, z, ...kinds] of [[7.1, -2.5, 'smg', 'crossbow', 'smg', 'rifle'], [13.9, -6.9, 'spear', 'bat', 'spear', 'bat'], [9.1, -6.9, 'cleaver', 'grenade', 'cleaver', 'grenade'],
-    [3.1, -5.3, 'hammer', 'scythe', 'disc', 'crossbow'], [4.3, -13.7, 'grenade', 'disc', 'grenade', 'flamer'], [11.5, -2.5, 'rocket', 'scythe', 'flamer', 'hammer']]) kinds.forEach((kind, q) => { const p = turn(q, x, z); P(kind, p[0], 0, p[1]); });
+    [3.1, -5.3, 'hammer', 'scythe', 'disc', 'crossbow'], [4.3, -13.7, 'grenade', 'disc', 'grenade', 'flamer'], [11.5, -2.5, 'rocket', 'scythe', 'flamer', 'hammer'],
+    // the outer ring: by the giant's ribs and the cells, the open sand, and the towers' decks (the rifle sees the whole pit from there)
+    [2.5, -25, 'flamer', 'hammer', 'scythe', 'spear'], [-20.5, -28.5, 'grenade', 'cleaver', 'grenade', 'smg'], [-6.5, -20.5, 'disc', 'crossbow', 'bat', 'grenade'], [-12.5, -21.5, 'smg', 'spear', 'crossbow', 'disc'], [7.5, -28.5, 'cleaver', 'rocket', 'hammer', 'bat']]) kinds.forEach((kind, q) => { const p = turn(q, x, z); P(kind, p[0], 0, p[1]); });
+  four((q) => { const p = turn(q, TOWER - 1.8, 1.8 - TOWER); P('rifle', p[0], TOP, p[1]); });
   return {
     ...B, name: 'THE BONE PIT', step, pads, spawns, fruit, loadModels,
-    env: { background: 0xb45a34, fog: [18, 62], hemi: 1.25, hemiColors: [0xe4bcc4, 0x7a4a34] },
+    fires,
+    env: { background: 0xb45a34, fog: [24, 96], far: 112, hemi: 1.25, hemiColors: [0xe4bcc4, 0x7a4a34] },
     lights,
     bakeSun: (renderer) => surface.bakeSun(renderer, group, SUN),
   };

@@ -125,6 +125,7 @@ export function createSounds(G, { monster = true, later = false } = {}) {
   // ref: full volume within this many metres (roars carry, steps stay close)
   function sound(name, pos, vol = 1, rate = 1, ref = 5) {
     if (ctx.state !== 'running') return;
+    for (let i = 0; i < pool.length && pool[poolNext].isPlaying; i++) poolNext = (poolNext + 1) % pool.length;   // (a silent one if there is one: steps and shots don't cut a cry short)
     const a = pool[poolNext];
     poolNext = (poolNext + 1) % pool.length;
     if (a.isPlaying) a.stop();

@@ -5842,7 +5842,7 @@ function teleport(pos, yaw) {
 
 // Everything the online code (net/) and the baboon game (baboon/) use from here
 const G = {
-  NET, CLEAN, batches, spatter, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, pulse, ripApe, cutting, resetDummies, ragNetPose, ragNetApply,
+  NET, CLEAN, batches, spatter, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
   toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
@@ -5974,6 +5974,7 @@ function applyEnv() {   // the light, fog and sky colour of where you are (envNo
   scene.background.setHex(envNow.background);
   scene.fog.color.setHex(envNow.background);
   scene.fog.near = envNow.fog[0]; scene.fog.far = envNow.fog[1];
+  if (camera.far !== (envNow.far ?? 60)) { camera.far = envNow.far ?? 60; camera.updateProjectionMatrix(); }   // (a map wider than most says so)
   hemi.color.setHex(envNow.hemiColors[0]); hemi.groundColor.setHex(envNow.hemiColors[1]);
   applySettings();
 }
