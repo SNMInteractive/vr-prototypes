@@ -98,6 +98,7 @@ export function createArms(G, W, sound, X) {
       it.v.y -= 9 * STEP;
       it.p.addScaledVector(it.v, STEP);
       if (SPEC[it.kind].breaks && it.live && it.t > 0.06 && hitsFlesh(it)) { it.rest = true; it.broke = _n.copy(it.v).negate().normalize().clone(); break; }
+      if (it.fuse != null && it.t > (it.live ? 0.06 : 0.25) && it.t > (it.bump ?? 0) && it.v.x ** 2 + it.v.z ** 2 > 0.6 && hitsFlesh(it)) { it.bump = it.t + 0.3; it.v.x *= -0.15; it.v.z *= -0.15; sound('thunk', it.p, 0.5, 1.3, 1.5); }   // (a grenade bounces off whoever it hits and falls at their feet)
       for (const c of X.colliders()) {
         const { min: a, max: b } = c, p = it.p, r = LIE_R;
         if (p.x < a.x - r || p.x > b.x + r || p.y < a.y - r || p.y > b.y + r || p.z < a.z - r || p.z > b.z + r) continue;
@@ -391,7 +392,7 @@ export function createArms(G, W, sound, X) {
   // a pellet's hole in a player (gore/holes.js)
   function pierce(nr, kind, o, d, mine) {
     const g = X.flesh?.GUN[kind];
-    if (g && !X.big(nr) && !X.safe(nr)) G.holes.shot(nr === X.myNr() ? 'me' : nr, o, d, g.hole, kind === 'shotgun' ? 0 : g.exit, mine);
+    if (g && !X.big(nr) && !X.safe(nr)) G.holes.shot(nr === X.myNr() ? 'me' : nr, o, d, g.hole, kind !== 'shotgun' ? g.exit : 0, mine);
   }
   function fire(H) {
     const sp = SPEC[H.kind], h = H.h;

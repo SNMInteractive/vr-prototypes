@@ -101,7 +101,7 @@ export function buildArenaLobby(parent, maps) {
   }
 
   // ---- red banners either side of the board, and on the side walls ----
-  for (const [x, z, ry, s] of [[-3.95, R.z0 + 0.09, 0, 1], [3.95, R.z0 + 0.09, 0, 2], [R.x1 - 0.09, -4.4, FACE.west, 3], [R.x0 + 0.09, 4.0, FACE.east, 4], [R.x0 + 0.09, -5.6, FACE.east, 5]]) {
+  for (const [x, z, ry, s] of [[-3.95, R.z0 + 0.09, 0, 1], [3.95, R.z0 + 0.09, 0, 2], [R.x1 - 0.09, -4.4, FACE.west, 3], [R.x0 + 0.09, -3.2, FACE.east, 4], [R.x0 + 0.09, -5.6, FACE.east, 5]]) {
     put(clothGeo(1.05, 2.5, s), M.cloth, x, 2.55, z, ry);
     put(new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6), M.iron, x, 3.82, z, ry, 0, Math.PI / 2);
     const nx = Math.sin(ry), nz = Math.cos(ry);   // a skull in gold on each
@@ -112,7 +112,7 @@ export function buildArenaLobby(parent, maps) {
 
   // ---- fire bowls: iron bowls on three legs, coals and flames ----
   const fires = [];
-  for (const [x, z] of [[-3.95, -5.9], [3.95, -5.9], [-7.9, 6], [2.6, 6.2]]) {
+  for (const [x, z] of [[-3.95, -5.9], [3.95, -5.9], [-6.3, 6.2], [2.6, 6.2]]) {
     put(new THREE.CylinderGeometry(0.34, 0.2, 0.2, 10, 1), M.iron, x, 0.72, z);
     put(new THREE.TorusGeometry(0.34, 0.03, 5, 14), M.rust, x, 0.82, z, 0, Math.PI / 2);
     for (let i = 0; i < 3; i++) { const a = i / 3 * 6.283; put(new THREE.CylinderGeometry(0.025, 0.035, 0.75, 5), M.iron, x + Math.cos(a) * 0.23, 0.36, z + Math.sin(a) * 0.23, -a, 0, -0.18); }
