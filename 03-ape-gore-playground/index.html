@@ -4902,7 +4902,7 @@ function buildPlayerApe(root, info) {
     if (o.material.name === 'MAT_Ape_Mouth') { o.material = mouthMat; return; }
     if (o.material.name === 'MAT_Ape_Teeth') { o.material = TEETH_MAT; return; }
     if (o.name === 'SM_ApePlayer_body') flattenBodyNeck(o.geometry);
-    if (/^SM_ApePlayer_hand_[LR]$/.test(o.name) && info.wrist !== 'slim') taperWristCuff(o);   // (a slim wrist has no cuff to taper)
+    if (/^SM_ApePlayer_hand_[LR]$/.test(o.name) && !info.wrist) taperWristCuff(o);   // (a slim or welded wrist has no cuff to taper)
     splitTone(o.geometry);
     let p = o; while (p && !/^SM_ApePlayer_hand_[LR]$/.test(p.name)) p = p.parent;
     if (p) {   // each hand has its own material: its palm and fingers tint while it holds a surface

@@ -38,7 +38,7 @@ export function createRemoteApes(G) {
   ]).then(([gltf, info]) => {
     shrinkPlayerHands(gltf.scene, info);   // (the same smaller hands as yours)
     // the vertex colours become (AO grey, tone) once, on the shared geometry every clone uses
-    gltf.scene.traverse((o) => { if (o.isSkinnedMesh && /^SM_ApePlayer_hand_[LR]$/.test(o.name) && info.wrist !== 'slim') G.taperWristCuff?.(o); });   // (no fur ball at the wrist)
+    gltf.scene.traverse((o) => { if (o.isSkinnedMesh && /^SM_ApePlayer_hand_[LR]$/.test(o.name) && !info.wrist) G.taperWristCuff?.(o); });   // (no fur ball at the wrist)
     gltf.scene.traverse((o) => { if (o.isMesh && o.geometry.attributes.color && !o.name.startsWith('SM_ApeEye') && !o.parent?.name?.startsWith('SM_ApeEye') && o.material.name !== 'MAT_Ape_Mouth') G.splitTone(o.geometry); });
     G.setApeHead?.(info);   // the head's mouth and neck sizes (the same model as yours)
     kit = { scene: gltf.scene, info, mouthMat: G.furLambert(G.APE_MOUTH, G.SKIN_TEX, 9) };
