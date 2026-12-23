@@ -8,7 +8,7 @@
 // comes in during a game, walks round the den and watches.
 //
 // Who decides what, online: the room's master client keeps the state and sends it at every change ('rr'), and it alone knows
-// which chamber is loaded. Your own game says when you pull ('pull') and whether you're in your headset ('in'). The gun in
+// which chamber is loaded. Your own game says when you pull ('pull'), who you point at ('aim') and whether you're in your headset ('in'). The gun in
 // another player's hand comes with their pose (net.js 'aw'). Computer apes are moved by every game itself, from the state.
 import * as THREE from 'three';
 import { createSounds } from '../baboon/sounds.js';
@@ -87,6 +87,7 @@ export async function createRouletteGame(G) {
   let loaded = -1;   // which chamber (the master's secret; a new master, who doesn't know, loads one of those that are left)
   const me = { seat: -1, out: 0, gone: false, hold: null, armed: false, pulled: -1, aimed: false };
   let active = false, roomKey = null, lastWall = 0, syncT = 0, inT = 0, wasIn = null, uiT = 0, key = '', done = -1, beatT = 0, warned = -1, corpses = [];
+  const pointed = { n: -1, v: -1 };   // which ape the player whose turn it is points at, as their own game sees it (their controller may sit differently in the hand)
   const turnOf = () => (game.ph === 'play' ? game.o[game.i] : -1);
   const victim = () => (game.tg >= 0 ? game.tg : turnOf());   // who the click, the bang or the clucking is about
   const seatOf = (nr) => { const k = game.o.indexOf(nr); return k < 0 ? null : SEATS[LAYOUT[game.o.length][k]]; };
@@ -295,6 +296,7 @@ export async function createRouletteGame(G) {
     if (v < 0.3) me.armed = true;
     const tg = aimedAcross(), on = tg >= 0;
     if (on && !me.aimed) G.pulse(H.h, 0.35, 30);
+    if (myTurn() && (pointed.n !== game.n || pointed.v !== tg)) { Object.assign(pointed, { n: game.n, v: tg }); send({ k: 'aim', ...pointed }); }
     me.aimed = on;
     if (!(v > 0.55 && me.armed && myTurn())) return;
     me.armed = false;
@@ -326,7 +328,7 @@ export async function createRouletteGame(G) {
       gun.mesh.quaternion.slerp(_q0, k);
     }
     // an arrow over the ape it points at, for everyone
-    const at = held && !showing() ? (game.st === 'res' ? game.tg : aimedAcross()) : -1;
+    const at = held && !showing() ? (game.st === 'res' ? game.tg : isBot(nr) ? aimedAcross() : pointed.n === game.n ? pointed.v : -1) : -1;
     arrow.visible = at >= 0 && at !== myNr();
     if (arrow.visible) { headAt(at, arrow.position); arrow.position.y += 0.36 + Math.sin(performance.now() / 160) * 0.02; arrow.rotation.y += dt * 3; }
     const spun = game.st === 'spin' ? (1 - clamp(el / (T.spin * 0.9), 0, 1)) ** 2 * 40 : 0;
@@ -431,6 +433,7 @@ export async function createRouletteGame(G) {
       loaded = -1;
       applied();
     } else if (d.k === 'in') here.set(from, !!d.v);
+    else if (d.k === 'aim') { if (from === turnOf() && game.al.includes(d.v)) Object.assign(pointed, { n: d.n, v: d.v }); else pointed.v = -1; }
     else if (d.k === 'pull') { if (isMaster()) pulled(from, d.n, d.v); }
     else if (d.k === 'hi') { sayIn(from); broadcast([from]); }
   }
@@ -513,6 +516,6 @@ export async function createRouletteGame(G) {
     handGrip: (h) => (me.hold?.h === h ? { index: 0.38, big: 0.9, thumb: 0.85 } : null),
     torchHand: () => (me.hold?.S === 'R' ? G.hands.find((h) => h.handedness === 'left') ?? null : null),
     pose: () => (active ? (me.hold ? (me.hold.S === 'L' ? GUN : GUN * 16) : 0) + (me.out > 0 ? AW.dead : 0) : 0),
-    debug: { game, me, here, T, den, gun, bots, begin, pulled, turnOf, botAim, arrow, aimedAcross, seatOf, sound, set loaded(v) { loaded = v; }, get loaded() { return loaded; } },
+    debug: { game, me, here, T, den, gun, bots, begin, pulled, turnOf, botAim, arrow, pointed, aimedAcross, seatOf, sound, set loaded(v) { loaded = v; }, get loaded() { return loaded; } },
   };
 }

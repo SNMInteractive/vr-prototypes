@@ -3,7 +3,7 @@
 //   blades: a hard swing goes through whatever is in its way, right where it hits (gore/cut.js): a finger, half a
 //     hand, an arm, an ear, the top of the head, a body at the waist; a softer one opens a gash. Point first, the
 //     blade goes in and stays in: it drags the body, comes out of its back, and kills in the heart, throat or head
-//   guns: a hole where the bullet goes in, a bigger one with a spray of blood where it comes out, and the way through
+//   guns: a hole where the bullet goes in, a bigger one with a spray of blood where it comes out (gore/holes.js), and the way through
 //     inside (gore/tunnels.js); a shotgun from close by blows off what it hits, in pieces that fly (blast)
 //   fire: the fur chars, a dummy on its spot flails and dies (fire.js says what burns)
 // gore/wounds.js counts the damage and the deaths, index.html ripApe takes the parts off (cut: a clean cut).
@@ -13,6 +13,7 @@
 // same ones.
 import * as THREE from 'three';
 import { inside } from '../gore/slice.js';
+import { patch, MOUTH } from '../gore/holes.js';
 
 export const CUT = {
   // x a weapon's sever speed it takes, by how much meat is in the way (m2 of cut): a finger, a hand, an arm, a body
@@ -170,19 +171,14 @@ export function createFlesh(D) {
     tp.redraw = true;
   }
   const RED = [1, 0.86, 0.84];
-  // a round ragged hole, its lip pushed out of the skin (a bullet; out: where one came out)
-  const RINGS = [[1.75, 0.0001, 0.34], [1.2, 0.0034, 1.1], [0.82, 0.0026, 0.62], [0.48, 0.0013, 0.2]], SEG = 11;
-  function addHole(tp, hole, n, r, seed) {
-    const R = ROUND[tp.kind] ?? 0.05, q = new THREE.Quaternion().setFromUnitVectors(_v.set(0, 0, 1), n), pos = [], uv = [], col = [], idx = [];
-    const jag = Array.from({ length: SEG }, (_, i) => 0.8 + 0.4 * Math.abs(Math.sin(i * 2.4 + seed * 7.7)));
-    const put = (x, y, h, c) => { _p.set(x, y, h * Math.min(1.3, r / 0.01) + 0.0007 - (x * x + y * y) / (2 * R)).applyQuaternion(q).add(hole); pos.push(_p.x, _p.y, _p.z); uv.push(x * 2 + seed, y * 2); col.push(c * RED[0], c * RED[1], c * RED[2]); };
-    RINGS.forEach(([k, h, c], j) => { for (let i = 0; i < SEG; i++) { const a = i / SEG * 6.2832, w = r * k * (j < 3 ? jag[i] : 1); put(Math.cos(a) * w, Math.sin(a) * w, h, c); } });
-    put(0, 0, 0.0009, 0.05);
-    for (let j = 0; j < RINGS.length - 1; j++) for (let i = 0; i < SEG; i++) { const a = j * SEG + i, b = j * SEG + (i + 1) % SEG; idx.push(a, b, a + SEG, b, b + SEG, a + SEG); }
-    const last = (RINGS.length - 1) * SEG, mid = RINGS.length * SEG;
-    for (let i = 0; i < SEG; i++) idx.push(last + i, last + (i + 1) % SEG, mid);
-    addShape(tp, pos, uv, col, idx);
-    stain(tp, [hole], r * 2.6 + 0.012);
+  // a bullet's hole (gore/holes.js). way: how it flew, in the part's frame; out: where one came out
+  function addHole(T, tp, hole, n, way, wide, out, seed) {
+    const c = tp.kit.center, geos = [tp, ...joined(T, tp)].flatMap((q) => (q.skins ?? []).map((m) => m.geometry));
+    const list = (tp.shapes ??= []);
+    list.push(patch(geos, _p.copy(hole).add(c).clone(), n, way, wide * (out ? MOUTH.out : MOUTH.in), out, seed, c));
+    if (list.length > MAX_WOUNDS) list.shift();
+    tp.redraw = true;
+    D.spatter.hurt(tp, [hole], out ? 0.019 : 0.0115, out ? 0.7 : 0.45);
   }
   // a cut along the skin: from the middle, u: which way it runs, len, wide (m). It goes on over the middle of a body
   const ACROSS = [[-1.5, 0.0001, 0.36], [-1, 0.0042, 1.15], [-0.5, 0.0021, 0.55], [0, 0.0011, 0.16], [0.5, 0.0021, 0.55], [1, 0.0042, 1.15], [1.5, 0.0001, 0.36]];
@@ -267,8 +263,8 @@ export function createFlesh(D) {
     const at = tp.node.localToWorld(_q.copy(hole)).clone(), out = n.clone().transformDirection(tp.node.matrixWorld);
     fresh.push({ at, k: what <= 1 ? 0.3 : 0.4 + 0.4 * k });
     if (what <= 1) {
-      if (what || !e[11]) addHole(tp, hole, n, wide, seed);   // (len 1: straight into an open cut, no skin there)
       const way = u.lengthSq() > 0.5 ? u.clone().transformDirection(tp.node.matrixWorld) : axis;   // (this pellet's own way)
+      if (what || !e[11]) addHole(T, tp, hole, n, way.clone().transformDirection(_m.copy(tp.node.matrixWorld).invert()), wide, !!what, seed);   // (len 1: straight into an open cut, no skin there)
       if (what === 0) { const x = exitOf(T, at.clone().addScaledVector(way, 0.004), way, 0.7), deep = x ? x.t : 0.22; D.tunnels.add(T, at, at.clone().addScaledVector(way, deep), wide); }
       bleeds(T, tp, [hole], n, what ? 0.45 : 0.25, 0.7);
       if (what) { D.emitBlood(at, _v.copy(axis).lerp(out, 0.3).normalize(), 20 + 26 * k, 3.4 + 1.5 * k, 0.55); if (k > 0.5) D.spawnGib(at, _v.copy(axis).multiplyScalar(rnd(1.5, 3)).add(_v2.set(rnd(-0.5, 0.5), rnd(0, 0.8), rnd(-0.5, 0.5)))); }
@@ -283,6 +279,10 @@ export function createFlesh(D) {
     }
     D.playSound('stab', at, 0.8 + 0.5 * k, what === 2 ? 0.8 : 0.95);
     if (what === 2 && k > 0.5) D.playSound('crunch', at, 0.3 + 0.4 * k, 1.2);
+  }
+  // a hole a player had when they died, on their body (gore/holes.js); way: in the resting shape
+  function hole(T, tp, at, n, way, wide, out) {
+    draw(T, note(out ? 1 : 0, tp, at, n, way, 0, wide), _v2.copy(way).transformDirection(tp.node.matrixWorld).clone(), 0.15);
   }
   function wound(T, list, axis, k) {   // you did it: here, and for the others
     for (const e of list) draw(T, e, axis, k);
@@ -667,6 +667,7 @@ export function createFlesh(D) {
       rest();
       return;
     }
+    if (b.ape.holed) { D.wounds.kill(b, push); return; }   // (it has the very holes they were shot)
     const tp = near(b.pieces.filter((p) => (part === 'head' ? p.kind === 'head' : part === 'body' ? p.kind === 'torso' : p.kind === 'forearm' && p.side === part))) ?? b.pieces[0];
     const list = [], from = tp.node.getWorldPosition(new THREE.Vector3()).addScaledVector(dir, -0.4);
     {
@@ -716,5 +717,5 @@ export function createFlesh(D) {
     fresh.length = 0;
     burning = Math.max(0, burning - dt);
   }
-  return { bodies, joined, ray, exitOf, through, addShape, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
+  return { bodies, joined, ray, exitOf, through, addShape, hole, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
 }

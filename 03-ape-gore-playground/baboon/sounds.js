@@ -89,6 +89,15 @@ export function createSounds(G, { monster = true, later = false } = {}) {
       for (const [t0, f, a] of [[0, 420, 0.8], [0.075, 360, 0.6]]) { const u = t - t0; if (u > 0) v += a * Math.sin(TAU * (f - 900 * u) * u) * Math.exp(-u * 55) * Math.min(1, u * 2000); }
       const u = t - 0.11; if (u > 0) v += 0.35 * Math.sin(TAU * (210 - 260 * u) * u) * Math.sin(TAU * 31 * u) * Math.exp(-u * 18);
       return v * 0.8; }),
+    // the tail (whip.js): its bones clicking as it rises, slow then faster; and the crack of the strike (a falling
+    // chirp and a snap, no swish of air)
+    rattle: buf(0.8, (t) => { let v = 0, t0 = 0, gap = 0.12;
+      for (let i = 0; i < 12; i++) { const u = t - t0; if (u > 0 && u < 0.05) v += (0.5 + 0.04 * i) * Math.sin(TAU * (520 + 60 * (i % 3)) * u) * Math.exp(-u * 130) * Math.min(1, u * 2500); t0 += gap; gap *= 0.86; }
+      return v * 0.7; }),
+    whip: buf(0.45, (t) => { const u = t - 0.13;
+      let v = t < 0.15 ? 0.22 * Math.sin(TAU * (170 * t + 1500 * t * t)) * Math.sin(Math.PI * t / 0.15) ** 2 : 0;
+      if (u > 0) v += Math.exp(-u * 60) * (0.8 * Math.sin(TAU * (1500 - 6000 * Math.min(u, 0.1)) * u) + 0.4 * Math.sin(TAU * 2310 * u)) * Math.min(1, u * 4000) + 0.55 * Math.sin(TAU * (120 - 90 * u) * u) * Math.exp(-u * 16);
+      return v * 0.8; }),
     tick: buf(0.05, (t) => Math.sin(2 * Math.PI * 1600 * t) * Math.exp(-t * 90) * 0.6),
     bonk: buf(0.25, (t, n, lp, lp2) => Math.sin(2 * Math.PI * 610 * t) * Math.exp(-t * 28) * 0.8 + Math.sin(2 * Math.PI * 1240 * t) * Math.exp(-t * 45) * 0.3 + lp2 * Math.exp(-t * 60)),
     // an effort grunt as it leaps or throws (instead of a whoosh of air)
