@@ -17,6 +17,7 @@
 // WALL_ONLY=1: pushing off walls and running along them.
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
+// FEEL_ONLY=1: only the gore's sounds (all made, no hiss) and what the hands feel while tearing, plucking and squeezing.
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
@@ -888,6 +889,75 @@ async function ripChecks(browser) {
   ok(down.shake < 4, `squeezed against the floor it doesn't shake (${down.shake} mm)`);
 }
 
+// ---------- what gore sounds like (gore/sounds.js) and feels like (gore/feel.js) ----------
+async function feelChecks(browser) {
+  const A = await openClient(browser, 'A');
+  await A.evaluate(() => window.__net.G.listener.context.resume());
+  const made = await A.evaluate(() => {
+    const S = window.__proto.sounds; S.gore.work(1e6);
+    const out = {};
+    for (const [name, takes] of Object.entries(S.SOUNDS)) if (Array.isArray(takes)) {
+      let hiss = 0, bad = 0, top = 0;
+      for (const b of takes) {   // how much of it is high: what differences of neighbouring samples leave (white noise: 0.38)
+        const d = b.getChannelData(0); let all = 0, high = 0;
+        for (let i = 2; i < d.length; i++) { if (!Number.isFinite(d[i])) bad++; all += d[i] * d[i]; high += ((d[i] - 2 * d[i - 1] + d[i - 2]) / 4) ** 2; top = Math.max(top, Math.abs(d[i])); }
+        hiss = Math.max(hiss, high / all);
+      }
+      out[name] = { takes: takes.length, bad, top: +top.toFixed(2), hiss: +hiss.toFixed(4) };
+    }
+    return out;
+  });
+  console.log('  sounds', JSON.stringify(made));
+  ok(Object.keys(made).length >= 20 && Object.values(made).every((s) => s.takes >= 2 && !s.bad && s.top > 0.4 && s.top <= 1 && s.hiss < 0.05), 'every gore sound is made, in several takes, without a hiss');
+  const r = await A.evaluate(async () => {
+    const P = window.__proto, G = P.G, V = G.scene.position.constructor, S = P.sounds, dt = 1 / 72, [h1, h2] = P.hands, felt = [[], []];
+    G.renderer.setAnimationLoop(null);
+    let ms = performance.now() + 1000; performance.now = () => ms;   // (a headset's frames, however slow this machine is)
+    [h1, h2].forEach((h, i) => { h.held = h.piece = h.eye = null; h.source = { handedness: i ? 'right' : 'left', gamepad: { buttons: [{ value: 0 }], axes: [0, 0, 0, 0], hapticActuators: [{ pulse(s, t) { felt[i].push([ms, s, t]); return Promise.resolve(true); } }] } }; });
+    const put = (h, p) => { G.scene.attach(h.grip); h.grip.matrixAutoUpdate = true; h.grip.position.copy(p); h.grip.updateMatrixWorld(true); h.vel.subVectors(p, h.pos).divideScalar(dt); h.pos.copy(p); };
+    const at = (b, n) => b.pieces.find((p) => p.name === n).node.getWorldPosition(new V());
+    const quiet = () => { for (let i = 0; i < 80; i++) { ms += 14; P.feel.step(); } felt[0].length = felt[1].length = 0; };
+    const heard = (f) => { const was = { ...S.lastPlayed }; f(); return Object.keys(S.lastPlayed).filter((k) => S.lastPlayed[k] !== was[k]); };
+    const bumps = (list) => { let n = 0, last = -1e9; for (const [t] of list) { if (t - last > 20) n++; last = t; } return n; };
+    const out = {};
+    quiet();
+    P.feel.play(h1, 'snap', 1); for (let i = 0; i < 16; i++) { ms += 1000 / 72; P.feel.step(); } out.snap = bumps(felt[0]); quiet();
+    P.feel.pulse(h1, 1, 200); let least = 1; for (let i = 0; i < 10; i++) { P.feel.pulse(h1, 0.1, 15); ms += 1000 / 72; P.feel.step(); least = Math.min(least, felt[0].at(-1)[1]); } out.least = least; quiet();
+    const tear = (from, to, id, speed) => {
+      const b = P.bodies.find((x) => x.ape?.id === id), x1 = at(b, from), x2 = at(b, to), d = x2.clone().sub(x1).normalize(); let gone = 0;
+      for (const [h, x] of [[h1, x1], [h2, x2]]) { put(h, x); h.vel.set(0, 0, 0); P.grab(h); }
+      quiet();
+      const sounds = heard(() => { for (let f = 0; f < 72 * 5 && (!gone || ms - gone < 300); f++) {
+        ms += 1000 / 72; const m = Math.min(0.9, f * dt * speed) / 2;
+        put(h1, x1.clone().addScaledVector(d, -m)); put(h2, x2.clone().addScaledVector(d, m));
+        P.checkRips(dt); for (const o of P.bodies.slice()) if (o.rag && !o.pinned) P.stepRagdoll(o, dt);
+        P.tearing.step(dt); P.stepStrands(dt); P.guts.step(dt); P.feel.step();
+        if (!gone && P.bodies.filter((x) => x.ape === b.ape).length > 1) gone = ms;
+      } });
+      const before = felt[0].filter(([t]) => t < gone).map((x) => x[1]), n = before.length >> 1, mean = (a) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+      const res = { gone: !!gone, sounds, early: +mean(before.slice(0, n)).toFixed(2), late: +mean(before.slice(n)).toFixed(2), kick: Math.max(0, ...felt[1].filter(([t]) => t >= gone && t < gone + 60).map((x) => x[1])) };
+      for (const h of [h1, h2]) P.release(h);
+      quiet();
+      return res;
+    };
+    out.arm = tear('hand_L', 'torso_L', 0, 0.4);
+    out.half = tear('torso_L', 'torso_R', 1, 0.5);
+    const open = P.bodies.find((x) => x.ape?.id === 1 && x.pieces.some((q) => q.name === 'torso_L')), m = open.pieces.find((q) => q.name === 'torso_L').midFace.organs.find((q) => q.userData.organ === 'heart');
+    out.heart = heard(() => { m.updateWorldMatrix(true, false); put(h2, m.geometry.boundingBox.getCenter(new V()).applyMatrix4(m.matrixWorld)); P.grab(h2); }); out.held = h2.held?.organ?.kind ?? null;
+    quiet();
+    const H = P.organs.hearts.find((x) => x.b); H.life = 1; H.ph = 0.98; const n0 = felt[1].length;
+    for (let i = 0; i < 26; i++) { ms += 1000 / 72; P.organs.step(dt); P.feel.step(); } out.beat = bumps(felt[1].slice(n0));
+    for (let i = 0; i < 60; i++) S.play('bit', new V(0, 1, 0), 1); out.voices = S.voices.length;
+    return out;
+  });
+  console.log('  felt', JSON.stringify(r));
+  ok(r.snap >= 2 && r.least > 0.95, 'a bone breaking is felt as separate cracks, and a weak tick no longer cuts off a strong kick');
+  ok(r.arm.gone && r.arm.late > r.arm.early && r.arm.kick > 0.9 && ['stretch', 'tearstep', 'rip', 'snap'].every((s) => r.arm.sounds.includes(s)), 'an arm pulled off: it strains harder and harder, kicks as it goes, and skin and bone each sound');
+  ok(r.half.gone && r.half.kick > 0.9 && ['tearstep', 'rip', 'pluck', 'guts'].every((s) => r.half.sounds.includes(s)), 'a body torn in half: seams, the rip, and the guts sliding out');
+  ok(r.held === 'heart' && r.heart.includes('pluck') && r.beat === 2, 'the heart comes out with a pluck and beats lub-dub in the hand');
+  ok(r.voices <= 16, 'sixty bits landing at once stay within the voices there are');
+}
+
 // ---------- the lobby in a pretend headset: every button and paint tin with the tip of the finger you see ----------
 async function lobbyChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
@@ -1021,6 +1091,7 @@ async function roomsCheck(p, room) {
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
+  if (process.env.FEEL_ONLY) { await feelChecks(browser); await browser.close(); return; }
   if (process.env.RIPS_ONLY) { await ripChecks(browser); await browser.close(); return; }
   if (process.env.FRUIT_ONLY) { await fruitChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');
