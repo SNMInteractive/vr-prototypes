@@ -31,6 +31,7 @@ const T = { vote: 20, voteDone: 5, match: 300, end: 10, fruit: 60, bone: 45, dea
 const HP = { ape: 100, bone: 400, regenWait: 6, regen: 10, arm: 30, bleed: 14 };
 const POINTS = { ape: 1, bone: 3 };
 const MOUTH_R = 0.17, MAX_CORPSES = 5;
+const NO_FIRES = [];
 const FRUIT_ID = 9e6;   // the fruits' item ids start here (a dropped weapon: actor number * 1000 + a count)
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -95,7 +96,7 @@ export async function createArenaGame(G) {
 
   // ---------- the weapons (weapons/arms.js) and the molotovs' fires (weapons/fire.js) ----------
   const foes = () => (game.ph === 'match' && area !== lobby ? players().filter((nr) => nr !== myNr()) : []);
-  const fire = createFire(G, { root, W, SND, sound, colliders: () => area.colliders, players, flesh: G.flesh, dummies: () => (area === lobby ? lobby.dummies : []),
+  const fire = createFire(G, { mapFires: () => (area === lobby ? NO_FIRES : area.fires ?? NO_FIRES), root, W, SND, sound, colliders: () => area.colliders, players, flesh: G.flesh, dummies: () => (area === lobby ? lobby.dummies : []),
     untouchable, canBurn: () => fighting() && !me.dead && !(me.safeT > 0), hurt: (dmg, by) => burn(dmg, by) });
   const arms = createArms(G, W, sound, {
     root, colliders: () => area.colliders, pads: () => area.pads, place: () => areas.indexOf(area), padWait: T.pad, lie: T.lie,
@@ -134,7 +135,7 @@ export async function createArenaGame(G) {
   }
   function weaponHit(v, from, dmg, part, kind, dir, d) {
     me.last = { a: d.a, d: arr(dir), w: kind };
-    if (kind === 'bone') { G.playSound('crunch', _v.fromArray(d.a), d.s ? 1.3 : 0.6, d.s ? 0.85 : 1.1); me.stab = { a: d.a, d: d.d, p: d.p, s: d.s }; }
+    if (kind === 'bone') { G.playSound('bonestab', _v.fromArray(d.a), d.s ? 1.2 : 0.9, d.s ? 0.85 : 1); me.stab = { a: d.a, d: d.d, p: d.p, s: d.s }; }
     takeHit(v, from, dmg, part, kind, dir);
   }
   // you stand in a fire, or are still burning from one
@@ -182,7 +183,7 @@ export async function createArenaGame(G) {
     G.HOOKS.stun = T.dead;                                  // you lie there: your hands don't push
     flashRed(0.85);
     for (const h of G.hands) G.pulse(h, 1, 350);
-    say(by === myNr() || by < 0 ? 'YOU DIED' : label(by), by === myNr() || by < 0 ? '' : how, T.dead, '#ff4a30');
+    say(by === myNr() || by < 0 ? 'YOU DIED' : label(by), by === myNr() || by < 0 ? (how === 'BURNED YOU TO DEATH' ? 'YOU BURNED' : '') : how, T.dead, '#ff4a30');
   }
   function onDied(d, from) {
     hunt.makeCorpse(d.id, _v.fromArray(d.a).clone(), d.y, coatOf(from), d.p, from, d.st, KINDS[d.w] || 'bled');

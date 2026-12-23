@@ -189,7 +189,7 @@ export function createGuts(D) {
         D.emitBlood(r.p[S.t < S.secs && Math.random() < 0.6 ? (Math.random() < 0.5 ? 1 : N - 2) : (Math.random() * N) | 0], _v.set(0, -1, 0), 1, 0.25, 0.35);
       }
       S.slop -= dt;
-      if (S.slop <= 0 && S.t < S.secs) { S.slop = rnd(0.16, 0.4); D.playSound('squish', S.ropes[0].p[N >> 1], 0.4, rnd(0.55, 0.8)); }
+      if (S.slop <= 0 && S.t < S.secs) { S.slop = rnd(0.16, 0.4); D.playSound(Math.random() < 0.35 ? 'plop' : 'squish', S.ropes[0].p[N >> 1], 0.4, rnd(0.7, 0.95)); }
     }
   }
   const has = (node) => spills.some((S) => S.node === node);

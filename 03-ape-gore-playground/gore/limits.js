@@ -11,6 +11,7 @@ export const LIMITS = {
   drops: 3000,      // drops of blood in the air
   puffs: 28,        // puffs of mist
   stains: 600,      // blood on floors and walls
+  marks: 110,       // bullet holes and blade marks on the map (look/marks.js)
   gibs: 40,         // bits of meat
   loose: 26,        // moving parts of torn bodies worked out in full (a whole body is 8 or so)
   looseSlow: 14,    // the same when the frame rate has dropped (look/surface.js: the cheaper mode)
