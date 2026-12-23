@@ -359,5 +359,5 @@ export function createRemoteApes(G) {
       G.stainHand(G.handStain(mesh), _hb, data[i + 4] / 1000, data[i + 5] / 100);
     }
   }
-  return { add, remove, push, step, clear, players, kitReady, setLook, renderTime, handBlood, headOf: (nr) => (players.get(nr) ?? add(nr)).head };
+  return { add, remove, push, step, clear, players, kitReady, get info() { return kit?.info ?? null; }, setLook, renderTime, handBlood, headOf: (nr) => (players.get(nr) ?? add(nr)).head };
 }
