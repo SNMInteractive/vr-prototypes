@@ -363,7 +363,7 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
       x.save(); x.translate(W / 2, 66); x.rotate(ang); x.scale(0.8, 0.8);
       x.fillStyle = '#ff3a24'; x.beginPath(); x.moveTo(0, -46); x.lineTo(30, 6); x.lineTo(10, 0); x.lineTo(10, 40); x.lineTo(-10, 40); x.lineTo(-10, 0); x.lineTo(-30, 6); x.closePath(); x.fill();
       x.restore();
-      x.fillStyle = '#ff6a50'; x.font = 'bold 22px monospace'; x.fillText(`BONEGRIN ${Math.round(dist)} M`, W / 2, 122);
+      x.fillStyle = '#ff6a50'; x.font = 'bold 22px monospace'; x.fillText(`${st.target.monster?.name ?? 'BONEGRIN'} ${Math.round(dist)} M`, W / 2, 122);
     } else {
       x.fillStyle = '#7cf0ff'; x.font = 'bold 30px monospace'; x.fillText(st.charges ? 'READY' : 'EMPTY', W / 2, 66);
       x.fillStyle = st.charges ? '#d8c8b0' : '#ff5040'; x.font = 'bold 15px monospace';
