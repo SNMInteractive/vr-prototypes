@@ -246,7 +246,7 @@ export function createReact(D) {
         if (S.u < 0.36) W.y += 0.13 * Math.sin(Math.PI * S.u / 0.36);
       } else if (hold === side) clutch = true;
       else if (G[side]) W = _w.copy(put(S, out * s, crawl ? 0.6 : 0.4, S.yaw));                           // it leans on it
-      else if (!crawl) W = _w.set(0.13 * s, 0.24, 0.26).applyQuaternion(S.q).add(S.g);                     // hugged to the chest
+      else if (!crawl && !ape.broken?.[side]) W = _w.set(0.13 * s, 0.24, 0.26).applyQuaternion(S.q).add(S.g);                     // hugged to the chest
       if (clutch) grip(b, S, R, H, side, dt);
       else if (W) {
         const at = (S.hands[side] ??= H.x.clone());

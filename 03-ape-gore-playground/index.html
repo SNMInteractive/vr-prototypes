@@ -3267,7 +3267,7 @@ function stepRagdoll(b, dt) {
   }
   const sec = spit && b.primary ? b.primary : b.secondary, soft = sec && sec.ragLink && sec.ragLink !== held && R.links.includes(sec.ragLink) ? sec : null;
   if (b.spasm > 0) wounds.shudder(b, dt);
-  const N = RAG.sub, h = dt / N, g = P.gravity;
+  const N = drive && held === drive.L ? 5 : RAG.sub, h = dt / N, g = P.gravity;   // (a dummy that moves by itself has only light limbs to solve)
   let impact = 0, touched = false;
   for (let s = 0; s < N; s++) {
     for (const L of R.links) {
