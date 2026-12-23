@@ -19,10 +19,10 @@ import { createTerminal } from './terminal.js';
 import { bracket, nlerpQ } from './smooth.js';
 
 const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app (free plan: 20 players online at once)
-const APP_VERSION = 'ape-playground-10';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps; 9: the map wheel, the crypt and Gravetail; 10: dummies that react)
+const APP_VERSION = 'ape-playground-11';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps; 9: the map wheel, the crypt and Gravetail; 10: twelve more weapons, wider 'aw'; 11: dummies that react)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
-const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20 };
+const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20, roulette: 6 };
 const PUBLIC_ROOMS = 20;                                    // public rooms 1..20: the next one when one is full
 const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7, HANDBLOOD: 8, STAB: 9, GORE: 10 };
 const BODY_TIMEOUT = 2;      // s without updates before a body another player moved falls back to local physics
@@ -111,7 +111,7 @@ export async function startNet(G) {
   client = new LBC(Photon.ConnectionProtocol.Wss, APP_ID, APP_VERSION);
   client.setLogLevel?.(Photon.LogLevel.WARN);
 
-  const prefix = () => (net.map === 'baboon' ? 'baboon' : net.map === 'lobby' ? 'lobby' : net.map === 'arena' ? 'arena' : 'ape');
+  const prefix = () => (net.map === 'baboon' ? 'baboon' : net.map === 'lobby' ? 'lobby' : net.map === 'arena' ? 'arena' : net.map === 'roulette' ? 'roulette' : 'ape');
   function roomName() { return wantCode ? `${prefix()}-code-${wantCode}` : `${prefix()}-public-${pubIndex}`; }
   function connect() {
     clearTimeout(retryTimer);

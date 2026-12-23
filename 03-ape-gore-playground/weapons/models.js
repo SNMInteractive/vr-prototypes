@@ -3,14 +3,23 @@
 //   sword, katana, axe, dagger: swing them; the faster the edge moves, the deeper it cuts. All but the axe go in point first
 //   pistol, shotgun: trigger to fire; the plate on the back shows the shots left; empty, it only clicks
 //   molotov: throw it; the bottle breaks on what it hits and burns there (fire.js)
+//   and since Dec 23 (Shady: "add moreeeee weapons"; their shapes are in models-more.js, what flies and blows up in flight.js):
+//   cleaver, scythe: blades; bat, hammer: they break what they hit; spear, saw disc: swing or throw them
+//   machine gun (hold the trigger), rifle, crossbow, flamethrower, rocket launcher, grenades (thrown: a short fuse)
 // Models are made here from simple shapes in the game's chunky style (no files). In a model's own frame the
 // guns point down -z with their top up +y, the blades stand up +y with the cutting edge toward +x, and the
 // origin is the middle of the fist.
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { NOISE } from '../look/textures.js';
+import { moreModels } from './models-more.js';
 
-export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov', 'dagger', 'fist'];   // (their numbers go over the net)
+export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov', 'dagger', 'fist',
+  'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'bolt', 'missile'];   // (their numbers go over the net)
+const upright = { molotov: true, grenade: true, fruit: true };   // (these stand; guns and blades lie down)
+export const stands = (kind) => !!upright[kind];
+// "a pistol", "an axe": how a kill is told
+export const withA = (kind) => `${/^[AEIOU]/.test(SPEC[kind].name) ? 'AN' : 'A'} ${SPEC[kind].name}`;
 export const SPEC = {
   // melee: dmg [slow, fast] at speeds [slow, fast] (m/s of the blade), cool: s before the same ape can be hit again,
   // blade: from, to (m up the weapon), edge, tip: how far forward the edge and the point are, sever: m/s that takes a limb
@@ -22,10 +31,32 @@ export const SPEC = {
   // the dagger (Shady, Dec 22): short and quick, for stabbing; big: x more force it takes to get through a body with it
   dagger: { name: 'DAGGER', melee: true, dmg: [24, 46], speed: [1.4, 4.2], cool: 0.24, blade: [0.08, 0.318], edge: 0.004, tip: 0.004, push: 0.7, sever: 2.9, pitch: 1.75, big: 2.4 },
   // guns: dmg per pellet, spread (rad), wait between shots (s), shots, reach (m), near: full damage up to here (m)
-  pistol: { name: 'PISTOL', dmg: 27, pellets: 1, spread: 0.008, wait: 0.26, ammo: 6, reach: 60, near: 60, push: 0.8, muzzle: 0.27, kick: 0.2 },
-  shotgun: { name: 'SHOTGUN', dmg: 13, pellets: 8, spread: 0.075, wait: 0.8, ammo: 4, reach: 30, near: 5, push: 3.2, muzzle: 0.42, kick: 0.42 },
+  cleaver: { name: 'CLEAVER', melee: true, dmg: [36, 70], speed: [1.8, 5.2], cool: 0.36, blade: [0.1, 0.345], edge: 0.09, push: 1.4, sever: 2.9, pitch: 0.95, blunt: true },
+  // line: its edge runs from here to there (x, y) instead of straight up; lean: how far forward it leans out of the fist (rad)
+  scythe: { name: 'SCYTHE', melee: true, dmg: [46, 92], speed: [2.4, 6.4], cool: 0.6, blade: [0.6, 0.86], line: [[0.03, 0.765], [0.49, 0.61]], float: 0.2, push: 1.6, sever: 3.0, pitch: 0.72, blunt: true },
+  // throw: x your hand's speed; flies: thrown fast it flies point first and sticks in what it hits (flight.js), tip: m up to the
+  // point, hit: damage then, sink: m it goes in, grav: how it drops; float: m higher over its pad
+  spear: { name: 'SPEAR', melee: true, dmg: [30, 62], speed: [1.6, 4.8], cool: 0.4, blade: [0.72, 1.22], push: 1.3, sever: 4.6, pitch: 0.9, big: 2, lean: 0.6, float: 0.3, throw: 2.0, flies: { tip: 1.22, hit: 78, sink: 0.36, grav: 6, wall: 0.1 } },
+  // club: it doesn't cut: it breaks (flesh.club). r: how thick, power: x a fist's harm, smash: how hard a swing (0..1) bursts what it hits
+  bat: { name: 'SPIKED BAT', melee: true, dmg: [28, 60], speed: [2.0, 5.6], cool: 0.4, blade: [0.36, 0.66], push: 2.6, pitch: 0.9, blunt: true, club: { r: 0.045, power: 2.2, nails: 3 }, how: 'BEATEN TO DEATH' },
+  hammer: { name: 'WAR HAMMER', melee: true, dmg: [55, 110], speed: [2.4, 6.0], cool: 0.7, blade: [0.58, 0.7], push: 4.5, pitch: 0.6, blunt: true, club: { r: 0.09, power: 4, smash: 0.45 }, how: 'SMASHED TO PIECES' },
+  disc: { name: 'SAW DISC', throw: 2.2, flies: { tip: 0.13, hit: 62, sink: 0.05, grav: 2.2, wall: 0.05, cuts: true }, push: 1 },
+  pistol: { gun: true, plate: [0.137, 0.03], name: 'PISTOL', dmg: 27, pellets: 1, spread: 0.008, wait: 0.26, ammo: 6, reach: 60, near: 60, push: 0.8, muzzle: 0.27, kick: 0.2 },
+  shotgun: { gun: true, name: 'SHOTGUN', dmg: 13, pellets: 8, spread: 0.075, wait: 0.8, ammo: 4, reach: 30, near: 5, push: 3.2, muzzle: 0.42, kick: 0.42 },
+  // auto: it goes on shooting while you hold the trigger
+  smg: { gun: true, auto: true, name: 'MACHINE GUN', dmg: 11, pellets: 1, spread: 0.028, wait: 0.09, ammo: 32, reach: 45, near: 14, push: 0.3, muzzle: 0.35, kick: 0.07 },
+  rifle: { gun: true, plate: [0.175, 0.03], name: 'RIFLE', dmg: 72, pellets: 1, spread: 0.0008, wait: 1.1, ammo: 5, reach: 120, near: 120, push: 2, muzzle: 0.73, kick: 0.34 },
+  // shoots: a thing that flies (flight.js) at v m/s
+  crossbow: { gun: true, name: 'CROSSBOW', shoots: 'bolt', v: 34, wait: 0.9, ammo: 6, push: 1, muzzle: 0.36, kick: 0.12 },
+  bolt: { name: 'CROSSBOW', flies: { tip: 0, hit: 58, sink: 0.15, grav: 2.5, wall: 0.05 }, push: 1.4, loose: true },
+  // burn: s of fire for each unit of fuel, dmg a tick (s) at up to `reach`
+  flamer: { gun: true, auto: true, jet: true, name: 'FLAMETHROWER', dmg: 7, tick: 0.2, ammo: 60, burn: 0.14, reach: 4.6, wait: 0, push: 0, muzzle: 0.45, kick: 0, burns: true, plate: [0.172, 0.0] },
+  rocket: { gun: true, plate: [0.185, 0.02], name: 'ROCKET LAUNCHER', shoots: 'missile', v: 17, wait: 1.2, ammo: 3, push: 1, muzzle: 0.5, kick: 0.5, high: 0.1 },
+  // boom: m it reaches, damage in the middle, m/s it throws you
+  missile: { name: 'ROCKET LAUNCHER', flies: { tip: 0, grav: 0 }, boom: { r: 3.4, dmg: 150 }, push: 5, loose: true, how: 'BLOWN TO PIECES' },
+  grenade: { name: 'GRENADE', throw: 1.5, fuse: 2.2, boom: { r: 3.2, dmg: 140 }, push: 5, how: 'BLOWN TO PIECES' },
   // breaks: m/s into something that breaks it, throw: x your hand's speed, rag: m up to the burning end
-  molotov: { name: 'MOLOTOV', breaks: 2.2, throw: 1.4, rag: 0.175, push: 0 },
+  molotov: { name: 'MOLOTOV', breaks: 2.2, throw: 1.4, rag: 0.175, push: 0, burns: true },
   fruit: { name: 'BONE FRUIT' },
   bone: { name: 'BROKEN BONE', push: 1.1 },   // sticking out of a torn-off part (gore/duel.js): not a thing you pick up by itself
   fist: { name: 'FIST', push: 1.7 },          // your own (gore/punch.js)
@@ -158,6 +189,8 @@ const BUILD = {   // kind -> { metal: [parts], matte: [parts] }
   },
 };
 
+Object.assign(BUILD, moreModels({ part, blade, cyl, bx, extruded, C: { STEEL, EDGE, DARK, BRASS, BONE, WOOD, WOOD2, LEATHER } }));
+
 // grain for things that have no uv: noise laid on in the model's own metres. metal: scratches along the blade,
 // smudges that dull the shine, dark old stains; else: long grain, pores, worn places
 // gore: blood on it (x: how much, 0..1; it thickens from y to z, m up the weapon)
@@ -230,8 +263,8 @@ export function createWeapons(G) {
   // how a weapon is turned in the grip's frame; guns: the barrel's rise and its turn to the side (rad)
   function gripQuat(kind, out, tilt = GUN_TILT, side = 0) {
     if (kind === 'fruit') return out.copy(FRUIT_Q);
-    if (SPEC[kind].melee || kind === 'molotov') {   // blade (or bottle) up out of the fist leaning forward, its edge forward
-      const lean = SPEC[kind].melee ? BLADE_TILT : 0.08, s = Math.sin(lean), c = Math.cos(lean);
+    if (!SPEC[kind].gun) {   // blade (or bottle) up out of the fist leaning forward, its edge forward
+      const lean = SPEC[kind].lean ?? (SPEC[kind].melee ? BLADE_TILT : 0.08), s = Math.sin(lean), c = Math.cos(lean);
       _m.makeBasis(_x.set(0, -c, s), _y.set(0, -s, -c), _z.set(1, 0, 0));
     } else {
       const s = Math.sin(tilt), c = Math.cos(tilt), a = Math.sin(side), b = Math.cos(side);
@@ -242,7 +275,7 @@ export function createWeapons(G) {
     return out.setFromRotationMatrix(_m);
   }
   // (the bottle by its neck: a hand this size doesn't go round its belly)
-  const gripPos = (kind, out) => (kind === 'fruit' ? out.set(0, -0.04, -0.03) : kind === 'molotov' ? out.set(0, 0.006, 0.082) : out.set(0, 0, 0.005));
+  const gripPos = (kind, out) => (kind === 'fruit' ? out.set(0, -0.04, -0.03) : kind === 'molotov' ? out.set(0, 0.006, 0.082) : kind === 'grenade' ? out.set(0, -0.018, 0.0) : out.set(0, 0, 0.005));
   // the rise and turn that lay a gun along this controller's ray, so it shoots where you point
   function rayTilt(h) {
     const plain = { tilt: GUN_TILT, side: 0 };
@@ -317,7 +350,7 @@ export function createWeapons(G) {
     for (const f of flashes) flashI.setMatrixAt(n++, _m.compose(f.p, f.q, _s.setScalar(f.s * (1 - f.t / 0.07 * 0.6))));
     flashI.count = n; flashI.instanceMatrix.needsUpdate = true;
   }
-  return { make, stain, same, has: (kind) => !!geo[kind], gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, mats: [metalMat, matteMat, fruitMat, glassMat] };
+  return { make, stain, same, has: (kind) => !!geo[kind], gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, metalMat, matteMat, mats: [metalMat, matteMat, fruitMat, glassMat] };
 }
 
 // ---------- sounds: tones and thumps (Shady: no windy, hissing sounds) ----------
@@ -326,6 +359,15 @@ export function weaponSounds(buf, SND) {
   const bang = (len, f, crack, body, tail) => buf(len, (t, n, lp, lp2) => (n * Math.exp(-t * 190) * crack + lp2 * 2.2 * Math.exp(-t * 48) * crack + Math.sin(TAU * (f * t - f * 1.1 * t * t)) * Math.exp(-t * body) * 1.1 + Math.sin(TAU * f * 2.7 * t) * Math.exp(-t * body * 2.4) * 0.5 + lp * 3 * Math.exp(-t * tail) * 0.5) * Math.min(1, t * 3000), 0.95);
   SND.pistol = [bang(0.4, 120, 0.9, 17, 14), bang(0.4, 128, 0.85, 18, 15)];
   SND.shotgun = [bang(0.7, 74, 1, 9, 8), bang(0.7, 70, 1, 8.5, 8)];
+  SND.smg = [bang(0.2, 150, 0.75, 30, 26), bang(0.2, 162, 0.7, 32, 26), bang(0.2, 143, 0.75, 30, 26)];
+  SND.rifle = [bang(0.9, 92, 1.1, 9, 6)];
+  SND.twang = buf(0.35, (t) => (Math.sin(TAU * (190 * t - 60 * t * t)) * Math.exp(-t * 16) + Math.sin(TAU * 410 * t) * Math.exp(-t * 28) * 0.5 + Math.sin(TAU * 95 * t) * Math.exp(-t * 40)) * Math.min(1, t * 2500), 0.8);
+  SND.thunk = buf(0.3, (t) => (Math.sin(TAU * (170 * t - 200 * t * t)) * Math.exp(-t * 34) + Math.sin(TAU * 520 * t) * Math.exp(-t * 60) * 0.5 + Math.sin(TAU * 34 * t) * Math.sin(TAU * 260 * t) * Math.exp(-t * 12) * 0.35) * Math.min(1, t * 3000), 0.85);
+  SND.launch = buf(0.8, (t) => { const e = Math.min(1, t * 60) * Math.exp(-t * 5); return e * (Math.sin(TAU * (70 * t + 90 * t * t)) + 0.5 * Math.sin(TAU * (141 * t + 170 * t * t)) + 0.3 * Math.sin(TAU * 47 * t)); }, 0.9);
+  SND.boom = [0, 1].map((k) => buf(1.9, (t, n, lp, lp2) => (n * Math.exp(-t * 120) * 0.8 + lp2 * 3 * Math.exp(-t * 26) + lp * 9 * Math.exp(-t * 4.2) * (0.7 + 0.3 * Math.sin(TAU * 9 * t)) + Math.sin(TAU * ((62 - 6 * k) * t - 15 * t * t)) * Math.exp(-t * 3.4) * 1.6) * Math.min(1, t * 1500), 1));
+  SND.tick = buf(0.06, (t) => Math.sin(TAU * 1250 * t) * Math.exp(-t * 75) * 0.7);   // a grenade's fuse
+  SND.jet = [0, 1].map((k) => buf(0.5, (t) => Math.sin(Math.PI * t / 0.5) ** 0.7 * (Math.sin(TAU * (52 + k * 5) * t) + 0.55 * Math.sin(TAU * (83 - k * 4) * t + 2 * Math.sin(TAU * 11 * t)) + 0.3 * Math.sin(TAU * 127 * t + 3 * Math.sin(TAU * 17 * t))) * (0.7 + 0.3 * Math.sin(TAU * 23 * t)), 0.7));   // fire pouring out: low and fluttering, no hiss
+  SND.whirr = buf(0.5, (t) => Math.sin(Math.PI * t / 0.5) * Math.sin(TAU * (330 * t + 60 * t * t)) * (0.5 + 0.5 * Math.sin(TAU * 26 * t)) * 0.5);
   SND.dry = buf(0.07, (t) => (Math.sin(TAU * 1900 * t) * Math.exp(-t * 160) + Math.sin(TAU * 720 * t) * Math.exp(-t * 90) * 0.6) * 0.5);
   SND.pick = buf(0.2, (t) => { const u = t - 0.07; return (Math.sin(TAU * 620 * t) * Math.exp(-t * 60) + (u > 0 ? Math.sin(TAU * 1150 * u) * Math.exp(-u * 55) : 0)) * 0.45; });
   SND.swing = buf(0.2, (t) => { const u = t / 0.2; return Math.sin(Math.PI * u) ** 2 * Math.sin(TAU * (150 * t + 420 * t * t)) * 0.5; });   // a low tone rising: the blade's weight, not air

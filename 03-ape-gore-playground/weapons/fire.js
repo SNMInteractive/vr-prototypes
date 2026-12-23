@@ -121,6 +121,17 @@ export function createFire(G, X) {
     return null;
   }
 
+  // a black mark on the floor under p, and out of the way of an explosion's fire (flight.js)
+  function scorch(p, size) {
+    const drop = ray(_o.copy(p).setY(p.y + 0.1), DOWN, 1.5);
+    if (drop >= 1.5) return;
+    soot.setMatrixAt(sootN % MAXS, _m.compose(_p.set(p.x, p.y + 0.1 - drop + 0.003 + (sootN % 40) * 0.00003, p.z), _q.setFromAxisAngle(UP, sootN * 2.4), _s.set(size * 2.5, 1, size * 2.5)));
+    sootN++;
+    soot.count = Math.min(sootN, MAXS); soot.instanceMatrix.needsUpdate = true;
+  }
+  // a flamethrower caught you: you go on burning for a moment
+  function catchMe(by) { if (!X.canBurn()) return; if (!me.on) X.sound('light', G.camera.getWorldPosition(_p), 0.9, 0.8, 2); me.on = true; me.left = FIRE.afterFor; me.by = by; }
+
   function stepMe(dt) {
     if (!X.canBurn()) { me.on = false; me.left = 0; me.acc = 0; return; }
     G.camera.getWorldPosition(_p);
@@ -217,5 +228,5 @@ export function createFire(G, X) {
     sootN = 0; soot.count = 0; n = 0; flames.visible = false; burning = false;
     if (lamp) { lamp.intensity = 0; lamp = null; }
   }
-  return { pools, me, begin, flame, burst, step, clear, light: (p, by) => { light(p, by); burning = true; }, burningAt, FIRE, mats: [mat, soot.material] };
+  return { pools, me, begin, put, flame, scorch, catchMe, burst, step, clear, light: (p, by) => { light(p, by); burning = true; }, burningAt, FIRE, mats: [mat, soot.material] };
 }
