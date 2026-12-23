@@ -5876,7 +5876,7 @@ const G = {
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } }, COSMETICS, dressApe,
 };
 const duel = createDuel(G, { STAB, bladeWorld, bloody: wounds.bloody, skinAt, stabWound, wounds, send: sendGore });   // stabbing other players (gore/duel.js)
-const punching = createPunch({ hands, camera, flesh, wounds, dying, spatter, NET, emitBlood, playSound, pulse, findPiece, bodyOfPiece, send: sendGore, place: () => mapGame()?.punch ?? null,
+const punching = createPunch({ hands, camera, flesh, wounds, dying, spatter, breaks, NET, emitBlood, playSound, pulse, findPiece, bodyOfPiece, send: sendGore, place: () => mapGame()?.punch ?? null,
   busy: (h) => !!(h.held || h.eye || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)
 let baboonGame = null, baboonLoading = null, armory = null, armoryLoading = null, arenaGame = null, arenaLoading = null, mapBusy = false;
 function loadBaboon() {
