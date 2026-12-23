@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { loadBaboonKit } from '../baboon/monster.js';
 import { createHunt } from '../baboon/hunt.js';
 import { createSounds } from '../baboon/sounds.js';
+import { createCries } from './cries.js';
 import { createHud } from '../baboon/hud.js';
 import { COATS } from '../net/remote-apes.js';
 import { buildArenaLobby } from './lobby.js';
@@ -52,6 +53,7 @@ export async function createArenaGame(G) {
 
   const { SND, buf, sound } = createSounds(G);
   weaponSounds(buf, SND);
+  const makeCries = createCries(G.listener.context, SND);
   const W = createWeapons(G);
   root.add(W.root);
   const { say, step: stepBanner, hide: hideHud, redOut } = createHud(G);
@@ -87,6 +89,7 @@ export async function createArenaGame(G) {
     die: (by) => { if (!me.dead) fall(by, 'RIPPED YOU APART'); },
     onKilled: (nr, by) => { pruneCorpses(); if (isMaster()) score(by, nr); },
     onBecome: () => {},
+    deathCry,
   });
   hunt.prepare();   // (your monster waits hidden, its shaders built with the rest: turning into it doesn't freeze a frame)
 
@@ -121,6 +124,14 @@ export async function createArenaGame(G) {
   }
 
   // ---------- being hit, dying, coming back ----------
+  // The last sound of a dying ape (cries.js), each ape in its own voice. how: the weapon ('bled': no arms left; nothing:
+  // Bonegrin tore it apart, and roars over it). Bonegrin himself dies with his own roar, sinking.
+  function deathCry(at, tear, nr, how) {
+    if (how && nr === game.bg) { sound('roar', at, 2.4, 0.75); return; }
+    if (!how) sound('roar', at, 1.6, 1.1);
+    const own = nr === myNr(), name = how === 'molotov' ? 'burn' : tear === 'head' || tear === 'stab' || how === 'bled' ? 'choke' : 'cry';
+    if (SND[name].length) sound(name, at, (own ? 0.6 : 1.5) * (how === 'bled' ? 0.6 : 1), 0.92 + 0.04 * ((nr * 3) % 5), 4);   // (your own is in your ears)
+  }
   function weaponHit(v, from, dmg, part, kind, dir, d) {
     me.last = { a: d.a, d: arr(dir), w: kind };
     if (kind === 'bone') { G.playSound('crunch', _v.fromArray(d.a), d.s ? 1.3 : 0.6, d.s ? 0.85 : 1.1); me.stab = { a: d.a, d: d.d, p: d.p, s: d.s }; }
@@ -152,7 +163,7 @@ export async function createArenaGame(G) {
     const st = kind === 'bone' ? me.stab : SPEC[kind] && kind !== 'molotov' && me.last?.w === kind ? me.last : null;   // what it did to your body: a stab wound, a cut, holes
     const tear = kind === 'bone' ? 'stab' : kind === 'molotov' ? 'burnt' : part === 'head' || part === 'L' || part === 'R' ? part : 'body', id = 500000 + myNr() * 1000 + (corpseN++ % 1000), p = arr(head);
     const lostArm = hunt.lost.get(myNr())?.[tear];
-    hunt.makeCorpse(id, head, yaw, G.myColor, lostArm ? 'body' : tear, myNr(), st);
+    hunt.makeCorpse(id, head, yaw, G.myColor, lostArm ? 'body' : tear, myNr(), st, kind ?? 'bled');
     pruneCorpses();
     send({ k: 'died', by, w: KINDS.indexOf(kind ?? ''), p: lostArm ? 'body' : tear, id, a: p, y: yaw, ...(st ? { st: { a: st.a, d: st.d, p: st.p, s: st.s, w: st.w } } : {}) });
     if (isMaster()) score(by, myNr());
@@ -174,7 +185,7 @@ export async function createArenaGame(G) {
     say(by === myNr() || by < 0 ? 'YOU DIED' : label(by), by === myNr() || by < 0 ? '' : how, T.dead, '#ff4a30');
   }
   function onDied(d, from) {
-    hunt.makeCorpse(d.id, _v.fromArray(d.a).clone(), d.y, coatOf(from), d.p, from, d.st);
+    hunt.makeCorpse(d.id, _v.fromArray(d.a).clone(), d.y, coatOf(from), d.p, from, d.st, KINDS[d.w] || 'bled');
     hunt.holds.delete(from);
     hunt.clearLost(from);
     pruneCorpses();
@@ -540,6 +551,7 @@ export async function createArenaGame(G) {
   // The clocks run on wall time (as in baboon/game.js), so a slow client stays in step with the master.
   function step(frameDt) {
     if (!active) return;
+    makeCries(1);
     const wall = performance.now() / 1000, dt = lastWall ? Math.min(1, wall - lastWall) : frameDt;
     lastWall = wall;
     stepDt = dt;
@@ -563,7 +575,7 @@ export async function createArenaGame(G) {
     stepPanel();
     W.step(frameDt);
     stepBanner(dt);
-    area.step(frameDt, G.camera.getWorldPosition(_eye));
+    if (area.step(frameDt, G.camera.getWorldPosition(_eye))) G.applyMapLights();   // (true: it moved a light)
     uiT -= dt;
     if (uiT <= 0 && area === lobby) { uiT = 0.25; drawBoards(); }
   }
