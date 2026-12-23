@@ -9,7 +9,7 @@
 // (HOOKS.stabbing). On Bonegrin's map apes don't kill each other: only Bonegrin does.
 import * as THREE from 'three';
 import { createHud } from '../baboon/hud.js';
-import { SPEC } from '../weapons/models.js';
+import { SPEC, withA } from '../weapons/models.js';
 
 export const HIT = { hp: 100, body: 38, head: 48, hand: 16, dead: 4, safe: 2, regenWait: 7, regen: 8, cool: 0.45 };
 // an ape's shape round its eyes (as in baboon/hunt.js GRAB, m), and the spots that kill: from the eyes, turned with
@@ -104,7 +104,7 @@ export function createDuel(G, D) {
   function takeHit(d, from) {
     if (G.currentMap !== 'playground' || me.dead || me.safe > 0) return;
     me.hp -= d.n; me.hurt = 0;
-    const burn = d.w === 'molotov';
+    const burn = !!SPEC[d.w]?.burns;
     flash(d.s ? 0.85 : burn ? 0.28 : d.w ? Math.min(0.6, 0.2 + d.n / 150) : 0.5);
     if (!burn) for (const h of G.hands) G.pulse(h, 1, d.s ? 350 : 130);
     G.velocity.addScaledVector(_v.fromArray(d.d), (d.w ? SPEC[d.w].push : 1.3) * (me.max > HIT.hp ? 0.4 : 1));
@@ -132,9 +132,10 @@ export function createDuel(G, D) {
   function vanish(nr) { gone.set(nr, HIT.dead); G.NET.setRemoteLook?.(nr, { hidden: true }); }   // (their body lies there meanwhile)
   function how(d) {
     if (!d.w) return d.s ? `STABBED ${WHERE[d.s]}` : 'STABBED TO DEATH';
-    if (d.w === 'molotov') return 'BURNED TO DEATH';
+    if (SPEC[d.w].burns) return 'BURNED TO DEATH';
+    if (SPEC[d.w].how) return SPEC[d.w].how;
     if (d.w === 'fist') return 'PUNCHED TO DEATH';
-    if (!SPEC[d.w].melee) return d.p === 'head' ? 'SHOT IN THE HEAD' : `SHOT WITH A ${SPEC[d.w].name}`;
+    if (!SPEC[d.w].melee) return d.p === 'head' ? 'SHOT IN THE HEAD' : `SHOT WITH ${withA(d.w)}`;
     return d.p === 'head' ? 'LOST THE HEAD' : d.p === 'body' ? 'CUT IN HALF' : 'LOST AN ARM AND ALL THE BLOOD';
   }
   function comeBack() {

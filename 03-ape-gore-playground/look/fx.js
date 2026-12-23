@@ -32,6 +32,8 @@ void main() {
 		p += vec3( ( aKind.w - 0.5 ) * aAt.w * 0.9 + sin( k * 9.0 + aKind.y * 20.0 ) * 0.13 * k, k * ( 1.0 + 1.4 * aKind.w ) * ( 0.7 + aAt.w ), ( aKind.y - 0.5 ) * aAt.w * 0.9 + cos( k * 8.0 + aKind.z * 20.0 ) * 0.13 * k );
 		c = position.xy * 0.02 * ( 1.0 - 0.6 * k );
 		vA = ( 1.0 - k ) * smoothstep( 0.0, 0.08, k );
+	} else if ( aKind.x > 4.5 ) {   // 5: a rolling ball of fire (aKind: seed, 0 new .. 1 gone, turn), 6: the glow of a big one
+		vA = 1.0;
 	} else if ( aKind.x > 3.5 ) {
 		vA = 0.8 + 0.12 * sin( t * 6.0 + aKind.y * 30.0 ) + 0.08 * sin( t * 15.0 + aKind.z * 30.0 );
 	} else {
@@ -45,8 +47,9 @@ void main() {
 		vec3 to = cameraPosition - p;
 		vec3 side = normalize( vec3( to.z, 0.0, - to.x ) + vec3( 1e-4, 0.0, 0.0 ) );
 		mv = viewMatrix * vec4( p + side * c.x + vec3( 0.0, c.y, 0.0 ), 1.0 );
-	} else if ( aKind.x > 3.5 ) mv = viewMatrix * vec4( p + vec3( c.x, 0.0, c.y ), 1.0 );
+	} else if ( aKind.x > 3.5 && aKind.x < 4.5 ) mv = viewMatrix * vec4( p + vec3( c.x, 0.0, c.y ), 1.0 );
 	else mv.xy += c;
+	if ( aKind.x > 4.5 ) mv.xyz *= 1.0 - min( 0.6, 0.5 * aAt.w / max( 0.1, length( mv.xyz ) ) );   // (drawn nearer, the same size to the eye: the floor doesn't cut it off)
 	gl_Position = projectionMatrix * mv;
 }`,
     fragmentShader: /* glsl */`
@@ -69,6 +72,13 @@ void main() {
 		f *= smoothstep( 1.0, 0.72, y );
 		float heat = clamp( f * ( 1.45 - y * 0.95 ), 0.0, 1.0 );
 		col = ( vec3( 1.0, 0.16, 0.02 ) * smoothstep( 0.0, 0.4, heat ) + vec3( 0.35, 0.36, 0.03 ) * smoothstep( 0.25, 0.75, heat ) + vec3( 0.0, 0.2, 0.32 ) * smoothstep( 0.7, 1.0, heat ) ) * 0.72;
+	} else if ( vK.x > 4.5 && vK.x < 5.5 ) {
+		float s = sin( vK.w * 6.28 ), c = cos( vK.w * 6.28 ), age = vK.z;
+		vec2 u = mat2( c, s, - s, c ) * q;
+		float n = texture2D( aNoise, u * 0.42 + vK.y + vec2( 0.0, t * 0.11 ) ).r, m = texture2D( aNoise, u * 0.95 + vK.wy - vec2( t * 0.17, 0.0 ) ).g;
+		float d = 1.0 - 2.0 * length( q ) + ( n - 0.5 ) * 0.75 + ( m - 0.5 ) * 0.45;
+		float f = smoothstep( 0.02 + 0.45 * age, 0.55 + 0.5 * age, d ) * smoothstep( 0.5, 0.36, length( q ) ), heat = clamp( f * ( 1.25 - 0.95 * age ), 0.0, 1.0 );
+		col = ( vec3( 0.9, 0.13, 0.015 ) * smoothstep( 0.0, 0.45, heat ) + vec3( 0.3, 0.3, 0.02 ) * smoothstep( 0.3, 0.8, heat ) + vec3( 0.0, 0.16, 0.2 ) * smoothstep( 0.75, 1.0, heat ) ) * 0.25 * ( 1.0 - 0.4 * age );
 	} else if ( vK.x < 1.5 || vK.x > 3.5 ) {
 		float d = max( 0.0, 1.0 - 2.0 * length( q ) );
 		col = vec3( 1.0, 0.36, 0.09 ) * d * d * d * 0.42 * vA;
