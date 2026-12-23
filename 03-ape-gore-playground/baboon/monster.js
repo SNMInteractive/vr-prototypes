@@ -330,7 +330,7 @@ export function createBaboon(kit, opts = {}) {
     const along = (a * a - b * b + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, a * a - along * along));
     _pole.copy(pole);
     if (handQm) _pole.normalize().addScaledVector(_gy.set(0, 1, 0).applyQuaternion(handQm), ARM.follow);
-    _pole.addScaledVector(_d, -pole.dot(_d)).normalize();
+    _pole.addScaledVector(_d, -_pole.dot(_d)).normalize();
     _el.copy(_sh).addScaledVector(_d, along).addScaledVector(_pole, h);
     aim(A.up, R(A.fo).p, _v3.subVectors(_el, _sh));
     aim(A.fo, R(A.ha).p, _v3.subVectors(_t, _el));
