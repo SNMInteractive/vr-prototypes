@@ -19,7 +19,7 @@ import { createTerminal } from './terminal.js';
 import { bracket, nlerpQ } from './smooth.js';
 
 const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app (free plan: 20 players online at once)
-const APP_VERSION = 'ape-playground-8';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps)
+const APP_VERSION = 'ape-playground-9';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps; 9: broken bones)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20 };
@@ -257,9 +257,10 @@ export async function startNet(G) {
   // stabbed ('p') or dead ('d'): what someone joining later has to know is kept
   function logGore(m) {
     if (m.k === 't') goreLog = goreLog.filter((g) => g.k !== 't' || g.d !== m.d);
-    if (m.k === 't' || m.k === 'o' || m.k === 'g' || m.k === 'k') goreLog.push(m);
+    if (m.k === 't' || m.k === 'o' || m.k === 'g' || m.k === 'k' || m.k === 'x') goreLog.push(m);
   }
   NET.ownBody = (b) => { if (b.ape && !b.netHeld) owned.set(b, now); };
+  NET.moves = (b) => !net.joined || net.players < 2 || owned.has(b) || heldHere(b);   // is it this client that says where it is?
   NET.disownBody = (b) => owned.delete(b);   // a part left stuck in a body: everyone keeps it there themselves
   // the maps and the baboon game
   net.max = MAX_PLAYERS[net.map] ?? 8;

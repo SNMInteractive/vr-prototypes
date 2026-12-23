@@ -95,6 +95,7 @@ export function createPunch(D) {
   function hitBody(H, h, d, k) {
     const { T, tp } = H, at = tp.node.localToWorld(H.hole.clone()), dir = d.clone(), ape = T.ape;
     strike(T, tp, at, dir, k, true);
+    D.breaks?.hit(tp, H.hole, dir, k, D.breaks.BREAK.punch);   // an arm: does the bone break?
     D.send({ k: 'f', d: ape.id, p: tp.name, a: r2(at), v: r2(dir), s: Math.round(k * 100) });
     D.pulse(h, 0.6 + 0.4 * k, 60 + 60 * k);
     if (ape.dead) return;
