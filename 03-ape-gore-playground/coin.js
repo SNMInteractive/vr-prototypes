@@ -2,7 +2,7 @@
 // Shady's coin design (Dec 13: a gold coin with a green $), detailed by tools/coin/build.html in the game's
 // style: a raised rim with a bevel and a ring of beads, a recessed deeper-gold field with a thin groove,
 // a milled edge (110 ridges), his $ raised on both faces and four little stars. Radius 1, faces +z / -z.
-// Coins are not spent yet (no wallet); the store shows them and prices say FREE until coins exist.
+// You earn coins on Bonegrin's maps and spend them on monsters (wallet.js); cosmetics are still free.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 

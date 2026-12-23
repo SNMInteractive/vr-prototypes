@@ -116,7 +116,7 @@ export function createDuel(G, D) {
     const eye = G.camera.getWorldPosition(new THREE.Vector3()), yaw = yawOf(G.camera.getWorldQuaternion(_hq)), id = ID + (myNr() % 1000) * 100 + (me.n++ % 100);
     const msg = { k: 'd', w: d.w, id, a: arr(eye), y: Math.round(yaw * 100), at: d.a, d: d.d, s: d.s, p: d.p, c: G.myColor, by: from };
     for (const h of G.hands) G.release(h);
-    corpse(msg);
+    corpse(msg, 'me');
     D.send(msg);
     fall(from, how(d));
   }
@@ -146,12 +146,13 @@ export function createDuel(G, D) {
     G.respawn();
   }
   // the body of a player who died: a dummy in their coat where they were, limp, with the wound in it
-  function corpse(d) {
+  function corpse(d, who) {   // who: whose it is ('me' or their number)
     prune();
     const eye = V(d.a), b = G.spawnApe(eye.x, eye.y - 0.7, eye.z, d.id, { yaw: d.y / 100 + Math.PI, color: d.c });
     b.obj.updateMatrixWorld(true);
     const hp = b.pieces.find((p) => p.name === 'head_L'), y = hp.node.getWorldPosition(_v).y;
     b.obj.position.y += eye.y - 0.02 - y;
+    G.holes.onto(b, who);
     if (d.w) G.flesh.finish(b, d.w, d.p, V(d.at), V(d.d).lengthSq() > 0.01 ? V(d.d).normalize() : new THREE.Vector3(0, 0, 1));
     else woundIt(b, { a: d.at, d: d.d, p: d.p, s: d.s });
   }
@@ -179,7 +180,7 @@ export function createDuel(G, D) {
     } else if (d.k === 'd') {
       if (G.currentMap !== 'playground') return;
       vanish(from);
-      corpse(d);
+      corpse(d, from);
       if (d.by === myNr()) say(`YOU KILLED APE ${from}`, d.w || d.s ? how(d) : '', 2.2, '#ffd070');
     }
   }

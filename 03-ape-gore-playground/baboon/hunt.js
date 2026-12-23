@@ -3,9 +3,10 @@
 // The mode (X) keeps the rules: { map (its groundAt, inSafe, group), roster(), myNr(), coatOf(nr), label(nr),
 // monsterNr() (who is Bonegrin now, 0: nobody), hunting() (it may grab and bite now), isDead(nr), iAmDead(),
 // say, sound, hurt() (an arm came off you), die(by) (you were torn apart), onKilled(nr, by), onBecome(on) }.
+// kitOf(nr) (optional): the kit of the monster that player has equipped, without it everyone's is `kit`.
 // The playground has more than one at a time, and dummies to bite: monsters() (their numbers), dummies() (bodies).
 import * as THREE from 'three';
-import { createBaboon, BABOON_EYE_HEIGHT } from './monster.js';
+import { createBaboon } from './monster.js';
 
 const BABOON_SCALE_PLAYER = 1.6;   // the baboon player's hands and eyes are this much bigger (long arms, a giant)
 // What Bonegrin's hand takes hold of: the part of an ape whose surface is nearest its palm, within GRAB.reach.
@@ -49,9 +50,16 @@ export function createHunt(G, kit, X) {
       G.emitBlood(_v.copy(pos).setY(pos.y + 0.15), _v2.set(0, 1, 0), 3, 0.8, 0.6);
     }
   }
-  function makeMonster() {
-    const m = createBaboon(kit, { groundAt: X.map.groundAt, onPlant: (k, p, s, l, mode) => onPlant(k, p, s, l, m, mode) });
+  const kitOf = (nr) => X.kitOf?.(nr) ?? kit;
+  // the computer Bonegrin's dead foot scrapes along: a smear of blood where it was dragged
+  function smear(from, to, speed) {
+    if (speed < 0.6 || Math.random() < 0.4) return;
+    G.addDecal((from.x + to.x) / 2, from.y, (from.z + to.z) / 2, 0.1 + Math.random() * 0.05, { stretch: 2.6, angle: Math.atan2(to.x - from.x, to.z - from.z) });
+  }
+  function makeMonster(of = kit) {
+    const m = createBaboon(of, { groundAt: X.map.groundAt, onPlant: (k, p, s, l, mode) => onPlant(k, p, s, l, m, mode), onDrag: smear });
     m.bloody = true;
+    m.kit = of;
     m.dripT = 0;
     X.map.group.add(m.root);
     return m;
@@ -69,16 +77,22 @@ export function createHunt(G, kit, X) {
 
   // ---------- becoming the baboon ----------
   let myMonster = null, myYaw = 0;
+  const mine = new Map();   // kit -> your monster of it, built once
+  function myMonsterNow() {
+    const k = kitOf(myNr());
+    if (!mine.has(k)) mine.set(k, makeMonster(k));
+    return mine.get(k);
+  }
   function becomeBaboon(on) {
     if (on === iAmBaboon) return;
     iAmBaboon = on;
     X.onBecome?.(on);
     if (on) {
-      myMonster = myMonster ?? makeMonster();
+      myMonster = myMonsterNow();
       myMonster.root.visible = true;
       myMonster.setFirstPerson(true);
       myMonster.teleport();
-      G.setPlayerForm({ scale: BABOON_SCALE_PLAYER, height: BABOON_EYE_HEIGHT });
+      G.setPlayerForm({ scale: BABOON_SCALE_PLAYER, height: myMonster.eyeHeight });
       G.setPlayerLook({ visible: false });
     } else {
       for (const h of G.hands) if (h.holdingApe) onRelease(h);
@@ -91,7 +105,7 @@ export function createHunt(G, kit, X) {
     }
   }
   // builds your monster ahead of time, hidden, so turning into it doesn't freeze a frame
-  function prepare() { if (!myMonster) { myMonster = makeMonster(); myMonster.root.visible = false; } return myMonster; }
+  function prepare() { if (!iAmBaboon) { myMonster = myMonsterNow(); myMonster.root.visible = false; } return myMonster; }
   const _eye = new THREE.Vector3(), _hq = new THREE.Quaternion(), _fw = new THREE.Vector3();
   const handPos = { L: new THREE.Vector3(), R: new THREE.Vector3() };
   const handRot = { L: new THREE.Quaternion(), R: new THREE.Quaternion() };
@@ -110,7 +124,7 @@ export function createHunt(G, kit, X) {
       handQ[s] = h.grip.getWorldQuaternion(handRot[s]);   // the wrist turns with the controller
       curls[s] = h.apeHand?.curl;                          // and the fingers close like the ape's
     }
-    myMonster.pose({ mode: 'player', eye: _eye, headQ: _hq, yaw: myYaw, hands, handQ, curls }, dt);
+    myMonster.pose({ mode: 'player', eye: _eye, headQ: _hq, yaw: myYaw, hands, handQ, curls, jaw: G.voice?.level }, dt);
     drip(myMonster, dt);
   }
   // your hands leave bloody prints where they push off, while you are the baboon
@@ -139,13 +153,14 @@ export function createHunt(G, kit, X) {
     const p = G.NET.remote?.(want);
     if (!p || !p.group.visible) return;
     let m = remoteMonsters.get(want);
-    if (!m) { m = makeMonster(); remoteMonsters.set(want, m); m.yaw = 0; }
+    if (m && m.kit !== kitOf(want)) { m.dispose(); m = null; }   // (we didn't know yet which one is theirs)
+    if (!m) { m = makeMonster(kitOf(want)); remoteMonsters.set(want, m); m.yaw = 0; }
     p.head.getWorldPosition(_rh);
     p.head.getWorldQuaternion(_rq);
     _fw.set(0, 0, -1).applyQuaternion(_rq);
     const yaw = Math.atan2(_fw.x, _fw.z), d = Math.atan2(Math.sin(yaw - m.yaw), Math.cos(yaw - m.yaw));
     m.yaw += Math.abs(d) > 0.7 ? d - Math.sign(d) * 0.7 : d * Math.min(1, dt * 6);
-    m.pose({ mode: 'player', eye: _rh, headQ: _rq, yaw: m.yaw, hands: p.hands || {}, handQ: p.handQ, curls: p.curls }, dt);
+    m.pose({ mode: 'player', eye: _rh, headQ: _rq, yaw: m.yaw, hands: p.hands || {}, handQ: p.handQ, curls: p.curls, jaw: p.st?.j }, dt);
     drip(m, dt);
     handLanded(m, p);
   }
@@ -249,6 +264,7 @@ export function createHunt(G, kit, X) {
   function makeCorpse(id, head, yaw, color, tear, nr, stab = null, how = null) {
     const cry = (at) => { if (X.deathCry) X.deathCry(at, tear, nr, how); else if (tear !== 'stab' && tear !== 'burnt') sound('roar', at, 2.4, 1.1); };
     const b = spawnDummyAt(id, head, yaw, color);
+    G.holes?.onto(b, nr === myNr() ? 'me' : nr);
     const gone = nr === myNr() ? G.LOST_ARMS : lost.get(nr);
     for (const S of ['L', 'R']) if (gone?.[S]) { const { arm } = tearArmOff(b, S, true); if (arm) { G.disposeApe(arm); G.removeBody(arm); } }
     if (stab?.w) {   // killed by a weapon: what it did to the body (weapons/flesh.js)
@@ -585,6 +601,21 @@ export function createHunt(G, kit, X) {
     X.onKilled(nr, myNr());
     say(`YOU BIT ${label(nr)}'S HEAD OFF`, '', 2.5, '#ff8060');
   }
+  // you killed them without holding on to them (how: 'tail', whip.js): they come apart where they are
+  function slay(nr, tear, how) {
+    const p = G.NET.remote?.(nr);
+    if (!p) return;
+    p.head.getWorldPosition(_rh);
+    p.head.getWorldQuaternion(_rq);
+    const yaw = headYaw(_rq), id = nextId();
+    holds.delete(nr);
+    for (const o of G.hands) if (o.holdingApe?.nr === nr) o.holdingApe = null;
+    makeCorpse(id, _rh, yaw, coatOf(nr), tear, nr);
+    clearLost(nr);
+    G.NET.sendGame?.({ k: 'kill', v: nr, id, tear, how, x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw) });
+    X.onKilled(nr, myNr());
+    say(`YOU WHIPPED ${label(nr)}${tear === 'head' ? '\'S HEAD OFF' : ' APART'}`, '', 2.5, '#ff8060');
+  }
   // the head you bit off sits in your mouth (sent to everyone like a part in your hand) until you let go of
   // every grip, then drops with your head's swing
   function stepMouthHead(dt, grip) {
@@ -622,8 +653,8 @@ export function createHunt(G, kit, X) {
     holds.set(d.v, H);
     if (d.v === myNr()) {
       for (const h of G.hands) G.pulse(h, 0.8, 120);
-      if (d.hs === 'M') say('BONEGRIN BIT YOUR HEAD', 'DON\'T LET IT PULL IT OFF', 2.5);
-      else say('BONEGRIN HAS YOU', 'DON\'T LET IT PULL YOU APART', 2.5);
+      if (d.hs === 'M') say(`${kitOf(X.monsterNr()).monster.name} BIT YOUR HEAD`, 'DON\'T LET IT PULL IT OFF', 2.5);
+      else say(`${kitOf(X.monsterNr()).monster.name} HAS YOU`, 'DON\'T LET IT PULL YOU APART', 2.5);
     }
   }
   function applyDrop(d) {
@@ -656,11 +687,11 @@ export function createHunt(G, kit, X) {
       dropMe(null);
       makeCorpse(d.id, _v.set(d.x, d.y, d.z), d.yaw, G.myColor, d.tear, d.v);
       clearLost(d.v);
-      X.die(from);
+      X.die(from, d.how);
     } else {
       makeCorpse(d.id, _v.set(d.x, d.y, d.z), d.yaw, coatOf(d.v), d.tear, d.v);
       clearLost(d.v);
-      say(`${label(d.v)} GOT RIPPED APART`, '', 2.5, '#ff8060');
+      say(`${label(d.v)} GOT ${d.how === 'tail' ? 'WHIPPED' : 'RIPPED'} APART`, '', 2.5, '#ff8060');
     }
     X.onKilled(d.v, from);
   }
@@ -727,7 +758,7 @@ export function createHunt(G, kit, X) {
   function hideRemotes() { for (const m of remoteMonsters.values()) m.dispose(); remoteMonsters.clear(); }
   return {
     makeMonster, prepare, drip, become: becomeBaboon, stepMine, stepRemotes, hideRemotes, stepStumps, onGrab, onRelease, onMessage, carryMe, placeHeld, dropAll, dropMe, noLonger,
-    clearLost, makeCorpse, pickPart, stepPull, stepBite, mouthOf, holds, lost, stumps, remoteMonsters, handSide, segDist, headYaw, GRAB,
+    clearLost, makeCorpse, slay, pickPart, stepPull, stepBite, mouthOf, holds, lost, stumps, remoteMonsters, handSide, segDist, headYaw, GRAB,
     get on() { return iAmBaboon; }, get monster() { return myMonster; }, get mouthHead() { return mouthHead; },
   };
 }

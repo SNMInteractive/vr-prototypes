@@ -38,7 +38,7 @@ export function createRemoteApes(G) {
   ]).then(([gltf, info]) => {
     shrinkPlayerHands(gltf.scene, info);   // (the same smaller hands as yours)
     // the vertex colours become (AO grey, tone) once, on the shared geometry every clone uses
-    gltf.scene.traverse((o) => { if (o.isSkinnedMesh && /^SM_ApePlayer_hand_[LR]$/.test(o.name) && info.wrist !== 'slim') G.taperWristCuff?.(o); });   // (no fur ball at the wrist)
+    gltf.scene.traverse((o) => { if (o.isSkinnedMesh && /^SM_ApePlayer_hand_[LR]$/.test(o.name) && !info.wrist) G.taperWristCuff?.(o); });   // (no fur ball at the wrist)
     gltf.scene.traverse((o) => { if (o.isMesh && o.geometry.attributes.color && !o.name.startsWith('SM_ApeEye') && !o.parent?.name?.startsWith('SM_ApeEye') && o.material.name !== 'MAT_Ape_Mouth') G.splitTone(o.geometry); });
     G.setApeHead?.(info);   // the head's mouth and neck sizes (the same model as yours)
     kit = { scene: gltf.scene, info, mouthMat: G.furLambert(G.APE_MOUTH, G.SKIN_TEX, 9) };
@@ -213,6 +213,7 @@ export function createRemoteApes(G) {
     h[0] *= 10; h[1] *= 10; h[2] *= 10;   // positions came in mm
     p.cos = d.cos | 0;   // what their ape wears (cosmetics.js bits)
     p.aw = d.aw | 0;     // what they hold in the Arena, and whether they can be hit (arena/game.js)
+    p.mon = d.mon | 0;   // the monster they have equipped (baboon/monsters.js nr)
     p.sc = d.sc | 0;     // the Bonegrin scanner in their hand (baboon/scanner.js)
     p.snaps.push({ t, h, k: scaled(d.k, 1e4), km: d.km ?? 0, c: scaled(d.c || [], 100), j: (d.j || 0) / 100, w: scaled(d.w, 1000), wq: scaled(d.wq, 1e4), f: d.f || 0, fd: d.fd ? scaled(d.fd, 100) : null });
     if (p.snaps.length > 40) p.snaps.shift();
