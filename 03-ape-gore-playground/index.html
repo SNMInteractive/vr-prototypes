@@ -79,6 +79,7 @@ import { buildRack, buildFruitStand } from './weapons/playground.js';
 import { buildWallTrail } from './move/trail.js';
 import { createWallRun } from './move/wallrun.js';
 import { HAND, shrinkPlayerHands, shrinkDummyHands } from './look/hands.js';
+import { fitWatch } from './look/watch.js';
 
 // ---------- Tuning ----------
 // Presets are the starting points. Every value can be changed live (wrist panel or page sliders)
@@ -632,7 +633,7 @@ function pollButtons() {
   if (bDown && !btnPrev.b && !TUNING_LOCKED) { setPreset((presetIndex + 1) % PRESETS.length); pulse(right, 0.5, 60); }
   btnPrev.b = bDown;
   const aDown = !!right?.source?.gamepad?.buttons[4]?.pressed;   // A on the right Quest Touch (xr-standard index 4)
-  if (aDown && !btnPrev.a) { setFlashlight(!flashlight.on); pulse(right, 0.3, 40); }
+  if (aDown && !btnPrev.a && !playerForm) { setFlashlight(!flashlight.on); pulse(right, 0.3, 40); }
   btnPrev.a = aDown;
 }
 
@@ -701,6 +702,8 @@ new GLTFLoader().loadAsync('assets/flashlight.glb').then((gltf) => {
 // a light that followed the headset looked stuck in the hand and shone wherever his face went).
 const TORCH_IN_FIST = new THREE.Vector3(0, 0, 0.01), TORCH_GRIP = { index: 0.8, big: 0.85, thumb: 0.8, wide: true };
 function setFlashlight(on, quiet = false) {
+  if (playerForm) on = false;   // Shady (Dec 23): Bonegrin can't hold the flashlight, nor can any other monster you turn into
+  if (!on && !flashlight.on) quiet = true;
   flashlight.on = on;
   const right = HOOKS.torchHand?.() ?? hands.find((h) => h.handedness === 'right') ?? hands[1];   // (the scanner in your right hand: the left)
   if (flashlight.hand !== right) { right.grip.add(torch); torch.position.copy(TORCH_IN_FIST); torch.quaternion.identity(); flashlight.hand = right; }
@@ -4964,7 +4967,7 @@ function buildPlayerApe(root, info) {
       });
     }
     sides[S] = {
-      s, hand: handB, palm: palms[S],
+      s, hand: handB, palm: palms[S], gripBind: grip.clone(),
       handInGrip: new THREE.Matrix4().copy(grip).invert().multiply(handB.matrixWorld),
       restGrip: new THREE.Matrix4().makeTranslation(-eyesB.x, -eyesB.y, -eyesB.z).multiply(grip),   // head-relative rest pose
       shoulder: V(info.shoulders[S]).sub(eyesB),
@@ -4973,6 +4976,7 @@ function buildPlayerApe(root, info) {
       twist: bones[`ftwist_${S}`] ?? null,   // turns with the hand, never bends: keeps the forearm straight
       fingers, tau: 0,
     };
+    if (sides[S].twist) sides[S].gripOnTwist = sides[S].twist.matrixWorld.clone().invert().multiply(grip);   // (what is worn on the forearm: the watch)
     // The elbow is a hinge: each arm bone is posed from its direction and the hinge axis. In the rest pose
     // (arm straight, out and down, thumb forward) the hinge axis is arm x forward. The bones' rest
     // orientation relative to that frame is kept here, and the hand's, to measure how far it is turned.
@@ -5506,12 +5510,25 @@ strap.position.set(0, 0, -0.056);   // wraps the forearm under the case
 strap.rotation.y = Math.PI / 2;
 watch.add(watchCase, watchFace, strap);
 if (PLAYER_APE?.watch) {   // on the Blender ape's furry wrist: the case sits on the fur, the strap hugs the wrist under it
-  const w = PLAYER_APE.watch, r = w.surface_x - w.axis_x;
-  watch.position.set(w.surface_x + 0.0125, w.y, 0);
+  const w = PLAYER_APE.watch, fit = fitWatch([...PLAYER_APE.skins, ...(PLAYER_APE.sides.R.palm ? [PLAYER_APE.sides.R.palm] : [])], PLAYER_APE.sides.R.gripBind, w.y + 0.012, WATCH_R);
   strap.geometry.dispose();
-  strap.geometry = new THREE.TorusGeometry(r + 0.003, 0.005, 6, 28);
-  strap.position.z = -(r + 0.0125);
+  if (fit) {
+    fit.at.decompose(watch.position, watch.quaternion, new THREE.Vector3());
+    strap.geometry = fit.strap; strap.position.set(0, 0, 0); strap.rotation.set(0, 0, 0);
+  } else {
+    const r = w.surface_x - w.axis_x;
+    watch.position.set(w.surface_x + 0.0125, w.y, 0);
+    strap.geometry = new THREE.TorusGeometry(r + 0.003, 0.005, 6, 28);
+    strap.position.z = -(r + 0.0125);
+  }
   hud.position.set(PLAYER_APE.hud.surface_x - 0.012, PLAYER_APE.hud.y, 0);
+}
+// it is on the arm, not on the hand: when the wrist bends or your hand is held by a wall it stays where it was put on
+const watchOnGrip = new THREE.Matrix4().compose(watch.position, watch.quaternion, new THREE.Vector3(1, 1, 1)), _wm = new THREE.Matrix4(), _ws = new THREE.Vector3();
+function wearWatch() {
+  const side = PLAYER_APE?.sides.R;
+  if (!side?.twist || !watch.parent) return;
+  _wm.copy(watch.parent.matrixWorld).invert().multiply(side.twist.matrixWorld).multiply(side.gripOnTwist).multiply(watchOnGrip).decompose(watch.position, watch.quaternion, _ws);
 }
 let watchAttached = false;
 let watchDirty = true;
@@ -5825,7 +5842,7 @@ makeMapButton(world, LOBBY_BUTTON, Math.atan2(SPAWN.x - LOBBY_BUTTON.x, SPAWN.z 
 
 // You, as the baboon game needs you: your look, your size, putting you somewhere
 const _tp = new THREE.Vector3();
-function setPlayerForm(form) { playerForm = form; applyHeight(); }
+function setPlayerForm(form) { playerForm = form; if (form && flashlight.on) setFlashlight(false, true); applyHeight(); }
 // your coat colour: your ape, its hands, and what the others see (net.js sends it)
 function setMyColor(hex) {
   hex = Number(hex);
@@ -6114,6 +6131,7 @@ function stepYou(dt) {
   const right = hands.find((h) => h.handedness === 'right');
   if (right && !watchAttached) { right.grip.add(watch); watchAttached = true; }
   watch.visible = wrists && !LOST_ARMS.R;
+  if (watch.visible) wearWatch();
   // Shady (Dec 14): "remove so you can edit gravity and speed settings, the menu on your left hand". The
   // values are fixed (TUNING_LOCKED), so the left-wrist settings panel is gone altogether.
   hud.visible = !TUNING_LOCKED && wrists && !LOST_ARMS.L;

@@ -200,7 +200,7 @@ export function buildPit(parent) {
   P('shotgun', 0, 0.8, 2.2); P('axe', 0, 0.8, -2.2);                   // at the altar
   fruit.push(V(11.2, 0, 1.9), V(-11.2, 0, -1.9));                      // under the bridges
   return {
-    ...B, name: 'THE BONE PIT', step, pads, spawns, fruit, loadModels,
+    ...B, name: 'THE BONE PIT', step, pads, spawns, fruit, fires, loadModels,
     env: { background: 0xb45a34, fog: [18, 62], hemi: 1.25, hemiColors: [0xe4bcc4, 0x7a4a34] },
     lights,
     bakeSun: (renderer) => surface.bakeSun(renderer, group, SUN),
