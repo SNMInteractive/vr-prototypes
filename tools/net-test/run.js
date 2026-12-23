@@ -18,7 +18,10 @@
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // BREAKS_ONLY=1: only bones that break: in the hands, from hits, torn off there, on both screens.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
+// MAIN_ONLY=1: without the rips, weapons, monsters and Arena at the end (they have their own switches: run them side by side).
+// MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
+// ROULETTE_ONLY=1: only the Russian roulette den (IWER too).
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -403,7 +406,7 @@ async function punchChecks(browser) {
   const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
   const until = (p, fn, arg = null, ms = 8000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
   if (process.env.PUNCH_ONLY !== 'bonegrin') await punchApes(browser, iwer, until);
-  if (process.env.PUNCH_ONLY !== 'apes') await punchBonegrin(browser, iwer, until);
+  if (process.env.PUNCH_ONLY !== 'apes') for (const [map, name] of [['lair', 'Bonegrin'], ['crypt', 'Gravetail']]) await punchBonegrin(browser, iwer, until, map, name);
 }
 async function punchApes(browser, iwer, until) {
   const [A, B] = [await openClient(browser, 'A', undefined, iwer), await openClient(browser, 'B', undefined, iwer)];
@@ -435,6 +438,11 @@ async function punchApes(browser, iwer, until) {
   await sleep(3000);
   const lie = await Promise.all([A, B].map((p) => p.evaluate(() => X.at(1, 'torso_L').toArray())));
   ok(away.top > 1 && away.top < 10 && Math.hypot(...lie[0].map((v, i) => v - lie[1][i])) < 0.1, `a loose body is knocked away and lies in the same place for both (${away.top.toFixed(1)} m/s)`);
+  // hard punches on another dummy's arm: the bone breaks, on both screens, and the arm stays on
+  const BROKE = () => window.__proto.bodies.find((b) => b.ape?.id === 2)?.ape.joints.some((j) => j.kind === 'break' && j.intact) ?? false;
+  let blows = 0;
+  while (blows < 4 && !(await A.evaluate(BROKE))) { await at(2, 'forearm_R', true, 70); blows++; }
+  ok(await A.evaluate(BROKE) && await until(B, BROKE), `a hard punch on the arm breaks the bone and the arm stays on, on both screens (blow ${blows})`);
   // B in the face, until B is dead; a hand held out beside them does not count
   await A.evaluate(() => X.head(-0.4, 0, 3.6, [1, 0]));
   await B.evaluate(async () => { await X.head(0.35, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.3, 1.2, 0.4); window.__xr.controllers.right.position.set(0.3, 1.2, 0.4); window.__proto.duel.me.safe = 0; await X.frames(6); });
@@ -469,8 +477,8 @@ async function punchApes(browser, iwer, until) {
 }
 // ---------- the computer Bonegrin's limp (baboon/limp.js) ----------
 async function limpChecks(browser) {
-  const C = await openClient(browser, 'C', '?map=baboon');
-  await C.waitForFunction(() => window.__proto.baboon?.ai.m, null, { timeout: 120000 });
+  const C = await openClient(browser, 'C', '?map=baboon&monstermap=lair');
+  await C.waitForFunction(() => window.__proto.baboon?.ai.m?.root.visible, null, { timeout: 120000 });
   const got = await C.evaluate(() => {
     // it runs on its own clock here: 60 steps a second, the ape held in front of it or out of its sight
     const g = window.__proto.baboon, ai = g.ai, cam = window.__net.G.camera, V = ai.pos.constructor, dt = 1 / 60, was = cam.position.clone(), w = new V();
@@ -503,10 +511,10 @@ async function limpChecks(browser) {
   leave(C); await C.close();
 }
 
-async function punchBonegrin(browser, iwer, until) {
+async function punchBonegrin(browser, iwer, until, map, name) {
   // alone with the computer Bonegrin: a hard punch staggers him, a second right after does not, he comes on
-  const C = await openClient(browser, 'C', '?map=baboon', iwer);
-  await until(C, () => window.__proto.baboon?.ai.m, null, 120000); await enterVR(C); await C.evaluate(FIST_HELP);
+  const C = await openClient(browser, 'C', `?map=baboon&monstermap=${map}`, iwer);
+  await until(C, () => window.__proto.baboon?.ai.m?.root.visible, null, 120000); await enterVR(C); await C.evaluate(FIST_HELP);
   const bone = await C.evaluate(async () => {
     const g = window.__proto.baboon, ai = g.ai, out = [];
     const stand = ai.pos.clone(); ai.state = 'idle'; ai.t = 0;
@@ -515,9 +523,9 @@ async function punchBonegrin(browser, iwer, until) {
       const e = () => ai.m.eyeWorld(X.V([0, 0, 0]));
       let p = e(); const f = X.V([Math.sin(ai.yaw), 0, Math.cos(ai.yaw)]), h = p.clone().addScaledVector(f, 0.85);
       await X.head(h.x, 0, h.z, [-f.x, -f.z]);
-      if (!i) { ai.state = 'attack'; ai.attack = { side: 'R', t: 0 }; }
-      p = e(); const eye = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = p.clone().sub(eye).setY(0).normalize(), was = ai.pos.clone();
       ai.state = i ? 'idle' : 'attack'; ai.t = 0; if (!i) ai.attack = { side: 'R', t: -9 };
+      await X.frames(i ? 1 : 25);   // (Gravetail's head comes up with its body: where it ends up)
+      p = e(); const eye = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = p.clone().sub(eye).setY(0).normalize(), was = ai.pos.clone();
       await X.fist(p.clone().addScaledVector(d, -0.55).toArray(), p.clone().addScaledVector(d, 0.05).toArray(), 90);
       out.push({ state: ai.state, hurtT: +ai.hurtT.toFixed(2), back: +ai.pos.distanceTo(was).toFixed(2), alert: ai.alert });
     }
@@ -526,8 +534,90 @@ async function punchBonegrin(browser, iwer, until) {
     out.push(ai.state, g.dead, stand.toArray());
     return out;
   });
-  ok(bone[0].state === 'hurt' && bone[1].state !== 'hurt' && bone[1].hurtT < bone[0].hurtT, `a hard punch makes Bonegrin stagger, not twice in a row, and he comes on (${JSON.stringify(bone)})`);
+  ok(bone[0].state === 'hurt' && bone[1].state !== 'hurt' && bone[1].hurtT < bone[0].hurtT, `a hard punch makes ${name} stagger, not twice in a row, and he comes on (${JSON.stringify(bone)})`);
   leave(C); await C.close();
+}
+
+// Bonegrin mode's maps and monsters: the wheel puts everybody on the same map (a late one too), and whoever is picked
+// is the monster they bought, on every screen, tears apes apart as it and is paid for it
+async function monsterChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the monster checks are skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
+  const until = (p, fn, arg = null, ms = 8000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, '?map=baboon&monstermap=crypt', iwer)));
+  for (const p of [A, B]) { await until(p, () => { try { return !!window.__proto.baboon && window.__proto.currentMap === 'baboon'; } catch { return false; } }, null, 120000); await enterVR(p); }
+  const bought = await B.evaluate(() => { const W = window.__net.G.wallet, [bone, grave] = window.__net.G.lobby.beasts.stands.map((s) => s.m), no = W.buy(grave); W.earn(200); return [no, W.buy(grave), W.equip(grave), W.coins, W.equipped.id, W.buy(bone)].join(); });
+  ok(bought === 'false,true,true,0,gravetail,false', `B earns the coins, buys Gravetail and equips it (${bought})`);
+  const nB = await B.evaluate(() => window.__net.net.myNr), nA = await A.evaluate(() => window.__net.net.myNr);
+  const mapWheel = await until(A, () => window.__proto.baboon.game.ph === 'map', null, 20000), after = await until(A, () => window.__proto.baboon.game.ph === 'spin', null, 20000);
+  const where = (p) => p.evaluate(() => { const P = window.__proto, g = P.baboon; return [g.map.id, P.colliders === g.map.colliders, g.maps.filter((m) => m.group.visible).map((m) => m.id).join('+')].join(); });
+  await sleep(600);
+  ok(mapWheel && after && await where(A) === 'crypt,true,crypt' && await where(B) === 'crypt,true,crypt', `the map wheel, then everybody is in the crypt (A ${await where(A)}, B ${await where(B)})`);
+  const master = await A.evaluate(() => { const r = window.__net.G.NET.roster(); return r.master === r.me; }) ? A : B;   // (its word counts)
+  const start = (nr) => master.evaluate((n) => window.__proto.baboon.debug.setPhase('round', 170, { order: [1, 2], pick: n, dead: new Set(), win: null }), nr);
+  const seenAs = (p, nr) => p.evaluate((n) => { const m = window.__proto.baboon.debug.remoteMonsters.get(n); return m ? `${m.monster.id}${m.root.visible ? '' : ' hidden'}` : 'none'; }, nr);
+  await start(nB);
+  await until(B, () => window.__proto.baboon.iAmBaboon); await until(A, (n) => window.__proto.baboon.debug.remoteMonsters.get(n)?.monster.id === 'gravetail', nB);
+  const mine = await B.evaluate(() => { const g = window.__proto.baboon; return `${g.debug.monster.monster.id} ${window.__proto.playerBody.scale.x} ${window.__net.G.playerForm.height}`; });
+  ok(mine === 'gravetail 1.6 1.2' && await seenAs(A, nB) === 'gravetail', `B is picked: it plays as Gravetail (${mine}) and A sees Gravetail (${await seenAs(A, nB)})`);
+  // the tail whip: hold a trigger to aim, let go to strike; one death, then 20 s until the next
+  await A.evaluate(() => X.head(1.2, 0.2, 8.6, [0, 1])); await B.evaluate(() => X.head(1.2, 0, 12.2, [0, -1])); await sleep(1200);
+  const kills0 = await B.evaluate(() => window.__proto.baboon.game.dead.size);
+  const aimAt = (yaw) => B.evaluate(async ([y, nA]) => {
+    const G = window.__proto.G, W = window.__proto.baboon.debug.whip, h = G.hands.find((o) => o.handedness === 'right'), c = window.__xr.controllers.right, eye = G.camera.getWorldPosition(X.V([0, 0, 0]));
+    await X.hand('right', [eye.x + 0.3, eye.y - 0.2, eye.z - 0.4]);
+    const p = window.__net.remotes.players.get(nA), to = p.head.position.clone().add(p.group.position); to.y -= 0.3; to.sub(h.ctrl.getWorldPosition(X.V([0, 0, 0])));   // at A's chest, turned aside by y
+    const e = new h.ctrl.rotation.constructor(Math.atan2(to.y, Math.hypot(to.x, to.z)), Math.atan2(-to.x, -to.z) + y - G.rig.rotation.y, 0, 'YXZ'), q = h.ctrl.quaternion.clone().setFromEuler(e); c.quaternion.set(q.x, q.y, q.z, q.w); await X.frames(3);
+    await X.press('right', 'trigger', 1); await new Promise((d) => setTimeout(d, 900)); await X.frames(3);
+    return [W.aim?.nr ?? -1, W.line.visible, +(window.__proto.baboon.debug.monster.tail.up).toFixed(1), Math.round(W.cooldown)];
+  }, [yaw, nA]);
+  const letGo = () => B.evaluate(() => X.press('right', 'trigger', 0));
+  const aside = await aimAt(1.2);
+  await B.evaluate(() => X.press('right', 'squeeze', 1)); await B.evaluate(() => X.press('right', 'squeeze', 0)); await letGo();
+  const calledOff = await B.evaluate(() => window.__proto.baboon.debug.whip.cooldown);
+  const on = await aimAt(0), risen = await until(A, (n) => window.__proto.baboon.debug.remoteMonsters.get(n)?.tail.up > 0.6, nB, 4000);
+  ok(aside[0] === 0 && aside[1] && calledOff === 0 && on[0] === nA && on[2] > 0.6 && risen, `the tail is aimed: beside A it marks nobody, closing the grip calls it off, on A it locks, and A sees it rise (${aside}; ${calledOff}; ${on}; ${risen})`);
+  await letGo();
+  const cd = await B.evaluate(() => window.__proto.baboon.debug.whip.cooldown);
+  const whipped = await until(A, () => window.__proto.baboon.dead, null, 5000);
+  const again = await aimAt(0); await letGo();
+  const kills1 = await B.evaluate(() => window.__proto.baboon.game.dead.size);
+  ok(whipped && kills1 - kills0 === 1 && !again[1] && cd > 10 && cd <= 20, `let go: the tail kills A, and it is not ready again (${whipped}, ${kills1 - kills0} dead, aiming again shows ${again[1]}, ${cd.toFixed(1)} s to go)`);
+  await until(A, () => window.__net.G.wallet.coins === 60, null, 9000);
+  // a new round: the tail is fresh; into the safe zone it does nothing
+  await start(nB); await until(A, () => !window.__proto.baboon.dead); await until(B, () => window.__proto.baboon.iAmBaboon);
+  await A.evaluate(() => { const S = window.__proto.baboon.map.safe; return X.head(S.x, 0.2, S.z - S.r + 0.6, [0, -1]); });
+  await B.evaluate(() => { const S = window.__proto.baboon.map.safe; return X.head(S.x, 0, S.z - S.r - 1.5, [0, 1]); }); await sleep(1200);
+  const safeAim = await aimAt(0); await letGo(); await sleep(900);
+  ok(safeAim[0] === 0 && safeAim[1] && !await A.evaluate(() => window.__proto.baboon.dead), `the tail can't kill in the safe zone (${safeAim})`);
+  // it picks A up by the head and the body and pulls
+  await A.evaluate(() => X.head(1.2, 0, 11, [0, 1])); await B.evaluate(() => X.head(1.2, 0, 12.2, [0, -1]));
+  await sleep(1500);
+  const rip = await B.evaluate(async (n) => {
+    const p = window.__net.remotes.players.get(n), g = window.__proto.baboon.debug, hd = p.head.position.clone().add(p.group.position);
+    await X.hand('right', [hd.x, hd.y + 0.02, hd.z]); await X.press('right', 'squeeze', 1);
+    const R = g.holds.get(n)?.parts.R; await X.frames(6);
+    const b = p.head.position.clone().add(p.group.position);
+    await X.hand('left', [b.x, b.y - 0.42, b.z]); await X.press('left', 'squeeze', 1);
+    const L = g.holds.get(n)?.parts.L, c = window.__xr.controllers.right;
+    for (let i = 0; i < 14; i++) { c.position.y += 0.03; await X.frames(1); }
+    return [R, L].join();
+  }, nA);
+  const died = await until(A, () => window.__proto.baboon.dead, null, 5000);
+  for (const side of ['left', 'right']) await B.evaluate((s) => X.press(s, 'squeeze', 0), side);
+  ok(died && /head|body/.test(rip), `Gravetail tears A apart (${rip})`);
+  const paid = await until(B, () => window.__net.G.wallet.coins === 110, null, 9000), paidA = await until(A, () => window.__net.G.wallet.coins === 70, null, 3000);
+  ok(paid && paidA, `the round pays: Gravetail 10 + 15 for the kill + 30 for winning, the torn ape 10, twice (${await B.evaluate(() => window.__net.G.wallet.coins)}, ${await A.evaluate(() => window.__net.G.wallet.coins)})`);
+  // the other way round: A has only Bonegrin
+  await start(nA);
+  await until(B, (n) => window.__proto.baboon.debug.remoteMonsters.get(n), nA);
+  ok(await seenAs(B, nA) === 'bonegrin' && await B.evaluate(() => !window.__proto.baboon.iAmBaboon && window.__proto.playerBody.scale.x === 1), `A is picked: it is Bonegrin, and B is an ape again (${await seenAs(B, nA)})`);
+  // someone who comes in the middle of a round, alone on another map a moment ago
+  const C = await openClient(browser, 'C', '?map=baboon&monstermap=lair', iwer);
+  await until(C, () => { try { return window.__proto.baboon?.game.ph === 'round'; } catch { return false; } }, null, 120000);
+  await sleep(500);
+  ok(await where(C) === 'crypt,true,crypt' && await until(C, (n) => window.__proto.baboon.debug.remoteMonsters.get(n)?.monster.id === 'bonegrin', nA, 6000), `someone who joins in the middle is on the round's map and sees its monster (${await where(C)})`);
+  for (const p of [A, B, C]) { leave(p); await p.close(); }
 }
 
 // the fruit on its stand in the playground: B eats it, A sees Bonegrin and is torn apart by it, it is killed, it wears off
@@ -807,7 +897,7 @@ const FUZZ = `window.fuzz = async (seed, secs, maps) => {
   const seen = new Set();
   const nudge = () => {   // the waits of the two games: short
     if (window.__map === 'arena' && P.arena) { const g = X.d.game; seen.add('arena ' + g.ph + (g.bg >= 0 ? ' bonegrin' : '')); if (g.ph === 'vote') g.t = Math.min(g.t, 1); if (g.ph === 'match') g.frT = Math.min(g.frT, 3); }
-    if (window.__map === 'baboon' && P.baboon) { const g = P.baboon.game; seen.add('hunt ' + g.ph + (P.baboon.iAmBaboon ? ' as Bonegrin' : '') + (P.baboon.dead ? ' dead' : '')); if (g.ph !== 'round' && g.ph !== 'solo') g.t = Math.min(g.t, 1); }
+    if (window.__map === 'baboon' && P.baboon) { const g = P.baboon.game; seen.add('hunt ' + g.ph + (P.baboon.iAmBaboon ? ' as Bonegrin' : '') + (P.baboon.dead ? ' dead' : '')); if (g.ph !== 'round' && g.ph !== 'solo') g.tLeft = Math.min(g.tLeft, 1); P.baboon.debug.skipWheel(); seen.add('in the ' + P.baboon.map.id); }
   };
   const hands = ['left', 'right'], t0 = performance.now();
   let n = 0, mapAt = t0 + 1e3 * secs / maps.length, mi = 0;
@@ -838,7 +928,7 @@ async function fuzzChecks(browser) {
   const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, undefined, iwer)));
   const errs = [];
   for (const [n, p] of [['A', A], ['B', B]]) { p.on('pageerror', (e) => errs.push(`${n} ${e.message} ${(e.stack || '').split('\n').slice(1, 6).join(' | ')}`)); p.on('console', (m) => { if (/FRAME ERROR|failed|NaN/.test(m.text())) errs.push(`${n} ${m.text()}`); }); }
-  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP + ';' + FUZZ); }
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP + ';' + FUZZ); await p.evaluate(() => { const W = window.__net.G.wallet; W.earn(500); W.buy(window.__net.G.lobby.beasts.stands[1].m); }); }   // (the monster with a tail)
   const res = await Promise.all([A, B].map((p, i) => p.evaluate(([s, t, m]) => window.fuzz(s, t, m), [seed * 2 + i, secs, maps]).catch((e) => ({ err: e.message.split('\n')[0] }))));
   const alive = await Promise.all([A, B].map((p) => p.evaluate(async () => { const f0 = window.__net.G.renderer.info.render.frame; await new Promise((r) => setTimeout(r, 1500)); return window.__net.G.renderer.info.render.frame - f0; })));
   console.log('  fuzz', JSON.stringify(res), 'frames after', alive.join());
@@ -969,6 +1059,98 @@ async function ripChecks(browser) {
   ok(down.shake < 4, `squeezed against the floor it doesn't shake (${down.shake} mm)`);
 }
 
+// ---------- Russian roulette: two apes in pretend headsets and two computer apes at one table ----------
+// X.take(): the gun in the right fist; X.aim(nr): its barrel at that ape's head; X.turn(nr, loaded): the master makes it that ape's turn
+const ROULETTE_HELP = `Object.assign(X, (() => {
+  const P = window.__proto, D = P.roulette.debug, G = window.__net.G, V = X.V, Q = G.camera.quaternion.constructor, c = window.__xr.controllers.right;
+  const headOf = (nr) => nr > 1000 ? D.bots.headOf(nr).position.clone() : nr === window.__net.net.myNr ? G.camera.getWorldPosition(V([0, 0, 0])) : window.__net.remotes.players.get(nr).head.position.clone();
+  const take = async () => { const g = D.gun.mesh.position; await X.hand('right', [g.x, g.y + 0.06, g.z]); await X.press('right', 'squeeze', 1); return !!D.me.hold; };
+  const aim = async (nr) => {
+    const e = G.camera.getWorldPosition(V([0, 0, 0])), to = nr ? headOf(nr) : V([e.x * 1.2, -1, e.z * 1.2]), f = V([-e.x, 0, -e.z]).normalize();
+    await X.hand('right', [e.x + f.x * 0.42, e.y - 0.12, e.z + f.z * 0.42]);
+    for (let i = 0; i < 4; i++) {
+      const m = D.gun.mesh; m.updateWorldMatrix(true, false);
+      const q = m.getWorldQuaternion(new Q()), want = to.clone().sub(m.position).normalize(), turn = new Q().setFromUnitVectors(V([0, 0, -1]).applyQuaternion(q), want);
+      const b = P.playerBody.getWorldQuaternion(new Q()), n = b.clone().invert().multiply(turn).multiply(b).multiply(new Q(c.quaternion.x, c.quaternion.y, c.quaternion.z, c.quaternion.w));
+      c.quaternion.set(n.x, n.y, n.z, n.w); await X.frames(3);
+    }
+    return D.aimedAcross();
+  };
+  const turn = (nr, loaded) => { const g = D.game; Object.assign(g, { i: g.o.indexOf(nr), st: 'pass', el: 0, n: g.n + 1, tg: -1, r: '', from: -1 }); D.loaded = loaded; };
+  return { D, take, aim, turn, headOf, st: () => { const { ph, st, r, al, tg, c, n, w } = D.game; return { ph, st, r, al: al.slice().sort().join(), tg, c, n, w, turn: D.turnOf() }; } };
+})());`;
+async function rouletteChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the checks of the roulette den are skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
+  const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, '?map=roulette', iwer)));
+  for (const p of [A, B]) {
+    await p.waitForFunction(() => window.__proto.currentMap === 'roulette' && window.__proto.roulette, null, { timeout: 120000 });
+    await enterVR(p); await p.evaluate(ROULETTE_HELP);
+    await p.evaluate(() => Object.assign(X.D.T, { spin: 0.6, pass: 0.4, safe: 1, boom: 2.5, end: 4 }));
+  }
+  const until = (p, fn, arg = null, ms = 12000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  const both = async (fn, arg = null, ms = 12000) => (await Promise.all([A, B].map((p) => until(p, fn, arg, ms)))).every(Boolean);
+  const master = await A.evaluate(() => window.__net.net.master === window.__net.net.myNr || window.__net.G.NET.roster().master === window.__net.G.NET.roster().me);
+  const [M, O] = master ? [A, B] : [B, A], nr = (p) => p.evaluate(() => window.__net.net.myNr), nM = await nr(M), nO = await nr(O);
+  await until(M, () => [...X.D.here.values()].filter(Boolean).length === 2);
+  await M.evaluate(() => X.D.begin());
+  ok(await both(() => X.D.game.ph === 'play' && X.D.game.o.length === 4 && X.D.me.seat >= 0) && JSON.stringify(await M.evaluate(() => X.D.game.o)) === JSON.stringify(await O.evaluate(() => X.D.game.o)), 'two players and two computer apes sit at the table, the same on both screens');
+  await O.evaluate(() => new Promise((d) => setTimeout(d, 600)));
+  const sat = await O.evaluate(() => { const G = window.__net.G, s = X.D.seatOf(window.__net.net.myNr).pos, e = G.camera.getWorldPosition(X.V([0, 0, 0])); return { off: Math.hypot(e.x - s.x, e.z - s.z), eye: e.y }; });
+  console.log('  seat', JSON.stringify(sat));
+  ok(sat.off < 0.12 && Math.abs(sat.eye - 1.02) < 0.03, 'you sit on your own stool');
+  // the other player (not the master) takes the gun on its turn, aims at a computer ape, and it clicks
+  await M.evaluate((n) => X.turn(n, 5), nM);
+  await until(O, (n) => X.st().st === 'turn' && X.st().turn === n, nM);
+  ok(!await O.evaluate(() => X.take()), 'the gun can\'t be taken when it isn\'t your turn');
+  await O.evaluate(() => X.press('right', 'squeeze', 0));
+  await M.evaluate((n) => X.turn(n, 5), nO);
+  await until(O, (n) => X.st().st === 'turn' && X.st().turn === n, nO); await sleep(500);
+  const took = await O.evaluate(() => X.take());
+  await O.evaluate(async () => { await X.aim(0); await X.press('right', 'trigger', 1); await X.press('right', 'trigger', 0); }); await sleep(500);   // (at the floor)
+  ok(await O.evaluate((n) => X.st().st === 'turn' && X.st().turn === n, nO), 'pointed at nobody, it doesn\'t go off');
+  const aimed = await O.evaluate(() => X.aim(1001));
+  ok(took && aimed === 1001, `on your turn you take it and point it at an ape (${aimed})`);
+  await sleep(600);
+  const seen = await M.evaluate((n) => { const g = X.D.gun.mesh.position, p = window.__net.remotes.players.get(n); return { hand: g.distanceTo(p.hands.R), at: X.D.arrow.visible ? X.D.pointed.v : -1 }; }, nO);
+  ok(seen.hand < 0.15 && seen.at === 1001, `the other player sees it in your hand, pointing at that ape (${seen.hand.toFixed(2)} m, ${seen.at})`);
+  await O.evaluate(async () => { await X.press('right', 'trigger', 1); await X.press('right', 'trigger', 0); });
+  ok(await both(() => X.st().st === 'res' && X.st().r === 'safe' && X.st().tg === 1001 && X.st().c >= 1), 'the trigger: a click, on both screens');
+  await O.evaluate(() => X.press('right', 'squeeze', 0));
+  ok(await both(() => X.st().turn === 1001 && X.st().r === ''), 'and the ape it was pointed at gets the gun');
+  // the master shoots the other player, with the loaded chamber next
+  await M.evaluate((n) => X.turn(n, X.D.game.c), nM);
+  await until(M, (n) => X.st().st === 'turn' && X.st().turn === n, nM); await sleep(500);
+  await M.evaluate(() => X.take());
+  const at = await M.evaluate((n) => X.aim(n), nO);
+  await M.evaluate(async () => { await X.press('right', 'trigger', 1); await X.press('right', 'trigger', 0); });
+  const boom = await both((n) => X.st().r === 'boom' && X.st().tg === n && !X.D.game.al.includes(n) && window.__proto.bodies.some((b) => b.ape?.id >= 600000), nO);
+  ok(at === nO && boom, 'a boom: the other player is out, and its body lies there on both screens');
+  await M.evaluate(() => X.press('right', 'squeeze', 0));
+  ok(await until(M, (n) => window.__net.remotes.players.get(n).look.hidden === true, nO, 3000), 'its ape is gone while the body falls');
+  ok(await until(O, () => X.D.me.seat < 0 && !window.__net.G.HOOKS.carried) && await until(M, (n) => !window.__net.remotes.players.get(n).look.hidden, nO), 'then it is back on its feet to watch');
+  ok(await both(() => X.st().st === 'spin' || X.st().c === 0), 'the drum is loaded and spun again');
+  // a computer ape shoots the other one; the master doesn't pull in time: the house wins, then the next game
+  await until(M, () => X.st().r === '');
+  await M.evaluate(() => { X.turn(1001, 5); X.D.game.al = [window.__net.net.myNr, 1001, 1002]; });
+  ok(await both(() => X.st().r !== '' && X.st().tg > 0, null, 20000), 'a computer ape takes its turn by itself');
+  await M.evaluate((n) => { X.D.T.turn = 1; X.turn(n, 5); }, nM);
+  ok(await both((n) => X.st().r === 'chicken' && !X.D.game.al.includes(n), nM), 'waiting too long is chickening out');
+  ok(await both(() => X.st().ph === 'end' && X.st().w === -1), 'no player left at the table: the house wins');
+  ok(await both(() => X.st().ph === 'start', null, 15000) && await both(() => !window.__proto.bodies.some((b) => b.ape?.id >= 600000) && X.D.bots.apes.players.size === 0), 'and the table is cleared for the next game');
+  // the master leaves in the middle of a game: the other one goes on with it
+  await M.evaluate(() => { X.D.T.turn = 25; X.D.begin(); });
+  await until(O, () => X.st().ph === 'play');
+  await M.evaluate((n) => X.turn(n, 5), nM);
+  await until(O, (n) => X.st().turn === n && X.st().st === 'turn', nM);
+  leave(M); await M.close();
+  ok(await until(O, (n) => !X.D.game.al.includes(n) && X.st().ph === 'play' && X.st().turn !== n, nM, 15000), 'when the master leaves on its turn, the game goes on without it');
+  // back to the lobby: nothing of the den stays behind
+  await O.evaluate(() => window.__net.G.setMap('lobby'));
+  ok(await until(O, () => window.__proto.currentMap === 'lobby' && !window.__net.G.scene.getObjectByName('Roulette').visible && !window.__net.G.HOOKS.carried && window.__proto.roulette.debug.bots.apes.players.size === 0), 'leaving for the lobby puts everything away');
+  leave(O); await O.close();
+}
+
 // ---------- the lobby in a pretend headset: every button and paint tin with the tip of the finger you see ----------
 async function lobbyChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
@@ -1002,6 +1184,12 @@ async function lobbyChecks(browser) {
     G.scene.visible = false;
     out.shop = [];
     for (const s of L.store.stands) { const w = G.myCosmetics, c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [0, 1]); out.shop.push(G.myCosmetics !== w); await new Promise((d) => setTimeout(d, 700)); }
+    out.beasts = [];   // the monster store: too dear, bought, the other one equipped again
+    {
+      const [bone, grave] = L.beasts.stands, W = G.wallet, go = async (s) => { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [1, 0]); out.beasts.push(`${W.coins} ${W.equipped.id}`); await new Promise((d) => setTimeout(d, 700)); };
+      await go(grave); W.earn(200); await go(grave); await go(bone);
+      out.alive = L.beasts.stands.filter((s) => s.live?.root.visible).length;
+    }
     // the watch on your right wrist, with the left index finger; then the flashlight on A, and a snap turn
     const O = L.spawn;
     await X.head(O.x, 0, O.z, [0, -1]);
@@ -1033,6 +1221,7 @@ async function lobbyChecks(browser) {
   ok(r.dye === r.tins, `every paint tin dyes your coat when a finger dips in it (${r.dye} of ${r.tins})`);
   ok(new Set(r.modes).size === r.modes.length, `every mode can be picked with a fingertip (${r.modes})`);
   ok(r.shop.length === 2 && r.shop.every(Boolean), 'the hat and the glasses go on with a fingertip');
+  ok(r.beasts.join() === '50 bonegrin,0 gravetail,0 bonegrin' && r.alive === 2, `the monster store by fingertip: too dear, bought and on, the first one on again; both alive in their cages (${r.beasts}; ${r.alive})`);
   leave(A); await A.close();
 }
 
@@ -1096,8 +1285,10 @@ async function roomsCheck(p, room) {
 (async () => {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
+  if (process.env.ROULETTE_ONLY) { await rouletteChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
   if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
+  if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
@@ -1331,15 +1522,18 @@ async function roomsCheck(p, room) {
   console.log('  rooms', live);
   ok(rooms.get('baboon-code-42')?.members.size === 2 && rooms.get('baboon-public-1')?.members.size === 1 && !rooms.get('ape-code-42')?.members.size, 'baboon map rooms: A and B keep code 42, C alone in a public one');
   const gs = (p) => p.evaluate(() => { const g = window.__proto.baboon; return { ph: g.game.ph, pick: g.game.pick, order: g.game.order, dead: [...g.game.dead], me: window.__net.net.myNr, baboon: g.iAmBaboon, iDied: g.dead, deaths: g.deaths, rip: window.__proto.HOOKS.canRip(), map: window.__proto.currentMap }; });
-  ok((await gs(C)).ph === 'solo' && await C.evaluate(() => window.__proto.baboon.ai.m.root.visible), 'C alone: the computer baboon hunts');
+  const soloOn = await C.waitForFunction(() => { const g = window.__proto.baboon; return g.ai.m?.root.visible && g.ai.m.monster.nr === g.map.monster; }, null, { timeout: 30000 }).then(() => true, () => false);   // (the wheel picks the map first)
+  ok((await gs(C)).ph === 'solo' && soloOn, `C alone: the wheel picks a map and its own monster hunts (${await C.evaluate(() => window.__proto.baboon.map.id + ', ' + window.__proto.baboon.ai.m?.monster.id)})`);
   // the master starts the wait once it sees both apes in the room; on a busy machine that can take a few seconds
-  await A.waitForFunction(() => ['wait', 'spin'].includes(window.__proto.baboon.game.ph), null, { timeout: 12000 }).catch(() => {});
+  await A.waitForFunction(() => ['wait', 'map', 'spin'].includes(window.__proto.baboon.game.ph), null, { timeout: 12000 }).catch(() => {});
   const w0 = await gs(A), w0b = await gs(B);
-  ok(['wait', 'spin'].includes(w0.ph) && !w0.rip && !w0b.rip, 'A and B: the game starts (wait, then the wheel), nobody can rip yet' + (['wait', 'spin'].includes(w0.ph) ? '' : ` (A ${w0.ph}, B ${w0b.ph}, rip ${w0.rip}/${w0b.rip})`));
-  await A.waitForFunction(() => window.__proto.baboon.game.ph === 'spin', null, { timeout: 9000 });
+  ok(['wait', 'map', 'spin'].includes(w0.ph) && !w0.rip && !w0b.rip, 'A and B: the game starts (wait, then the wheel), nobody can rip yet' + (['wait', 'map', 'spin'].includes(w0.ph) ? '' : ` (A ${w0.ph}, B ${w0b.ph}, rip ${w0.rip}/${w0b.rip})`));
+  await A.waitForFunction(() => window.__proto.baboon.game.ph === 'spin', null, { timeout: 20000 });
   await sleep(400);
   const sA = await gs(A), sB = await gs(B);
   console.log('  wheel', sA.order, 'pick', sA.pick);
+  const onMap = await Promise.all([A, B].map((p) => p.evaluate(() => window.__proto.baboon.map.id)));
+  ok(onMap[0] === onMap[1], `the map wheel puts both on the same map (${onMap})`);
   ok(sB.ph === 'spin' && sB.pick === sA.pick && sA.order.length === 2 && sA.order.includes(sA.pick), 'the wheel spins on both and lands on the same ape');
   const wheelShot = async (p, file) => {
     const shot = await p.evaluate(() => {
@@ -1498,9 +1692,12 @@ async function roomsCheck(p, room) {
   await roomsCheck(bab, 'code-42');
   await A.screenshot({ path: path.join(OUT, 'A-desktop.png') });
   for (const p of [A, B, C]) { leave(p); await p.close(); }
+  if (process.env.MAIN_ONLY) { await browser.close(); return; }
   await ripChecks(browser);
   await limpChecks(browser);
   await weaponChecks(browser);
+  await monsterChecks(browser);
   await arenaChecks(browser);
+  await rouletteChecks(browser);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
