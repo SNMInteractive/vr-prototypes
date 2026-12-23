@@ -68,6 +68,7 @@ export function createPunch(D) {
   // ---------- what you see and hear, wherever it came from ----------
   function fx(at, dir, k, head) {
     D.playSound('punch', at, 0.7 + 0.8 * k, 1.12 - 0.22 * k);
+    D.spatter.punched(at, dir, k);
     if (k > 0.75) D.playSound('crunch', at, 0.35 + 0.3 * (k - 0.75), 1.25);
     if (!head || k < 0.3) return;
     D.emitBlood(at, _v.copy(dir).setY(dir.y + 0.35).normalize(), Math.round(3 + 12 * k), 1.2 + 1.2 * k, 0.7);
