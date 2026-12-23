@@ -71,12 +71,13 @@ export function createSpatter(D) {
   geo.setAttribute('off', new THREE.InstancedBufferAttribute(new Float32Array([0, 0, 1, 1, -1, 1, 1, -1, -1, -1]), 2));
   geo.instanceCount = 5;
   const brush = new THREE.RawShaderMaterial({
+    uniforms: { wide: { value: 1.6 / SIZE } },
     glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide, forceSinglePass: true,
     blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     vertexShader: `precision highp float;
-in vec3 position; in vec2 uv; in vec4 sA; in vec4 sB; in vec2 sK; in vec2 off;
+in vec3 position; in vec2 uv; in vec4 sA; in vec4 sB; in vec2 sK; in vec2 off; uniform float wide;
 out vec3 vP; flat out vec4 vA; flat out vec4 vB; flat out vec2 vK;
-void main() { vP = position; vA = sA; vB = sB; vK = sK; gl_Position = vec4( uv * 2.0 - 1.0 + off * ${(1.6 / SIZE).toFixed(6)}, 0.0, 1.0 ); }`,
+void main() { vP = position; vA = sA; vB = sB; vK = sK; gl_Position = vec4( uv * 2.0 - 1.0 + off * wide, 0.0, 1.0 ); }`,
     fragmentShader: `precision highp float;
 in vec3 vP; flat in vec4 vA; flat in vec4 vB; flat in vec2 vK; out vec4 col;
 vec3 h3( vec3 p ) { p = fract( p * vec3( 0.1031, 0.1030, 0.0973 ) ); p += dot( p, p.yxz + 33.33 ); return fract( ( p.xxy + p.yxx ) * p.zyx ); }
@@ -121,7 +122,7 @@ void main() {
 
   // ---------- one picture for each bloody ape ----------
   const pics = new Map(), spare = [];          // ape -> { rt, mat, todo }
-  const picture = () => new THREE.WebGLRenderTarget(SIZE, SIZE, { format: THREE.RedFormat, type: THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 2 });
+  const picture = (size = SIZE) => new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, type: THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 2 });
   // both brushes used once while the page loads, so their shaders are there when the first drop lands
   function warm() {
     const g = D.renderer, rt = g.getRenderTarget(), p = picture();
@@ -134,7 +135,7 @@ void main() {
     if (e) return e;
     const S = ape.host ? null : D.skins().apes.get(ape);
     if (!S && !ape.host) return null;
-    const rt = spare.pop() ?? picture();
+    const rt = ape.size ? picture(ape.size) : spare.pop() ?? picture();
     e = { rt, mat: S ? S.mesh.material.userData.bloody(rt.texture) : null, todo: [], fresh: true, dry: 0, left: DRY };
     pics.set(ape, e);
     if (S) S.mesh.material = e.mat; else for (const m of ape.mats) m.userData.bloodMap.value = rt.texture;
@@ -147,7 +148,7 @@ void main() {
     if (!e) return;
     pics.delete(ape);
     if (ape.host) for (const m of ape.mats) m.userData.bloodMap.value = CLEAN; else e.mat.dispose();
-    if (spare.length < 4) spare.push(e.rt); else e.rt.dispose();
+    if (spare.length < 4 && !ape.size) spare.push(e.rt); else e.rt.dispose();
     for (let i = runs.length - 1; i >= 0; i--) if (runs[i].ape === ape) runs.splice(i, 1);
   }
   // the first skin of this part met from `from` (resting shape) going back (-z) this far
@@ -159,7 +160,7 @@ void main() {
   // blood at `a` (in the ape's resting shape), r wide, as far as `b`
   function mark(p, a, r, kind = SPLAT, thick = 0.9, b = a) {
     const e = picOf(p.ape);
-    if (!e || e.todo.length > 90) return;
+    if (!e || e.todo.length > (p.ape.dress ? 900 : 90)) return;
     e.left = DRY;
     e.todo.push({ p, a: a.clone(), b: b.clone(), r, kind, thick, seed: Math.random() });
   }
@@ -173,7 +174,12 @@ void main() {
     if (!e) return;
     if (e.todo.length) dry = false;
     let n = 0;
-    while (e.todo.length && n < TRIS - 400) n = stroke(e.todo.shift(), n);
+    while (e.todo.length && n < TRIS - 400) {
+      const m = stroke(e.todo[0], n);
+      if (m >= TRIS && n > 0) break;   // (it doesn't fit any more: whole, next time)
+      n = m; e.todo.shift();
+    }
+    brush.uniforms.wide.value = (e.rt.width > SIZE ? 1 : 1.6) / e.rt.width;
     const g = D.renderer, rt = g.getRenderTarget(), xr = g.xr.enabled, auto = g.autoClear;
     g.xr.enabled = false; g.autoClear = false;
     g.setRenderTarget(e.rt);
@@ -324,7 +330,7 @@ void main() {
     for (const S of hosts.values()) {
       if (!S.shown()) continue;
       const c = S.ball().center, far = c.distanceTo(at);
-      for (let i = Math.round(18 * k * clamp(1.5 - far, 0, 1)); i > 0; i--) {
+      for (let i = Math.round(18 * k * clamp(S.near - far, 0, 1)); i > 0; i--) {
         _t.set(c.x + rnd(-0.3, 0.3), c.y + rnd(-0.25, 0.45), c.z + rnd(-0.3, 0.3)).sub(at).normalize();
         for (let s = 0; s < far + 0.3; s += 0.025) {
           found.p = null; found.d = Infinity;
@@ -346,9 +352,11 @@ void main() {
   // the skin's resting shape, moved the way that bone has moved.
   const hosts = new Map();
   // meshes: skinned, painted with toneMat; mats: their materials; shown() -> are they in play as an ape
-  function addHost(key, meshes, mats, shown) {
+  // o, for a monster (baboon/skin.js): size of the picture, middle: the bone its middle is at, round: m from there to its
+  // furthest, near: m a burst reaches it from, dress: the marks that are on it from the start [{ a, b, r, kind, thick }], and it never dries off
+  function addHost(key, meshes, mats, shown, o = {}) {
     removeHost(key);
-    const H = { host: true, key, mats, shown, parts: [], skinsOf: [], joints: [] }, owner = new Map(), sphere = new THREE.Sphere(new THREE.Vector3(), 1.05), zero = new THREE.Vector3(), v = new THREE.Vector3();
+    const H = { host: true, key, mats, shown, meshes, size: o.size, near: o.near ?? 1.5, dress: o.dress, parts: [], skinsOf: [], joints: [] }, owner = new Map(), sphere = new THREE.Sphere(new THREE.Vector3(), o.round ?? 1.05), middle = Math.max(0, meshes[0].skeleton?.bones.findIndex((b) => b.name === o.middle) ?? 0), zero = new THREE.Vector3(), v = new THREE.Vector3();
     for (const m of meshes) {
       const geometry = m.geometry, P = geometry.attributes.position, n = P.count, best = new Uint8Array(n), boxes = [], own = [];
       gridOf(geometry);
@@ -368,7 +376,8 @@ void main() {
     }
     H.pose = (p) => { const m = p.mesh, M = p.node.matrixWorld; if (p.bone < 0) M.copy(m.matrixWorld); else M.multiplyMatrices(m.skeleton.bones[p.bone].matrixWorld, m.skeleton.boneInverses[p.bone]).multiply(m.bindMatrix); };
     H.of = (geo, t) => { const o = owner.get(geo), ix = geo.index; return o?.own[o.best[ix ? ix.getX(t * 3) : t * 3]] ?? null; };
-    H.ball = () => { const m = meshes[0]; sphere.center.setFromMatrixPosition(m.skeleton ? m.skeleton.bones[0].matrixWorld : m.matrixWorld); return sphere; };
+    H.ball = () => { const m = meshes[0]; sphere.center.setFromMatrixPosition(m.skeleton ? m.skeleton.bones[middle].matrixWorld : m.matrixWorld); return sphere; };
+    H.boneOf = (geo, i) => owner.get(geo).best[i];
     hosts.set(key, H);
     return H;
   }
@@ -376,7 +385,8 @@ void main() {
   function wash() { for (const H of hosts.values()) drop(H); }
   function step(dt) {
     tick++;
-    for (const [ape, e] of pics) if (ape.host) { e.dry += dt; if ((e.left -= dt) < 0 || !ape.shown()) drop(ape); }   // (dead or gone: a clean body comes back)
+    for (const H of hosts.values()) if (H.dress && !D.low() && H.shown() && !pics.has(H)) { const e = picOf(H), p = H.parts[0].p; for (const m of H.dress) e.todo.push({ ...m, p, seed: Math.random() }); }
+    for (const [ape, e] of pics) if (ape.host) { if (ape.dress) e.left = DRY; else e.dry += dt; if ((e.left -= dt) < 0 || !ape.shown()) drop(ape); }   // (dead or gone: a clean body comes back)
     for (let i = runs.length - 1; i >= 0; i--) if ((i + tick) % 2 === 0 && !flow(runs[i], dt * 2)) runs.splice(i, 1);
   }
     return { touch, seek, on, found, skin, mark, run, wound, hurt, step, draw, warm, drop, matOf, hit, shower, addHost, removeHost, wash, hosts, pics, runs, get at() { return _bo; }, get facing() { return _bn; } };

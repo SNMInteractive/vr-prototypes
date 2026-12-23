@@ -15,6 +15,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { MONSTERS } from './monsters.js';
 import { createLimp, loopCurve, WALK, RUN } from './limp.js';
+import { smoother, farOf, skinShader, bloodSkin, bloodPlan, CLEAN, CLOSE } from './skin.js';
 
 export const BABOON_SCALE = 4;                    // model units -> metres: about 1.6 m tall, 2.3x an ape
 export const BABOON_EYE_HEIGHT = 0.273 * BABOON_SCALE;        // m, eyes above the feet when it stands in its rest crouch
@@ -77,6 +78,7 @@ export const loadBaboonKit = (url, envMap = null) => loadMonsterKit(MONSTERS[0],
 async function loadKit(monster, envMap) {
   const { url } = monster, look = { rough: 0.36, metal: 0.05, normal: 1.25, env: 0.75, ...monster.body.look };
   const gltf = await new GLTFLoader().loadAsync(url);
+  const skins = [];
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
     o.frustumCulled = false;   // skinned: its bounds don't follow the bones
@@ -85,8 +87,12 @@ async function loadKit(monster, envMap) {
     o.material.metalness = look.metal;
     if (envMap) { o.material.envMap = envMap; o.material.envMapIntensity = look.env; }
     if (o.material.normalMap) o.material.normalScale.setScalar(look.normal);
-    if (o.isSkinnedMesh) { if (!monster.nr) thickenWrists(o); markHead(o, monster); }
+    if (o.isSkinnedMesh) { if (!monster.nr) thickenWrists(o); markHead(o, monster); skins.push(o); }
   });
+  for (const o of skins) {
+    if (monster.body.smooth) o.geometry = await smoother(o.geometry);
+    bloodPlan(bloodSkin(o, monster.body.scale ?? BABOON_SCALE));   // (kept for when he is first seen)
+  }
   return { scene: gltf.scene, monster };
 }
 
@@ -102,12 +108,13 @@ function markHead(mesh, monster) {
   for (let i = 0; i < w.length; i++) for (let k = 0; k < 4; k++) if (mine.has(si.getComponent(i, k))) w[i] += sw.getComponent(i, k);
   g.setAttribute('aHead', new THREE.BufferAttribute(w, 1));
   const at = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(mesh.skeleton.boneInverses[head]).invert());
-  mesh.material.userData.head = { bone: head, at, near: monster.body.head ?? HEAD_NEAR, id: monster.id };
+  mesh.material.userData.head = { bone: head, at, near: monster.body.head ?? HEAD_NEAR, id: monster.id, fine: monster.body.fine ?? null };
 }
 function ownHead(mat, own) {
-  const { bone, at, near, id } = mat.userData.head;
+  const { bone, at, near, id, fine } = mat.userData.head;
   mat.onBeforeCompile = (s) => {
     s.uniforms.uOwn = own;
+    skinShader(s, mat.userData.bloodMap, fine);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aHead;\nuniform float uOwn;')
       .replace('#include <skinning_vertex>', `#include <skinning_vertex>
 	if ( uOwn > 0.5 && aHead > 0.0 ) {
@@ -199,11 +206,24 @@ export function createBaboon(kit, opts = {}) {
   root.add(body);
   body.add(model);
   root.updateMatrixWorld(true);
-  const nodes = {}, own = { value: 0 };
+  const nodes = {}, own = { value: 0 }, skins = [], picks = [];
   model.traverse((o) => {
     if (o.name) nodes[o.name] = o;
-    if (o.isSkinnedMesh && o.material.userData.head) { const h = o.material.userData.head; o.material = o.material.clone(); o.material.userData = { head: h }; ownHead(o.material, own); }
+    if (o.isSkinnedMesh && o.material.userData.head) { const h = o.material.userData.head; o.material = o.material.clone(); o.material.userData = { head: h, bloodMap: { value: CLEAN } }; ownHead(o.material, own); skins.push(o); }
   });
+  // from close up the smooth one is drawn, from further off the one with a quarter of the triangles (skin.js)
+  const _cam = new THREE.Vector3(), _mid = new THREE.Vector3();
+  for (const o of skins) {
+    const near = o.geometry, far = farOf(near);
+    if (!far) continue;
+    let from = Infinity, close = true;   // (from: the nearest eye or mirror that drew it since last time)
+    o.onBeforeRender = (r, sc, cam) => { from = Math.min(from, _cam.setFromMatrixPosition(cam.matrixWorld).distanceTo(_mid.setFromMatrixPosition(o.skeleton.bones[0].matrixWorld))); };
+    picks.push(() => {
+      if (from < Infinity) close = from < (close ? CLOSE + 0.8 : CLOSE);
+      from = Infinity;
+      o.geometry = close ? near : far;
+    });
+  }
   const B = (n) => nodes[n];
   // rest pose, in the model frame (body local)
   const rest = new Map();
@@ -500,6 +520,7 @@ export function createBaboon(kit, opts = {}) {
   //                   roar: it has spotted you: rears up, claws up and out, in.roar 0..1;
   //                   jump: in.jump {phase 'pre'|'air'|'land', k 0..1} (see JUMP)
   function pose(inp, dt) {
+    for (const pick of picks) pick();
     breathT += dt;
     curMode = inp.mode;
     if (hasPrev && dt > 0) vel.subVectors(root.position, prevPos).divideScalar(dt);
@@ -821,5 +842,5 @@ export function createBaboon(kit, opts = {}) {
     hasPrev = false; pace.set(0, 0, 0); limp?.reset(); tail?.reset();
   }
   function dispose() { root.removeFromParent(); model.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.dispose(); }); }
-  return { root, model, monster: kit.monster, eyeHeight: K.eyeHeight ?? BABOON_EYE_HEIGHT, tail, pose, setFirstPerson, eyeWorld, clawWorld, teleport, dispose, vel, limbs, get surge() { return limp?.surge ?? 1; }, get firstPerson() { return firstPerson; } };
+  return { root, model, skins, bloodSkins: () => skins.map((o) => bloodSkin(o, S)), monster: kit.monster, eyeHeight: K.eyeHeight ?? BABOON_EYE_HEIGHT, tail, pose, setFirstPerson, eyeWorld, clawWorld, teleport, dispose, vel, limbs, get surge() { return limp?.surge ?? 1; }, get firstPerson() { return firstPerson; } };
 }
