@@ -157,9 +157,9 @@ export function createBreaks(D) {
     p.node.add(D.goreDetail(stub));
     D.batches.add(stub);
     j.poke = { mesh: stub, dir, len: far + BREAK.out };
-    D.flesh().addHole(p, hole, n, r * 1.15, (Math.abs(hole.x * 91 + hole.z * 57)) % 1);
     const b = D.bodyOfPiece(p);
     if (!b) return true;
+    D.flesh().addHole(b, p, hole, n, dir, r * 2.1, true, (Math.abs(hole.x * 91 + hole.z * 57)) % 1);   // (torn open from inside, like where a bullet comes out)
     D.flesh().bleeds(b, p, [hole.clone()], n, 0.45, 0.8);
     if (quiet) return true;
     p.node.updateWorldMatrix(true, false);
