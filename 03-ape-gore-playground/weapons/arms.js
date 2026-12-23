@@ -438,8 +438,8 @@ export function createArms(G, W, sound, X) {
   }
   function onMelee(d, from) {   // (a hit from a blade, or a broken bone: gore/duel.js)
     const dir = new THREE.Vector3().fromArray(d.d), at = new THREE.Vector3().fromArray(d.a);
-    bleed(at, dir, d.n);
-    sound('cut', at, 1.1, 1, 2.5);
+    if (KINDS[d.w] === 'fist') G.punchFx(at, dir, Math.min(1, d.n / 24), d.p === 'head');
+    else { bleed(at, dir, d.n); sound('cut', at, 1.1, 1, 2.5); }
     X.takeHit(d.v, from, d.n, d.p, KINDS[d.w], dir, d);
   }
 

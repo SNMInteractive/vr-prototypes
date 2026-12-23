@@ -15,6 +15,7 @@
 // FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
 // nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
+// PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -381,6 +382,111 @@ async function weaponChecks(browser) {
   await A.evaluate(() => { window.__proto.resetDummies(); window.__net.G.NET.onReset(window.__net.G.NET.lookSeed); });   // (the Y button)
   ok(again && await both(() => !X.w.items.size && !X.w.fires.pools.length && [0, 1, 2, 3].every((i) => X.dummy(i).length === 1 && !X.dummy(i)[0].dead && !X.dummy(i)[0].wounds)), 'someone coming in later gets the weapons on the floor; a reset clears weapons, wounds and all');
   for (const q of [A, B]) { leave(q); await q.close(); }
+}
+
+// ---------- fists (gore/punch.js) ----------
+// X.fist(from, to, ms, closed): the right hand to `from`, the grip closed there (or not), then along to `to`
+const FIST_HELP = `X.fist = async (from, to, ms = 90, closed = true) => {
+  const c = window.__xr.controllers.right, body = window.__proto.playerBody;
+  await X.press('right', 'squeeze', 0); await X.hand('right', from, [to[0] - from[0], 0, to[2] - from[2]]); await X.hand('right', from); await X.press('right', 'squeeze', closed ? 1 : 0); await X.frames(6);
+  const p0 = { ...{ x: c.position.x, y: c.position.y, z: c.position.z } }, d = X.V(to).sub(X.V(from)).transformDirection(body.matrixWorld.clone().invert()).multiplyScalar(X.V(to).distanceTo(X.V(from))), t0 = performance.now();
+  for (;;) { const k = Math.min(1, (performance.now() - t0) / ms); c.position.set(p0.x + d.x * k, p0.y + d.y * k, p0.z + d.z * k); await X.frames(1); if (k >= 1) break; }
+  await X.frames(2); await X.press('right', 'squeeze', 0);
+};`;
+async function punchChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the punching checks are skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
+  const until = (p, fn, arg = null, ms = 8000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  if (process.env.PUNCH_ONLY !== 'bonegrin') await punchApes(browser, iwer, until);
+  if (process.env.PUNCH_ONLY !== 'apes') await punchBonegrin(browser, iwer, until);
+}
+async function punchApes(browser, iwer, until) {
+  const [A, B] = [await openClient(browser, 'A', undefined, iwer), await openClient(browser, 'B', undefined, iwer)];
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP); await p.evaluate(FIST_HELP); }
+  const nr = (p) => p.evaluate(() => window.__net.net.myNr), nB = await nr(B);
+  await B.evaluate(() => X.head(2.6, 0, 3.4, [-1, -1]));
+  // a dummy: an open hand and a slow fist do nothing, a fast fist rocks it on both screens
+  const at = (id, part, closed, ms, n = 1) => A.evaluate(async ([id, part, closed, ms, n]) => {
+    const T = window.__proto.bodies.find((b) => b.ape?.id === id && b.pieces.some((p) => p.name === part)), h0 = T.ape.hurt ?? 0, h = X.at(id, part);
+    await X.head(h.x, 0, h.z + 0.75, [0, -1]);
+    const log = [];
+    for (let i = 0; i < n && !T.ape.dead; i++) { const p = X.at(id, part), was = T.ape.hurt ?? 0; await X.fist([p.x + 0.03, p.y, h.z + 0.5], [p.x + 0.03, p.y, p.z + 0.02], ms, closed); log.push(+((T.ape.hurt ?? 0) - was).toFixed(2)); }
+    return { hurt: (T.ape.hurt ?? 0) - h0, rocks: !!T.stand, dead: !!T.ape.dead, log };
+  }, [id, part, closed, ms, n]);
+  const open = await at(1, 'head_R', false, 90), slow = await at(1, 'head_R', true, 700);
+  ok(!open.hurt && !slow.hurt, 'an open hand or a slow fist does not hurt a dummy');
+  const rockB = until(B, () => window.__proto.bodies.find((b) => b.ape?.id === 1)?.stand, null, 15000), hit = await at(1, 'head_R', true, 90);
+  ok(hit.hurt > 0.25 && hit.hurt < 1 && hit.rocks && await rockB, `one punch in the face counts once and rocks the dummy, on both screens (${JSON.stringify(hit)})`);
+  const gone = await at(1, 'head_R', true, 90, 14);
+  ok(gone.dead && await until(B, () => X.dummy(1).every((b) => b.dead)), `enough punches kill it, on both screens (${gone.log.join(', ')})`);
+  // it lies there: a punch knocks it on, and both see it in the same place
+  await sleep(2500);
+  const away = await A.evaluate(async () => {
+    const T = window.__proto.bodies.find((b) => b.ape?.id === 1), h = X.at(1, 'torso_L');
+    await X.head(h.x, 0, h.z + 0.6, [0, -1]); const p = X.at(1, 'torso_L'); let top = 0; const w = setInterval(() => { top = Math.max(top, ...T.rag.links.map((l) => l.v.length())); }, 4);
+    await X.fist([p.x, p.y + 0.35, p.z + 0.2], [p.x, p.y, p.z], 80); clearInterval(w);
+    return { top, y: p.y };
+  });
+  await sleep(3000);
+  const lie = await Promise.all([A, B].map((p) => p.evaluate(() => X.at(1, 'torso_L').toArray())));
+  ok(away.top > 1 && away.top < 10 && Math.hypot(...lie[0].map((v, i) => v - lie[1][i])) < 0.1, `a loose body is knocked away and lies in the same place for both (${away.top.toFixed(1)} m/s)`);
+  // B in the face, until B is dead; a hand held out beside them does not count
+  await A.evaluate(() => X.head(-0.4, 0, 3.6, [1, 0]));
+  await B.evaluate(async () => { await X.head(0.35, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.3, 1.2, 0.4); window.__xr.controllers.right.position.set(0.3, 1.2, 0.4); window.__proto.duel.me.safe = 0; await X.frames(6); });
+  await sleep(700);
+  let n = 0; const hp = [];
+  for (; n < 12 && !(await B.evaluate(() => window.__proto.duel.me.dead)); n++) {
+    await A.evaluate(async (nr) => { const s = X.w.shapesOf(nr).find((x) => x.part === 'head'); if (!s) return; const t = s.a.clone(), e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = t.clone().sub(e).setY(0).normalize(); await X.fist(t.clone().addScaledVector(d, -0.5).toArray(), t.toArray(), 90); }, nB);
+    await sleep(250);
+    hp.push(await B.evaluate(() => Math.round(window.__proto.duel.me.hp)));
+    await B.evaluate(() => { if (!window.__proto.duel.me.dead) return X.head(0.35, 0, 3.6, [-1, 0]); });
+  }
+  const body = await Promise.all([A, B].map((p) => until(p, () => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8), null, 4000)));
+  ok(hp[0] < 95 && hp[0] > 65 && n >= 4 && n < 11 && body.every(Boolean), `punches in the face kill another player, who drops whole (health after each: ${hp.join(', ')})`);
+  ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100, null, 8000), 'and is back a few seconds later');
+  await A.evaluate(() => { window.__proto.resetDummies(); window.__net.G.NET.onReset(window.__net.G.NET.lookSeed); });
+  // the Arena: a match, A punches B
+  for (const p of [A, B]) { await p.evaluate(() => window.__proto.setMap('arena')); await until(p, () => window.__proto.arena && window.__net.net.map === 'arena' && window.__net.net.joined, null, 120000); }
+  const [aA, aB] = [await nr(A), await nr(B)], M = aA < aB ? A : B;
+  await until(M, () => X.d.game.ph === 'vote', null, 20000);
+  await M.evaluate(() => X.d.setPhase('match', 300, { m: 0, votes: {}, bg: -1, fr: null }));
+  await until(A, () => X.d.area === X.d.maps[0]); await until(B, () => X.d.area === X.d.maps[0]);
+  await sleep(3500);
+  const spot = await A.evaluate(() => { const s = X.d.area.spawns[0]; return [s.x, s.y, s.z]; }), in2 = Math.hypot(spot[0], spot[2]), dir = [-spot[0] / in2, -spot[2] / in2];
+  await A.evaluate(([s, d]) => X.head(...s, d), [spot, dir]);
+  await B.evaluate(async ([s, d]) => { window.__xr.controllers.left.position.set(-0.3, 1.2, 0.4); window.__xr.controllers.right.position.set(0.3, 1.2, 0.4); await X.head(s[0] + d[0] * 0.75, s[1], s[2] + d[1] * 0.75, [-d[0], -d[1]]); }, [spot, dir]);
+  await sleep(700);
+  await A.evaluate(async (nr) => { const s = X.d.shapesOf(nr).find((x) => x.part === 'head'); if (!s) return; const t = s.a.clone(), e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = t.clone().sub(e).setY(0).normalize(); await X.fist(t.clone().addScaledVector(d, -0.5).toArray(), t.toArray(), 90); }, aB);
+  await sleep(300);
+  const ahp = await B.evaluate(() => X.d.me.hp);
+  ok(ahp < 95 && ahp > 65, `a punch in an Arena match takes health (${Math.round(ahp)} left)`);
+  for (const q of [A, B]) { leave(q); await q.close(); }
+}
+async function punchBonegrin(browser, iwer, until) {
+  // alone with the computer Bonegrin: a hard punch staggers him, a second right after does not, he comes on
+  const C = await openClient(browser, 'C', '?map=baboon', iwer);
+  await until(C, () => window.__proto.baboon?.ai.m, null, 120000); await enterVR(C); await C.evaluate(FIST_HELP);
+  const bone = await C.evaluate(async () => {
+    const g = window.__proto.baboon, ai = g.ai, out = [];
+    const stand = ai.pos.clone(); ai.state = 'idle'; ai.t = 0;
+    const pin = setInterval(() => { if (ai.state !== 'hurt') { ai.pos.copy(stand); ai.vel.set(0, 0, 0); } }, 2);   // (he waits for the fist)
+    for (let i = 0; i < 2; i++) {
+      const e = () => ai.m.eyeWorld(X.V([0, 0, 0]));
+      let p = e(); const f = X.V([Math.sin(ai.yaw), 0, Math.cos(ai.yaw)]), h = p.clone().addScaledVector(f, 0.85);
+      await X.head(h.x, 0, h.z, [-f.x, -f.z]);
+      if (!i) { ai.state = 'attack'; ai.attack = { side: 'R', t: 0 }; }
+      p = e(); const eye = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = p.clone().sub(eye).setY(0).normalize(), was = ai.pos.clone();
+      ai.state = i ? 'idle' : 'attack'; ai.t = 0; if (!i) ai.attack = { side: 'R', t: -9 };
+      await X.fist(p.clone().addScaledVector(d, -0.55).toArray(), p.clone().addScaledVector(d, 0.05).toArray(), 90);
+      out.push({ state: ai.state, hurtT: +ai.hurtT.toFixed(2), back: +ai.pos.distanceTo(was).toFixed(2), alert: ai.alert });
+    }
+    clearInterval(pin);
+    const t0 = performance.now(); while (['hurt', 'idle', 'look'].includes(ai.state) && performance.now() - t0 < 6000) await X.frames(1);
+    out.push(ai.state, g.dead, stand.toArray());
+    return out;
+  });
+  ok(bone[0].state === 'hurt' && bone[1].state !== 'hurt' && bone[1].hurtT < bone[0].hurtT, `a hard punch makes Bonegrin stagger, not twice in a row, and he comes on (${JSON.stringify(bone)})`);
+  leave(C); await C.close();
 }
 
 // the fruit on its stand in the playground: B eats it, A sees Bonegrin and is torn apart by it, it is killed, it wears off
@@ -803,6 +909,7 @@ async function roomsCheck(p, room) {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
+  if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
   if (process.env.RIPS_ONLY) { await ripChecks(browser); await browser.close(); return; }
