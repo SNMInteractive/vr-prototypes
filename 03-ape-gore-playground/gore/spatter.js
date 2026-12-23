@@ -46,7 +46,7 @@ function gridOf(geo) {
 }
 // the nearest place on this skin (at: in the ape's resting shape) -> how far, less than 0 inside; out: the place, nor: which way it faces
 let near = -1;                 // (which triangle that was)
-function closest(geo, at, out, nor) {
+export function closest(geo, at, out, nor) {
   const g = gridOf(geo), l = g.cells.get(key(Math.floor(at.x / CELL), Math.floor(at.y / CELL), Math.floor(at.z / CELL)));
   if (!l) return Infinity;
   let best = Infinity;
@@ -61,7 +61,7 @@ function closest(geo, at, out, nor) {
   return _d.subVectors(at, out).dot(nor) < 0 ? -best : best;
 }
 
-// D: renderer, skins(), toneMat, blood(), low(), playSound
+// D: renderer, skins(), toneMat, blood(), low(), playSound, clean(player): the blood on them is gone
 export function createSpatter(D) {
   // ---------- the brush ----------
   const geo = new THREE.InstancedBufferGeometry(), dyn = (n) => new THREE.BufferAttribute(new Float32Array(TRIS * 3 * n), n).setUsage(THREE.DynamicDrawUsage);
@@ -142,6 +142,7 @@ void main() {
   }
   const matOf = (ape) => pics.get(ape)?.mat ?? null;
   function drop(ape) {
+    if (ape.host) D.clean(ape);
     const e = pics.get(ape);
     if (!e) return;
     pics.delete(ape);
@@ -220,7 +221,7 @@ void main() {
   // ---------- drops that hit somebody ----------
   let tick = 0;
   const _s = new THREE.Vector3(), _t = new THREE.Vector3(), _w = new THREE.Vector3(), _l = new THREE.Vector3(), _o = new THREE.Vector3(), _n = new THREE.Vector3(), _bo = new THREE.Vector3(), _bn = new THREE.Vector3(), _v = new THREE.Vector3(), _e = new THREE.Vector3();
-  const found = { p: null, d: Infinity };
+  const found = { p: null, d: Infinity };   // (s: that part here, t: the triangle)
   // the skin nearest to a point in the world -> found.p, _bo (where, resting shape), _bn (facing), found.d
   function seek(at, pad = 0.02) {
     found.p = null; found.d = Infinity;
@@ -237,10 +238,12 @@ void main() {
         const x = s.p.kit.box;
         if (_l.x < x.min.x - pad || _l.x > x.max.x + pad || _l.y < x.min.y - pad || _l.y > x.max.y + pad || _l.z < x.min.z - pad || _l.z > x.max.z + pad) continue;
         const d = closest(s.geo, _l.add(s.p.kit.center), _o, _n);
-        if (Math.abs(d) < Math.abs(found.d) && (!S.host || S.of(s.geo, near) === s.p)) { found.d = d; found.p = s.p; found.s = s; _bo.copy(_o); _bn.copy(_n); }
+        if (Math.abs(d) < Math.abs(found.d) && (!S.host || S.of(s.geo, near) === s.p)) { found.d = d; found.p = s.p; found.s = s; found.t = near; _bo.copy(_o); _bn.copy(_n); }
       }
     }
   }
+  // the same on one player only
+  function on(H, at, pad = 0.02) { found.p = null; found.d = Infinity; look(H, H.ball(), at, pad); return found.p; }
   // a drop at `at`, flying v, this thick. armed: it has been out in the air. -> 0 nothing near, 1 in or at a body, 2 it landed
   function touch(at, v, size, armed) {
     if (!seek(at) || found.d > 0.007) return 0;
@@ -376,5 +379,5 @@ void main() {
     for (const [ape, e] of pics) if (ape.host) { e.dry += dt; if ((e.left -= dt) < 0 || !ape.shown()) drop(ape); }   // (dead or gone: a clean body comes back)
     for (let i = runs.length - 1; i >= 0; i--) if ((i + tick) % 2 === 0 && !flow(runs[i], dt * 2)) runs.splice(i, 1);
   }
-    return { touch, seek, found, skin, mark, run, wound, hurt, step, draw, warm, drop, matOf, hit, shower, addHost, removeHost, wash, hosts, pics, runs, get at() { return _bo; }, get facing() { return _bn; } };
+    return { touch, seek, on, found, skin, mark, run, wound, hurt, step, draw, warm, drop, matOf, hit, shower, addHost, removeHost, wash, hosts, pics, runs, get at() { return _bo; }, get facing() { return _bn; } };
 }
