@@ -165,12 +165,12 @@ export function createFlight(G, W, X, sound, A) {
       b.t += dt;
       if (b.t > T) { blasts.splice(i, 1); continue; }
       const k = b.t / T, grow = Math.sqrt(Math.min(1, b.t / 0.16)), out = 1 - smooth(k, 0.35, 1);
-      for (let j = 0; j < 9; j++) {
-        const a = j * 2.4 + b.seed * 6, r = (j ? 0.35 + 0.08 * (j % 4) : 0) * b.r * 0.62 * grow, s = (0.55 + 0.12 * (j % 3)) * b.r * 0.5 * grow * out;
-        X.fire.put(0, b.p.x + Math.cos(a) * r, b.p.y - 0.05 + (j % 3) * 0.16 * b.r * grow * 0.5 + 0.5 * k, b.p.z + Math.sin(a) * r, s, (j * 0.37 + b.seed) % 1, (j * 0.71) % 1, (j * 0.19) % 1);
+      for (let j = 0; j < 11; j++) {   // balls of fire that roll outward and up, the outer ones out first
+        const a = j * 2.4 + b.seed * 6, ring = j ? 0.24 + 0.13 * (j % 3) : 0, r = ring * b.r * (grow * 0.75 + 0.35 * k), s = b.r * (0.5 - 0.35 * ring) * (0.35 + 0.65 * grow) * (1 + 0.35 * k);
+        X.fire.put(5, b.p.x + Math.cos(a) * r, b.p.y + 0.12 * b.r + (j * 7 % 4) * 0.075 * b.r * grow + 0.8 * k * (1 - ring), b.p.z + Math.sin(a) * r, s, (j * 0.37 + b.seed) % 1, clamp(k * (0.9 + ring * 0.8), 0, 1), (j * 0.19 + k * (j % 2 ? 0.2 : -0.2)) % 1);
       }
-      X.fire.put(1, b.p.x, b.p.y + 0.5, b.p.z, b.r * 2.6 * grow * out, b.seed, 0.4);
-      X.fire.put(4, b.p.x, b.p.y + 0.02, b.p.z, b.r * 3 * grow * out, b.seed, 0.2);
+      X.fire.put(6, b.p.x, b.p.y + 0.5, b.p.z, b.r * 1.7 * grow * out, b.seed, 0.4);
+      X.fire.put(4, b.p.x, b.p.y + 0.02, b.p.z, b.r * 2.4 * grow * out, b.seed, 0.2);
       for (let j = 0; j < 5; j++) X.fire.put(2, b.p.x, b.p.y + 0.15, b.p.z, b.r * 0.6, (j * 0.29 + b.seed) % 1, (j * 0.61) % 1, (j * 0.83) % 1);
     }
   }
@@ -192,15 +192,17 @@ export function createFlight(G, W, X, sound, A) {
     const sp = SPEC.flamer;
     mesh.updateWorldMatrix(true, false);
     const o = _o.set(0, 0.068, -sp.muzzle).applyMatrix4(mesh.matrixWorld), d = _w.set(0, 0, -1).transformDirection(mesh.matrixWorld), len = rayWorld(o, d, sp.reach);
-    for (let i = 0; i < 8; i++) {
-      const s = (clock * 1.9 + i / 8 + seed * 0.13) % 1, far = s * sp.reach;
+    const N = 22;
+    for (let i = 0; i < N; i++) {   // balls of fire down the jet, small and hot at the mouth, wide and ragged at the end
+      const s = (clock * 1.7 + i / N + seed * 0.13) % 1, far = Math.pow(s, 1.5) * sp.reach;
       if (far > len) continue;
-      _p.copy(o).addScaledVector(d, far); _p.x += Math.sin(clock * 21 + i * 4) * 0.08 * s; _p.y += 0.22 * s * s - 0.08 * s; _p.z += Math.cos(clock * 19 + i * 5) * 0.08 * s;
-      X.fire.put(0, _p.x, _p.y - 0.04, _p.z, (0.09 + 0.5 * s) * (1 - smooth(s, 0.72, 1) * 0.75), (i * 0.37) % 1, (i * 0.71) % 1, (i * 0.23) % 1);
+      _p.copy(o).addScaledVector(d, far); _p.x += Math.sin(clock * 21 + i * 4) * 0.07 * s; _p.y += 0.24 * s * s - 0.08 * s; _p.z += Math.cos(clock * 19 + i * 5) * 0.07 * s;
+      X.fire.put(5, _p.x, _p.y, _p.z, 0.13 + 0.95 * Math.pow(s, 1.3), (i * 0.37) % 1, clamp(0.12 + s * s * 0.8, 0, 1), (i * 0.23 + clock * 0.4) % 1);
     }
+    X.fire.put(0, o.x, o.y - 0.03, o.z, 0.07, 0.3, 0.6, 0.2);
     _p.copy(o).addScaledVector(d, Math.min(len, sp.reach * 0.45));
-    X.fire.put(1, _p.x, _p.y, _p.z, 1.6, seed % 1, 0.4);
-    if (len < sp.reach) { _p.copy(o).addScaledVector(d, len - 0.04); X.fire.put(0, _p.x, _p.y - 0.1, _p.z, 0.45, 0.3, 0.6, (clock * 0.3) % 1); }
+    X.fire.put(6, _p.x, _p.y, _p.z, 1.5, seed % 1, 0.4);
+    if (len < sp.reach) { _p.copy(o).addScaledVector(d, len - 0.04); X.fire.put(5, _p.x, _p.y, _p.z, 0.7, 0.3, 0.35, (clock * 0.3) % 1); }
     return { o, d, len };
   }
   // yours, every frame the trigger is held

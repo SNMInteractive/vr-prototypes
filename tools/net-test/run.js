@@ -450,6 +450,7 @@ async function moreChecks(browser) {
   ok(await both(() => X.dummy(1).length > 1), `a thrown saw disc goes through a dummy, on both screens (${JSON.stringify(await Promise.all([A, B].map((p) => p.evaluate(() => X.dummy(1).map((b) => [b.parts.length, b.wounds])))))})`);
   await reset();
   }
+  const seesB = (x, z) => until(A, ([n, x, z]) => { const s = X.w.shapesOf(n).find((q) => q.part === 'body'); return s && Math.hypot(s.a.x - x, s.a.z - z) < 0.15; }, [nB, x, z]);   // (B glides to where it was put)
   // guns at dummy 1
   const shootAt = (kind, id, part, back, hold = 0) => A.evaluate(async ([kind, id, part, back, hold]) => {
     await X.take(kind); const t = X.at(id, part);
@@ -472,6 +473,7 @@ async function moreChecks(browser) {
   const alight = await both(() => X.dummy(1).some((b) => b.fire)), fuel = await A.evaluate(() => X.w.hands.R?.ammo);
   ok(alight && fuel < 60 && fuel > 40, `the flamethrower sets a dummy alight, on both screens (${fuel} of 60 fuel left)`);
   await B.evaluate(async () => { await X.head(1.6, 0, 3.6, [-1, 0]); window.__proto.duel.me.safe = 0; });
+  await seesB(1.6, 3.6);
   await A.evaluate(async (n) => { await X.head(-0.4, 0, 3.6, [1, 0]); await X.frames(20); const s = X.w.shapesOf(n).find((x) => x.part === 'body'), t = s.a.clone().lerp(s.b, 0.4).toArray(); await X.aim('right', [t[0] - 1.4, t[1], t[2]], t); await X.press('right', 'trigger', 1); }, nB);
   const jetSeen = await until(B, (n) => ((window.__net.remotes.players.get(n)?.aw ?? 0) & 131072) !== 0, nA, 4000), hot = await until(B, () => window.__proto.duel.me.hp < 85, null, 5000), burns = await until(A, (n) => ((window.__net.remotes.players.get(n)?.aw ?? 0) & 16384) !== 0, nB, 3000);
   await A.evaluate(() => X.press('right', 'trigger', 0));
@@ -486,12 +488,13 @@ async function moreChecks(browser) {
   const same = await Promise.all([A, B].map((p) => p.evaluate(() => X.dummy(1).map((b) => b.parts.slice().sort().join()).sort().join('|'))));
   ok(parts && same[0] === same[1], `a rocket blows a dummy into ${same[0].split('|').length} pieces, the same on both screens`);
   await reset();
-  await throwAt('grenade', 1, 'torso_L', 3.2, 0.5);
+  await throwAt('grenade', 1, 'torso_L', 2.6, 0.5);
   await A.evaluate(() => X.head(6, 0, 9.5, [0, -1]));
   ok(await both(() => ![...X.w.items.values()].some((i) => i.kind === 'grenade') && [0, 1, 2].some((i) => X.dummy(i).some((b) => b.dead)), null, 9000), 'a thrown grenade goes off next to the dummies and kills, on both screens');
   await reset();
   await B.evaluate(async () => { await X.head(4.5, 0, 6, [-1, 0]); await X.frames(4); window.__proto.duel.me.safe = 0; });
   await A.evaluate(() => X.take('rocket'));
+  await seesB(4.5, 6);
   await A.evaluate(async (n) => { await X.head(-0.5, 0, 6, [1, 0]); await X.frames(20); const s = X.w.shapesOf(n).find((x) => x.part === 'body'), t = s.a.clone().lerp(s.b, 0.4).toArray(); await X.aim('right', [t[0] - 4.5, t[1], t[2]], t); await X.shoot(); }, nB);
   ok(await until(B, () => window.__proto.duel.me.dead, null, 6000) && await until(A, () => window.__proto.bodies.some((b) => b.ape?.id >= 700000)) && !await A.evaluate(() => window.__proto.duel.me.dead), 'a rocket kills B, not A who stands well away');
   }
