@@ -48,7 +48,8 @@ export function createWounds(D) {
   function stabbed(T, tp, hole, n, strength, axis) {
     const ape = T.ape, k = 0.7 + 0.7 * strength;
     ape.hurt = (ape.hurt ?? 0) + k * (HURT.part[tp.kind] ?? 0.5);
-    if (axis && T.pinned && !ape.dead) startRock(T, axis, strength);
+    if (axis && (T.pinned || T.drive) && !ape.dead) startRock(T, axis, strength);
+    D.react.hit(T, tp, hole, n, { pain: k * (HURT.part[tp.kind] ?? 0.5), k, axis });
     const S = spots ?? findSpots(), y = hole.y + tp.kit.center.y, z = hole.z + tp.kit.center.z;
     if (tp.kind === 'torso' && !ape.gutsOut && y > S.guts.min.y - 0.02 && y < S.guts.max.y + 0.035 && z > S.guts.min.z - 0.02) {
       ape.belly = (ape.belly ?? 0) + 0.8 + 0.7 * strength;
@@ -90,7 +91,7 @@ export function createWounds(D) {
     const ape = T.ape;
     if (ape.dead) return;
     ape.dead = true; ape.deadAt = D.now(); ape.fade = null;
-    T.stand = null;
+    T.stand = null; T.drive = null;
     if (T.pinned) { D.ragFromNodes(T); T.pinned = false; }
     T.sleeping = false;
     T.spasm = 1.7;
@@ -106,6 +107,7 @@ export function createWounds(D) {
   // ---------- a dummy on its spot rocks back from a stab ----------
   // Its chest leans away about the ground under it and swings back; the arms and head follow as a ragdoll.
   function startRock(T, axis, strength) {
+    if (T.drive) { D.react.flinch(T, axis, strength); return; }
     const L = T.rag.linkByPiece.get(T.pieces.find((p) => p.kind === 'torso'));
     if (!L) return;
     if (!T.stand) { D.ragFromNodes(T); T.stand = { L, x: L.x.clone(), q: L.q.clone(), ax: new THREE.Vector3(1, 0, 0), a: 0, v: 0, t: 0 }; }

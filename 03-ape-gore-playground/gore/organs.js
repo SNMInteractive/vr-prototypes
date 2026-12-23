@@ -244,7 +244,7 @@ export function createOrgans(D) {
       if (quiet) for (const q of T.pieces) if (q !== p && q.eye && q.side === p.side) { q.eye.removeFromParent(); q.eye = null; q.kit.eyeGeo = null; }   // (late: the other half of one that is cut by now)
       socket(p, T, quiet);
       T.ape.hurt = (T.ape.hurt ?? 0) + 1.2;
-      if (!T.ape.dead && !quiet) { if (T.pinned) D.startRock(T, _v.copy(e.n).negate().transformDirection(p.node.matrixWorld), 0.7); T.spasm = Math.max(T.spasm ?? 0, 1.1); }
+      if (!T.ape.dead && !quiet) { if (T.pinned || T.drive) D.startRock(T, _v.copy(e.n).negate().transformDirection(p.node.matrixWorld), 0.7); T.spasm = Math.max(T.spasm ?? 0, 1.1); }
     } else {
       p.midFace.organs = p.midFace.organs.filter((m) => !meshes.includes(m));
       if (!p.peel) D.tunnels.redo(p);

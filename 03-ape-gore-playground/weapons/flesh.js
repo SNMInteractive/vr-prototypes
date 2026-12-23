@@ -414,7 +414,7 @@ export function createFlesh(D) {
     wound(T, [note(3, tp, hole, n, u.normalize(), 0.052, 0.006)], axis, k);
     D.wounds.stabbed(T, tp, hole, n, 0.5 + 0.5 * k, axis);
     D.pulse(H.h, 0.8 + 0.2 * k, 90 + 60 * k);
-    const L = T.pinned ? null : T.rag?.linkByPiece.get(tp);
+    const L = T.pinned || T.drive ? null : T.rag?.linkByPiece.get(tp);
     if (L) { T.sleeping = false; L.v.addScaledVector(axis, Math.min(2, 0.4 * speed)); }
     F.in = { tp, hole, n, s: 0, out: false, last: null, pin: { L: null, r: new THREE.Vector3(), at: new THREE.Vector3(), vel: new THREE.Vector3(), fmax: CUT.pull } };
   }
@@ -486,8 +486,9 @@ export function createFlesh(D) {
     S.t ??= 0;
     const hole = S.tp.node.localToWorld(_at.copy(S.hole)), depth = _v.subVectors(b, hole).dot(_ax), side = _v.addScaledVector(_ax, -depth).length();
     // off its feet: the blade is through it and moves away sideways. Anything lying about comes along at once
-    if (T.pinned && depth > CUT.carry && side > CUT.lift && T.rag) { D.ragFromNodes(T); T.pinned = false; T.stand = null; T.sleeping = false; }
-    const mine = T.rag && !T.pinned && !T.netHeld && !(T.primary && T.primary.ragLink === T.rag.linkByPiece.get(S.tp)) && (!T.spit || T.spit === S.carry?.spit);
+    if (T.drive) T.bladeAt = D.react.now;   // (it can't walk off with that in it)
+    if ((T.pinned || T.drive) && depth > CUT.carry && side > CUT.lift && T.rag) { D.ragFromNodes(T); T.pinned = false; T.stand = null; T.drive = null; T.sleeping = false; }
+    const mine = T.rag && !T.pinned && !T.drive && !T.netHeld && !(T.primary && T.primary.ragLink === T.rag.linkByPiece.get(S.tp)) && (!T.spit || T.spit === S.carry?.spit);
     const going = S.t < CUT.entry && !S.carry;   // (the push that brought it in goes on: the body's own weight holds it against the point)
     S.t += S.carry ? 0 : dt;
     if (going && T.rag && !T.pinned) for (const K of T.rag.links) { const w = K.v.dot(_ax); if (w > 0) K.v.addScaledVector(_ax, -w * (1 - Math.exp(-dt * 90))); }
@@ -506,7 +507,7 @@ export function createFlesh(D) {
     _p.copy(b).addScaledVector(_ax, -S.s);
     if (S.last) S.pin.vel.subVectors(_p, S.last).divideScalar(Math.max(dt, 1e-3)); else S.pin.vel.set(0, 0, 0);
     S.last = (S.last ?? new THREE.Vector3()).copy(_p);
-    if (T.pinned || T.netHeld) return;
+    if (T.pinned || T.drive || T.netHeld) return;
     const L = T.rag?.linkByPiece.get(S.tp), pc = L?.parts.find((q) => q.piece === S.tp);
     if (!pc) { F.in = null; return; }
     S.pin.L = L; S.pin.r.copy(S.hole).add(pc.off); S.pin.at.copy(_p);
@@ -704,7 +705,7 @@ export function createFlesh(D) {
   const mine = (by) => by === (D.NET.roster?.()?.me ?? 0);
   function suffer(b, t, by, dt, dead) {
     if (b.ape.dead) return;
-    if (b.pinned && Math.random() < dt * 3.5) { _v.set(rnd(-1, 1), 0, rnd(-1, 1)).normalize(); D.wounds.startRock(b, _v, rnd(0, 0.5)); }
+    if ((b.pinned || b.drive) && Math.random() < dt * 3.5) { _v.set(rnd(-1, 1), 0, rnd(-1, 1)).normalize(); D.wounds.startRock(b, _v, rnd(0, 0.5)); }
     b.spasm = Math.max(b.spasm ?? 0, 0.5);
     if (t < dead || (!mine(by) && t < dead + 1.5)) return;
     D.wounds.kill(b);

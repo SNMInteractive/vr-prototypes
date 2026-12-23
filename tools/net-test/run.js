@@ -15,6 +15,7 @@
 // FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
 // nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
 // WALL_ONLY=1: pushing off walls and running along them.
+// REACT_ONLY=1: only how living dummies react: a hand on the wound, the limp, the crawl, who moves them online.
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
@@ -315,7 +316,7 @@ const WEAPON_HELP = `Object.assign(X, (() => {
   const at = (id, part) => P.bodies.filter((b) => b.ape?.id === id).flatMap((b) => b.pieces).find((q) => q.name === part).node.getWorldPosition(V([0, 0, 0]));
   const shoot = async (side = 'right') => { await X.press(side, 'trigger', 1); await X.press(side, 'trigger', 0); };
   const aim = async (side, from, to) => { const d = V(to).sub(V(from)); for (let i = 0; i < 2; i++) { set(side, point(side, d.toArray())); await X.frames(2); } const H = hold(side); H.mesh.updateWorldMatrix(true, false); await X.hand(side, V(from).add(H.h.grip.getWorldPosition(V([0, 0, 0]))).sub(V([0, 0.068, 0]).applyMatrix4(H.mesh.matrixWorld)).toArray()); };
-  return { turn, point, sweep, take, at, shoot, aim, get w() { return P.armory.debug; }, dummy: (id) => P.bodies.filter((b) => b.ape?.id === id).map((b) => ({ parts: b.pieces.map((q) => q.name), dead: !!b.ape.dead, stands: !!b.pinned, wounds: b.pieces.reduce((n, q) => n + (q.shapes?.length ?? 0), 0), black: Math.max(...b.pieces.map((q) => q.charred ?? 0)), fire: b.pieces.some((q) => q.fire?.left > 0) })) };
+  return { turn, point, sweep, take, at, shoot, aim, get w() { return P.armory.debug; }, dummy: (id) => P.bodies.filter((b) => b.ape?.id === id).map((b) => ({ parts: b.pieces.map((q) => q.name), dead: !!b.ape.dead, stands: !!(b.pinned || b.drive),   /* (drive: on its own hands, gore/react.js) */ wounds: b.pieces.reduce((n, q) => n + (q.shapes?.length ?? 0), 0), black: Math.max(...b.pieces.map((q) => q.charred ?? 0)), fire: b.pieces.some((q) => q.fire?.left > 0) })) };
 })()); Object.defineProperty(X, 'w', { get: () => window.__proto.armory.debug });`;
 async function weaponChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the checks of the playground\'s weapons are skipped)'); return; }
@@ -413,11 +414,11 @@ async function punchApes(browser, iwer, until) {
     await X.head(h.x, 0, h.z + 0.75, [0, -1]);
     const log = [];
     for (let i = 0; i < n && !T.ape.dead; i++) { const p = X.at(id, part), was = T.ape.hurt ?? 0; await X.fist([p.x + 0.03, p.y, h.z + 0.5], [p.x + 0.03, p.y, p.z + 0.02], ms, closed); log.push(+((T.ape.hurt ?? 0) - was).toFixed(2)); }
-    return { hurt: (T.ape.hurt ?? 0) - h0, rocks: !!T.stand, dead: !!T.ape.dead, log };
+    return { hurt: (T.ape.hurt ?? 0) - h0, rocks: !!(T.stand || T.drive), dead: !!T.ape.dead, log };
   }, [id, part, closed, ms, n]);
   const open = await at(1, 'head_R', false, 90), slow = await at(1, 'head_R', true, 700);
   ok(!open.hurt && !slow.hurt, 'an open hand or a slow fist does not hurt a dummy');
-  const rockB = until(B, () => window.__proto.bodies.find((b) => b.ape?.id === 1)?.stand, null, 15000), hit = await at(1, 'head_R', true, 90);
+  const rockB = until(B, () => ['stand', 'drive', 'netHeld'].some((k) => window.__proto.bodies.find((b) => b.ape?.id === 1)?.[k]), null, 15000), hit = await at(1, 'head_R', true, 90);
   ok(hit.hurt > 0.25 && hit.hurt < 1 && hit.rocks && await rockB, `one punch in the face counts once and rocks the dummy, on both screens (${JSON.stringify(hit)})`);
   const gone = await at(1, 'head_R', true, 90, 14);
   ok(gone.dead && await until(B, () => X.dummy(1).every((b) => b.dead)), `enough punches kill it, on both screens (${gone.log.join(', ')})`);
@@ -498,6 +499,52 @@ async function limpChecks(browser) {
   ok(got.walk.speed > 0.5 && got.walk.headMax - got.walk.headMin > 0.2 && got.walk.headMin > 0.4 && got.walk.miss < 0.06 && !got.walk.bad, `Bonegrin limps about: it gets somewhere, its body heaves, its head stays off the ground, its hands stay where they are planted (${JSON.stringify(got.walk)})`);
   ok(got.chase.speed > 3.3 && got.chase.speed < 3.9 && got.chase.headMin > 0.4 && got.chase.miss < 0.12 && got.chase.jump < 0.35 && !got.chase.bad, `its chase lurches but is as fast on average as the smooth one was (3.6 m/s round this circle), and nothing jumps (${JSON.stringify(got.chase)})`);
   leave(C); await C.close();
+}
+
+// ---------- living dummies react to hits (gore/react.js) ----------
+async function reactChecks(A, B) {
+  const until = (p, f, arg, ms = 60000) => p.waitForFunction(f, arg, { timeout: ms }).then(() => true, () => false);
+  for (const p of [A, B]) await p.evaluate(() => {
+    const P = window.__proto, V = P.G.camera.position.constructor;
+    window.R = {
+      body: (id) => P.bodies.find((b) => b.ape?.id === id && b.pieces.some((p) => p.kind === 'torso')),
+      // a stab from the front at (x, y) of the dummy
+      stab: (id, x, y, k) => { const b = R.body(id), tp = b.pieces.find((p) => p.name === (Math.abs(x) > 0.25 ? 'upperarm_' : 'torso_') + (x > 0 ? 'L' : 'R')); b.obj.updateMatrixWorld(true); const o = tp.node.localToWorld(new V(x, y, 0.5).sub(tp.kit.center)), d = new V(0, 0, -1).transformDirection(tp.node.matrixWorld), h = P.flesh.ray(o, d, 1, 0); if (h?.T !== b) return false; P.wounds.stabbed(b, h.tp, h.hole, h.n, k, d); return true; },
+      at: (id) => R.body(id).obj.position.toArray(),
+      palm: (id) => { const b = R.body(id), w = b.ape.re.spots.at(-1), at = w.tp.node.localToWorld(w.hole.clone()); return Math.min(...['L', 'R'].filter((s) => s !== w.tp.side || w.tp.kind === 'torso').map((s) => { const p = b.pieces.find((q) => q.name === 'hand_' + s); return p ? p.node.getWorldPosition(new V()).distanceTo(at) : 9; })); },
+    };
+  });
+  const far = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]), at = (p, id) => p.evaluate((i) => R.at(i), id);
+  const s0 = await at(A, 0), s1 = await at(A, 1), s2 = await at(A, 2);
+  ok(await A.evaluate(() => R.stab(0, 0.05, 0.3, 0.1)), 'A stabs a dummy in the chest');
+  ok(await until(A, () => R.body(0).drive && R.palm(0) < 0.14), 'its hand goes to the wound');
+  ok(await until(B, () => R.body(0).ape.re && R.palm(0) < 0.16), 'and on B\'s screen too');
+  ok(await until(A, () => R.body(0).ape.re.left < 1.2 && !R.body(0).ape.re.down), 'it limps away');
+  const w0 = await at(A, 0);
+  ok(far(w0, s0) > 0.8, `it got ${far(w0, s0).toFixed(2)} m away`);
+  await sleep(700);
+  const [pA, pB] = await Promise.all([at(A, 0), at(B, 0)]);
+  ok(far(pA, pB) < 0.35, `B sees it in the same place (${far(pA, pB).toFixed(2)} m apart)`);
+  // B hurts the one that A's screen moves: it goes down there, and everyone sees that
+  await B.evaluate(() => { R.stab(0, -0.1, 0.42, 1); });
+  ok(await until(A, () => R.body(0).ape.re.down && R.body(0).drive?.pitch > 0.9), 'hurt again, by B this time, it goes down on its belly');
+  const c0 = await at(A, 0);
+  ok(await until(A, (p) => { const q = R.at(0); return Math.hypot(q[0] - p[0], q[2] - p[2]) > 0.5; }, c0), 'and drags itself on');
+  // both at the same moment
+  await Promise.all([A, B].map((p) => p.evaluate(() => { R.stab(1, 0.05, 0.3, 0.2); })));
+  await sleep(1500);
+  const who = await Promise.all([A, B].map((p) => p.evaluate(() => !!R.body(1).drive)));
+  ok(who[0] !== who[1], `hurt by both at once, one of them moves it (${who})`);
+  // an arm torn off
+  await A.evaluate(() => { const P = window.__proto, b = R.body(2), n = (k) => b.pieces.find((p) => p.name === k); P.ripApe(b, null, null, n('upperarm_L'), n('torso_L')); });
+  ok(await until(A, () => R.body(2).drive && R.body(2).ape.re.down), 'an arm torn off: it falls and then crawls');
+  ok(await until(A, (p) => { const q = R.at(2); return Math.hypot(q[0] - p[0], q[2] - p[2]) > 0.6; }, s2, 90000), 'on the arm it has left');
+  // whoever moved them leaves: the other one takes over
+  leave(A); await A.close();
+  ok(await until(B, () => R.body(0).drive || R.body(0).ape.dead), 'A leaves the room: B moves what A moved');
+  await B.evaluate(() => { for (const i of [0, 2]) { const r = R.body(i)?.ape.re; if (r) { r.bled = 33; r.open = true; r.down = true; } } });
+  ok(await until(B, () => [0, 2].some((i) => R.body(i).ape.dead)), 'with open wounds it bleeds out in the end');
+  leave(B); await B.close();
 }
 
 async function punchBonegrin(browser, iwer, until) {
@@ -1031,6 +1078,7 @@ async function roomsCheck(p, room) {
   console.log('A', await st(A), 'B', await st(B));
   ok((await st(A)).players === 2 && (await st(B)).players === 2, 'both in the public room');
   if (process.env.GORE_ONLY) { await goreChecks(A, B); await browser.close(); return; }
+  if (process.env.REACT_ONLY) { await reactChecks(A, B); await browser.close(); return; }
   if (process.env.CUTS_ONLY) { await cutChecks(A, B); await browser.close(); return; }
   if (process.env.SMOOTH_ONLY) { await smoothness(A, B); await browser.close(); return; }
   ok(await A.evaluate(() => window.__proto.bodies[0].ape.look) !== undefined, 'dummies are apes');
