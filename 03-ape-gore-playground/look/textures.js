@@ -102,7 +102,7 @@ const grainLines = (c, h, n, r, y0, y1, dark, light, count) => { for (let i = 0;
 
 // ---------- the pictures (made on first use, then shared by the maps) ----------
 const made = new Map();
-const once = (name, f) => () => { if (!made.has(name)) made.set(name, f()); return made.get(name); };
+const once = (name, f) => () => { if (!made.has(name)) { const t = f(); made.set(name, t); if (t.map) t.map.name = name; } return made.get(name); };   // (the name: marks.js knows wood from steel by it)
 const crateTex = (label) => once(`crate${label}`, () => relief(512, (c, h, n) => {
     const hh = n / 5;
     for (let i = 0; i < 5; i++) {

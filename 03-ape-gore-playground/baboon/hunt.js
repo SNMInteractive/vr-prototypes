@@ -314,7 +314,7 @@ export function createHunt(G, kit, X) {
     arm.bleed = 9;
     piece(arm, `upperarm_${S}`).node.getWorldPosition(_v);
     G.emitBlood(_v, _v2.set(0, 1, 0), 30, 2.6, 1);
-    G.playSound('rip', _v, 1, 1.1);
+    G.playSound('limboff', _v, 1, 1);
     if (h) { h.piece = hp; G.attachHand(arm, h); }
     return arm;
   }
@@ -427,7 +427,7 @@ export function createHunt(G, kit, X) {
       const d = hL.pos.distanceTo(hR.pos);
       if (H.pull0 == null) H.pull0 = d;
       const pull = d - H.pull0;
-      if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); G.pulse(hL, 0.15 + 0.5 * k, 20); G.pulse(hR, 0.15 + 0.5 * k, 20); }
+      if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); G.feel.rub(hL, 'skin', 0.2 + 0.7 * k); G.feel.rub(hR, 'skin', 0.2 + 0.7 * k); }
       if (pull > TEAR_PULL) tear(nr, H, hL, hR);
     }
   }
@@ -450,7 +450,7 @@ export function createHunt(G, kit, X) {
       markLost(nr, S);
       spawnArm(id, coatOf(nr), S, _rh, yaw, h.pos, h);
       G.NET.sendGame?.({ k: 'limb', v: nr, side: S, hs, id, x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw), at: [r2(h.pos.x), r2(h.pos.y), r2(h.pos.z)] });
-      G.pulse(h, 1, 150);
+      G.feel.play(h, 'limboff');
       say(`YOU TORE ${label(nr)}'S ARM OFF`, '', 2.5, '#ff8060');
       return;
     }
@@ -466,7 +466,7 @@ export function createHunt(G, kit, X) {
       hL.piece = pl; G.attachHand(bl, hL);
       hR.piece = pr; G.attachHand(br, hR);
     } else if (part && kind === 'body') G.holdHalves(part, hL, hR);   // still whole: go on pulling and it tears down the middle
-    G.pulse(hL, 1, 200); G.pulse(hR, 1, 200);
+    G.feel.play(hL, 'halved'); G.feel.play(hR, 'halved');
     clearLost(nr);
     G.NET.sendGame?.({ k: 'kill', v: nr, id, tear: kind === 'body' ? 'cloth' : kind, x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw) });
     X.onKilled(nr, myNr());
@@ -499,7 +499,7 @@ export function createHunt(G, kit, X) {
     _mA.sub(H.mrel0);
     _mH.copy(H.mrel0).normalize();
     const along = _mA.dot(_mH), pull = Math.max(0, along) + _mA.addScaledVector(_mH, -along).length();
-    if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); for (const o of G.hands) G.pulse(o, 0.15 + 0.5 * k, 20); }
+    if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); for (const o of G.hands) G.feel.rub(o, 'skin', 0.2 + 0.7 * k); }
     if (pull > TEAR_PULL) biteOff(nr, H, h);
   }
   // a dummy's head the same way: hold its body, put your face on its head, pull your head back
@@ -527,7 +527,7 @@ export function createHunt(G, kit, X) {
     _mA.subVectors(_mB, h.pos).sub(rel);
     _mH.copy(rel).normalize();
     const along = _mA.dot(_mH), pull = Math.max(0, along) + _mA.addScaledVector(_mH, -along).length();
-    if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); for (const o of G.hands) G.pulse(o, 0.15 + 0.5 * k, 20); }
+    if (pull > 0.04) { const k = Math.min(1, pull / TEAR_PULL); for (const o of G.hands) G.feel.rub(o, 'skin', 0.2 + 0.7 * k); }
     if (pull < TEAR_PULL) return;
     chew = null;
     const pA = piece(b, 'head_L'), pB = b.pieces.find((q) => q.kind === 'torso'), on = G.hands.filter((o) => o.held === b).map((o) => [o, o.piece]);
