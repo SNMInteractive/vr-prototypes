@@ -112,10 +112,11 @@ export function createGuts(D) {
     }
     // they lie on each other
     for (let a = 0; a < S.ropes.length; a++) for (let b = a; b < S.ropes.length; b++) {
-      const A = S.ropes[a], B = S.ropes[b], dd = (A.r + B.r) * 0.94;
+      const A = S.ropes[a], B = S.ropes[b], dd = (A.r + B.r) * 0.94, far = B.len * out / (N - 1) * 1.6 + 0.004;   // far: more than two points next to each other are apart
       for (let i = 1; i < N - 1; i++) for (let j = a === b ? i + 4 : 1; j < N - 1; j++) {
         const x = A.p[i], y = B.p[j], dx = y.x - x.x, dy = y.y - x.y, dz = y.z - x.z, l2 = dx * dx + dy * dy + dz * dz;
-        if (l2 >= dd * dd || l2 < 1e-10) continue;
+        if (l2 >= dd * dd) { const skip = (Math.sqrt(l2) - dd) / far; if (skip > 1) j += Math.min(8, skip | 0); continue; }   // (the next points of that rope can't be near either)
+        if (l2 < 1e-10) continue;
         const l = Math.sqrt(l2), k = (dd - l) / l * 0.35;
         x.x -= dx * k; x.y -= dy * k; x.z -= dz * k; y.x += dx * k; y.y += dy * k; y.z += dz * k;
       }
