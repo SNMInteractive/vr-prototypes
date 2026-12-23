@@ -705,7 +705,7 @@ export async function createBaboonGame(G) {
       if (ai.breathT <= 0) { ai.breathT = 2.2; aiVoice('breath', 1.5, 0.7); }
       if (!ai.arrived) {
         aiMove(map.nav.toward(ai.pos, ai.seen.x, ai.seen.z, dt, _v2), AI.searchSpeed, dt);
-        if (Math.hypot(ai.seen.x - ai.pos.x, ai.seen.z - ai.pos.z) < 1.2 || ai.t > 8) { ai.arrived = true; ai.t = 0; }
+        if (Math.hypot(ai.seen.x - ai.pos.x, ai.seen.z - ai.pos.z) < 1.2 || ai.t > 18) { ai.arrived = true; ai.t = 0; }
       } else aiMove(_v2.set(0, 0, 0), 0, dt);
       if (inSafe) aiGiveUp();
       else if (ai.alert >= 1 && sensed) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; aiVoice('spot', 1.3, 1, 4); ai.roarT = 7; }
@@ -727,7 +727,7 @@ export async function createBaboonGame(G) {
         _v2.set(-dx, 0, -dz).setLength(Math.min(0.6, dist * 0.5)).add(_me);
         if (Math.abs(map.groundAt(_v2.x, _v2.z, gMe + 0.1) - gMe) > 0.05) _v2.copy(_me);
         if (startJump(_v2.setY(gMe))) return;
-      } else if (ai.stuck > 0.8) {
+      } else if (ai.stuck > 0.8 && !map.nav.reaches(tx, tz, 1.5)) {   // (where it can walk to you it goes round, through the door)
         _v2.set(gx, 0, gz).setLength(1.3).add(ai.pos);
         const g = map.groundAt(_v2.x, _v2.z, ai.pos.y + 4.6);
         if (g > ai.pos.y + 0.6 && startJump(_v2.setY(g))) return;
