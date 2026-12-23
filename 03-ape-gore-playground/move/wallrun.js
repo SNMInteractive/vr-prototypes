@@ -5,8 +5,10 @@
 //  - a hand that meets a wall while you fly along it slides with you for a moment instead of sticking: you
 //    keep the speed you had, and the swing of your arm comes on top of it
 //  - every slap gives a little lift, and while you run you fall slowly
-//  - you stay by the wall instead of being pushed off it, and an inside corner takes you round it
-//  - hold the wall longer than a slap and you hang on it as always; push off it hard and you jump away
+//  - an inside corner takes you round it
+//  - hold the wall longer than a slap and you hang on it as always; push off it and you jump away
+// Nothing here ever moves you towards the wall or takes away from a push off it: only your hands and the way
+// you jumped decide how near you stay (Shady, Dec 23: "remove the feature where your body is attracted to the wall").
 // A hand on a wall while you stand, climb or go straight at it works exactly as before.
 import * as THREE from 'three';
 
@@ -21,7 +23,8 @@ export const WALLRUN = {
   LIFT: 0.6,        // m/s up at the end of a slap
   FLOAT: 0.33,      // of gravity between two slaps
   COAST: 0.6,       // s between two slaps before the run is over
-  NEAR: 0.5, REACH: 1.15,   // m from the wall: pulled in beyond the first, over beyond the second
+  REACH: 1.15,      // m from the wall: over beyond that
+  OFF: 1.2,         // m/s away from the wall: that's a jump off it, and the run is over
   CORNER: 0.88,     // of the speed kept round an inside corner
 };
 
@@ -122,13 +125,11 @@ export function createWallRun({ colliders, onSlap }) {
     if (run.last === h) run.last = hands.find((o) => o !== h && o.anchor && o.run !== undefined) ?? h;
   }
 
-  // let go: v is the launch. Kept along the wall, with a little lift, unless you pushed off hard
+  // let go: v is the launch. A little lift, unless you pushed off; how fast you leave the wall stays as it is
   function release(v) {
     if (run.left <= 0) return;
     const out = v.dot(run.n), along = v.dot(run.dir);
-    if (along < W.KEEP) { run.left = 0; return; }
-    if (out > 2.4 && out > along * 0.6) { run.left = 0; return; }
-    v.addScaledVector(run.n, -out - (out > 0 ? 0.15 : 0));
+    if (along < W.KEEP || out > W.OFF) { run.left = 0; return; }
     if (!run.pushed) {   // no swing in it: it drags, and you sink
       run.speed *= 0.8;
       if (along > run.speed) v.addScaledVector(run.dir, run.speed - along);
@@ -145,10 +146,8 @@ export function createWallRun({ colliders, onSlap }) {
     if (run.left <= 0) return 1;
     now += dt;
     run.left -= dt;
-    const along = v.dot(run.dir), d = gap(p);
-    if (run.left <= 0 || d > W.REACH * size) { run.left = 0; return 1; }
-    if (along < W.KEEP) return 1;    // (ran into something: a corner's next slap can still pick it up)
-    if (d > W.NEAR * size) { const out = v.dot(run.n), want = -Math.min(1.5, (d - W.NEAR * size) * 5); if (out > want) v.addScaledVector(run.n, (want - out) * Math.min(1, dt * 12)); }
+    if (run.left <= 0 || gap(p) > W.REACH * size) { run.left = 0; return 1; }
+    if (v.dot(run.dir) < W.KEEP) return 1;    // (ran into something: a corner's next slap can still pick it up)
     if (!run.pushed && run.slaps) return 1;
     return v.y > 0.2 ? 0.6 : W.FLOAT;   // (rising: a bit more of it, so slaps don't add up to flying)
   }

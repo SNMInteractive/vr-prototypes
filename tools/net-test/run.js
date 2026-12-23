@@ -14,6 +14,7 @@
 // organs, the heart, guts, deadly stabs, stabbed players). CUTS_ONLY=1: cuts through any part, eyes, a shotgun's blast.
 // FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
 // nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
+// WALL_ONLY=1: pushing off walls and running along them.
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). FRUIT_ONLY=1: only the fruit there (IWER too).
@@ -897,6 +898,54 @@ async function lobbyChecks(browser) {
 }
 
 // two map changes while the first room is still answering: you end up in the second map's room
+// walls never hold you: a push off one while you fly along it leaves you at the speed you pushed with, whatever
+// the wall run (move/wallrun.js) does; and a run still works with nothing but your hands
+async function wallChecks(browser) {
+  const A = await openClient(browser, 'A');
+  const r = await A.evaluate(() => {
+    const P = window.__proto, hs = P.hands, rig = P.rig, dt = 1 / 72, WALL = 11.7;   // (the playground's side wall, looking along -z)
+    const start = (gap, y, z, v) => {
+      P.G.camera.position.set(0, 0.8, 0); rig.quaternion.identity(); P.wallRun.stop();
+      for (const [i, h] of hs.entries()) {
+        h.source = { handedness: i ? 'right' : 'left', gamepad: { buttons: [{ value: 0 }, { value: 0 }], axes: [0, 0, 0, 0] } };
+        rig.add(h.grip); h.grip.matrixAutoUpdate = true; h.grip.position.set(-0.3, 0.6, -0.2); h.anchor = null; h.lastW = null; h.run = undefined;
+      }
+      rig.position.set(WALL - gap, y, z); P.velocity.set(...v);
+    };
+    const out = { push: [], run: null };
+    for (const push of [0, 0.5, 1, 2, 3]) {   // 0.14 s on the wall: the arm swings back at 3 m/s and pushes off at push m/s
+      start(0.6, 1.2, 8, [0.5, 1.5, -4]);
+      let x0 = 0, slaps = 0; const v = [];
+      for (let k = 0; k < 50; k++) {
+        const g = WALL - rig.position.x, p = hs[1].grip.position;
+        if (k < 8) p.set(g - 0.25 + k * 0.02, 0.62, -0.3);
+        else if (k < 18) { x0 ||= g - 0.05; p.set(x0 + push * (k - 7) * dt, 0.62, -0.3 + (k - 8) * 3 * dt); } else p.set(0.2, 0.62, 0.1);
+        const a = rig.position.x; P.stepLocomotion(dt); slaps = Math.max(slaps, P.wallRun.run.left > 0 ? 1 : 0);
+        if (k >= 21) v.push((a - rig.position.x) / dt);
+      }
+      out.push.push([push, +v[0].toFixed(2), +v.at(-1).toFixed(2), slaps]);
+    }
+    start(0.5, 0.02, 10.5, [0.4, 3, -4]);
+    const T = 0.5, len = 3 * 0.42 * T, on = [null, null]; let t = 0, k = 0;
+    for (; k < 72 * 5; k++) {
+      t += dt; const g = WALL - rig.position.x;
+      for (let i = 0; i < 2; i++) {
+        const ph = (t / T + i * 0.5) % 1, q = (ph - 0.42) / 0.58;
+        if (ph < 0.42) { on[i] ??= Math.min(0.72, g - 0.04); hs[i].grip.position.set(on[i], 0.62 - 0.12 * ph / 0.42, -len * 0.45 + len * ph / 0.42); }
+        else { on[i] = null; hs[i].grip.position.set(Math.min(0.72, g - 0.07) - 0.16 * Math.sin(Math.PI * q) - 0.02, 0.56, len * 0.55 - len * q); }
+      }
+      P.stepLocomotion(dt);
+      if ((P.grounded && k > 30) || rig.position.z < -11) break;
+    }
+    out.run = [+(10.5 - rig.position.z).toFixed(1), P.wallRun.run.slaps];
+    return out;
+  });
+  console.log('  walls', JSON.stringify(r));
+  ok(r.push.every(([p, a, b, s]) => s && a >= p * 0.98 && b >= p * 0.9), `no wall pulls you: pushed off at ${r.push.map((x) => x[0])} m/s you leave at ${r.push.map((x) => x[1])} and still go ${r.push.map((x) => x[2])}`);
+  ok(r.run[0] > 12 && r.run[1] >= 4, `a wall run goes on with your hands alone (${r.run[0]} m, ${r.run[1]} slaps)`);
+  await A.close();
+}
+
 async function roomsCheck(p, room) {
   await p.evaluate(() => { const N = window.__net.G.NET; N.setMap('lobby'); N.setMap('arena'); });
   const size = (m) => rooms.get(`${m}-${room}`)?.members.size ?? 0, t0 = Date.now();
@@ -910,6 +959,7 @@ async function roomsCheck(p, room) {
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
   if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
+  if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
   if (process.env.RIPS_ONLY) { await ripChecks(browser); await browser.close(); return; }
