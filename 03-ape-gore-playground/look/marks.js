@@ -104,7 +104,7 @@ export function createMarks(scene, props = null) {
     props?.traverse((o) => { if (plain(o) && o.material.isMeshLambertMaterial && o.material.userData.late === undefined) solids.push(o); });
     return solids;
   }
-  const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+  const shown = (o) => { for (; o && o !== scene; o = o.parent) if (!o.visible) return false; return true; };
   const _i = new THREE.Matrix4(), _o = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3(), _n = new THREE.Vector3(), _box = new THREE.Box3(), _c = new THREE.Vector3(), _up = new THREE.Vector3(), _q = new THREE.Vector3();
   const P = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   // every triangle of what is seen that comes into a box (world)

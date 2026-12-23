@@ -334,6 +334,12 @@ async function weaponChecks(browser) {
   const seen = await until(B, ([n, i]) => X.w.theirs.get(n)?.R?.kind === 'katana' && X.w.pads[i].t > 0, [nA, took?.i]);
   const at = await B.evaluate((n) => { const m = X.w.theirs.get(n)?.R?.mesh; return m ? m.position.distanceTo(window.__net.remotes.players.get(n).hands.R) : 9; }, nA);
   ok(took?.kind === 'katana' && seen && at < 0.06, 'A takes the katana off the rack: B sees it in A\'s hand and its hooks empty');
+  // the katana's point drawn over the floor: a mark there for both (look/marks.js), in the same place
+  const mk = (p) => p.evaluate(() => { const M = window.__proto.marks, a = M.mesh.geometry.attributes, out = []; for (let i = 0; i < M.count * 90; i++) if (a.position.getY(i) > -900 && a.info.getX(i) > 3.5) out.push([a.position.getX(i), a.position.getY(i), a.position.getZ(i)]); return out.length ? [0, 1, 2].map((k) => out.reduce((t, v) => t + v[k], 0) / out.length) : null; });
+  const wallZ = await A.evaluate(() => -X.w.rayWorld(X.V([2, 1.2, 0]), X.V([0, 0, -1]), 30));
+  await A.evaluate(async () => { await X.head(2.5, 0, 3, [0, -1]); const t = X.turn('right', [0, -1, 0], [1, 0, 0]); await X.sweep('right', [2.2, 0.72, 2.6], [2.9, 0.72, 2.5], 160, [t, t]); });
+  const scored = await both(() => window.__proto.marks.count > 0, null, 4000), [mA, mB] = [await mk(A), await mk(B)];
+  ok(scored && mA && mB && Math.abs(mA[1]) < 0.03 && Math.hypot(...mA.map((v, i) => v - mB[i])) < 0.05, `a blade drawn over the floor scores it, in the same place on both screens (${JSON.stringify(mA?.map((v) => +v.toFixed(2)))})`);
   // down on dummy 0's left arm: it comes off where the blade goes through, the dummy stays on its feet
   await A.evaluate(async () => { const e = X.at(0, 'forearm_L'); await X.head(e.x, 0, e.z + 1.1, [0, -1]); await X.sweep('right', [e.x, 0.95, e.z + 0.45], [e.x, 0.08, e.z + 0.45], 280, [X.turn('right', [0, 0.6, -1], [0, -1, 0]), X.turn('right', [0, -0.4, -1], [0, -1, 0])]); });
   const cut = await both(() => { const d = X.dummy(0), rest = d.find((b) => b.parts.includes('torso_L')); return d.length >= 2 && rest.stands && !rest.dead && !rest.parts.includes('hand_L') && rest.parts.includes('hand_R'); });
@@ -353,6 +359,13 @@ async function weaponChecks(browser) {
   const n0 = await B.evaluate(() => X.dummy(2)[0].wounds);
   await A.evaluate(async () => { const t = X.at(2, 'torso_L'); await X.head(t.x, 0, t.z + 1.7, [0, -1]); await X.aim('right', [t.x + 0.03, 0.6, t.z + 1.3], [t.x + 0.03, 0.36, t.z]); await X.shoot(); });
   ok(gun?.kind === 'pistol' && await both((n) => X.dummy(2)[0].wounds > n, n0) && await A.evaluate(() => X.w.hands.R.ammo) === 5, 'a pistol shot leaves its hole in a dummy on both screens');
+  // and one into the wall
+  const m0 = await Promise.all([A, B].map((q) => q.evaluate(() => window.__proto.marks.count)));
+  await A.evaluate(async (z) => { await X.head(2, 0, z + 1.6, [0, -1]); await X.aim('right', [2, 1.3, z + 1.2], [2.1, 1.4, z]); await X.shoot(); }, wallZ);
+  await sleep(500);
+  const m1 = await Promise.all([A, B].map((q) => q.evaluate(() => window.__proto.marks.count)));
+  ok(m1.every((n, i) => n === m0[i] + 1) && m1[0] === m1[1], `a shot leaves its hole in the wall on both screens (${m0} -> ${m1} marks)`);
+  await A.evaluate(() => { X.w.hands.R.ammo = 5; });
   // A shoots B in the chest until it drops: a whole body with the holes in it, and B is back a few seconds later
   await B.evaluate(async () => { await X.head(1.6, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.25, 1.25, 0.45); window.__xr.controllers.right.position.set(0.25, 1.25, 0.45); window.__proto.duel.me.safe = 0; await X.frames(6); });
   await A.evaluate(() => X.head(-0.4, 0, 3.6, [1, 0]));
@@ -386,7 +399,7 @@ async function weaponChecks(browser) {
   await B.evaluate(() => { X.w.clearItems(); for (const p of X.w.pads) p.t = 0; window.__net.G.NET.sendGame({ k: 'hi' }, [window.__net.G.NET.roster().master]); });
   const again = await until(B, () => ['katana', 'pistol'].every((k) => [...X.w.items.values()].some((i) => i.kind === k)));
   await A.evaluate(() => { window.__proto.resetDummies(); window.__net.G.NET.onReset(window.__net.G.NET.lookSeed); });   // (the Y button)
-  ok(again && await both(() => !X.w.items.size && !X.w.fires.pools.length && [0, 1, 2, 3].every((i) => X.dummy(i).length === 1 && !X.dummy(i)[0].dead && !X.dummy(i)[0].wounds)), 'someone coming in later gets the weapons on the floor; a reset clears weapons, wounds and all');
+  ok(again && await both(() => !X.w.items.size && !X.w.fires.pools.length && !window.__proto.marks.count && [0, 1, 2, 3].every((i) => X.dummy(i).length === 1 && !X.dummy(i)[0].dead && !X.dummy(i)[0].wounds)), 'someone coming in later gets the weapons on the floor; a reset clears weapons, wounds, marks and all');
   for (const q of [A, B]) { leave(q); await q.close(); }
 }
 
