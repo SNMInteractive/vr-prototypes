@@ -16,8 +16,10 @@
 // nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
 // WALL_ONLY=1: pushing off walls and running along them.
 // REACT_ONLY=1: only how living dummies react: a hand on the wound, the limp, the crawl, who moves them online.
+// FIRES_ONLY=1: only the Arena map's own fires, that they burn (IWER too).
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
+// FEEL_ONLY=1: only the gore's sounds (all made, no hiss) and what the hands feel while tearing, plucking and squeezing.
 // MAIN_ONLY=1: without the rips, weapons, monsters and Arena at the end (they have their own switches: run them side by side).
 // MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
@@ -969,6 +971,23 @@ async function arenaChecks(browser) {
   const isBone = await until(B, () => X.d.hunt.on && X.d.me.hp > 300 && window.__proto.playerBody.scale.x > 1.5, 5000);
   const seesBone = await until(A, (n) => X.d.game.bg === n && X.d.hunt.remoteMonsters.has(n), 6000, nB);
   ok(ate.got === 'fruit' && ate.before === -1 && isBone && seesBone, 'B picks the fruit up, eats it and is Bonegrin; A sees the monster');
+  // his hands are where yours are, out as far as you reach, and there is no flashlight in them
+  const as = await B.evaluate(async () => {
+    const G = window.__net.G, e = X.V([0, 0, 0]), f = X.V([0, 0, 0]), gap = [];
+    const d = X.V([0, 0, -1]).applyQuaternion(G.camera.getWorldQuaternion(G.camera.quaternion.clone())).setY(0).normalize();
+    let M = null; G.scene.traverse((o) => { if (!M && o.isSkinnedMesh && o.skeleton.bones.some((b) => b.name === 'L_Forearm')) { let v = true; for (let a = o; a && a !== G.scene; a = a.parent) v &&= a.visible; if (v) M = o; } });
+    for (const far of [0.35, 0.65]) {
+      G.camera.getWorldPosition(e);
+      await X.hand('right', [e.x + d.x * far - d.z * 0.2, e.y - 0.1, e.z + d.z * far + d.x * 0.2], d.toArray());
+      await X.frames(20);
+      gap.push(+M.skeleton.bones.find((b) => b.name === 'R_Mid1').getWorldPosition(f).distanceTo(G.hands.find((h) => h.handedness === 'right').grip.getWorldPosition(e)).toFixed(2));
+    }
+    await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0);
+    const torch = G.flashlight.on; G.setFlashlight(true);
+    return { gap, torch: torch || G.flashlight.on };
+  });
+  ok(as.gap.every((g) => g < 0.3), `Bonegrin's hands reach where yours are (the knuckles ${as.gap.join(' and ')} m from the controller)`);
+  ok(!as.torch, 'Bonegrin cannot switch the flashlight on');
   // Bonegrin grabs A with both hands and pulls: A is torn apart, 1 point
   await heard();
   await A.evaluate((s) => X.head(s[0], 0, s[1], [s[2], s[3]]), spot);
@@ -1141,6 +1160,75 @@ async function ripChecks(browser) {
   ok(down.shake < 4, `squeezed against the floor it doesn't shake (${down.shake} mm)`);
 }
 
+// ---------- what gore sounds like (gore/sounds.js) and feels like (gore/feel.js) ----------
+async function feelChecks(browser) {
+  const A = await openClient(browser, 'A');
+  await A.evaluate(() => window.__net.G.listener.context.resume());
+  const made = await A.evaluate(() => {
+    const S = window.__proto.sounds; S.gore.work(1e6);
+    const out = {};
+    for (const [name, takes] of Object.entries(S.SOUNDS)) if (Array.isArray(takes)) {
+      let hiss = 0, bad = 0, top = 0;
+      for (const b of takes) {   // how much of it is high: what differences of neighbouring samples leave (white noise: 0.38)
+        const d = b.getChannelData(0); let all = 0, high = 0;
+        for (let i = 2; i < d.length; i++) { if (!Number.isFinite(d[i])) bad++; all += d[i] * d[i]; high += ((d[i] - 2 * d[i - 1] + d[i - 2]) / 4) ** 2; top = Math.max(top, Math.abs(d[i])); }
+        hiss = Math.max(hiss, high / all);
+      }
+      out[name] = { takes: takes.length, bad, top: +top.toFixed(2), hiss: +hiss.toFixed(4) };
+    }
+    return out;
+  });
+  console.log('  sounds', JSON.stringify(made));
+  ok(Object.keys(made).length >= 20 && Object.values(made).every((s) => s.takes >= 2 && !s.bad && s.top > 0.4 && s.top <= 1 && s.hiss < 0.05), 'every gore sound is made, in several takes, without a hiss');
+  const r = await A.evaluate(async () => {
+    const P = window.__proto, G = P.G, V = G.scene.position.constructor, S = P.sounds, dt = 1 / 72, [h1, h2] = P.hands, felt = [[], []];
+    G.renderer.setAnimationLoop(null);
+    let ms = performance.now() + 1000; performance.now = () => ms;   // (a headset's frames, however slow this machine is)
+    [h1, h2].forEach((h, i) => { h.held = h.piece = h.eye = null; h.source = { handedness: i ? 'right' : 'left', gamepad: { buttons: [{ value: 0 }], axes: [0, 0, 0, 0], hapticActuators: [{ pulse(s, t) { felt[i].push([ms, s, t]); return Promise.resolve(true); } }] } }; });
+    const put = (h, p) => { G.scene.attach(h.grip); h.grip.matrixAutoUpdate = true; h.grip.position.copy(p); h.grip.updateMatrixWorld(true); h.vel.subVectors(p, h.pos).divideScalar(dt); h.pos.copy(p); };
+    const at = (b, n) => b.pieces.find((p) => p.name === n).node.getWorldPosition(new V());
+    const quiet = () => { for (let i = 0; i < 80; i++) { ms += 14; P.feel.step(); } felt[0].length = felt[1].length = 0; };
+    const heard = (f) => { const was = { ...S.lastPlayed }; f(); return Object.keys(S.lastPlayed).filter((k) => S.lastPlayed[k] !== was[k]); };
+    const bumps = (list) => { let n = 0, last = -1e9; for (const [t] of list) { if (t - last > 20) n++; last = t; } return n; };
+    const out = {};
+    quiet();
+    P.feel.play(h1, 'snap', 1); for (let i = 0; i < 16; i++) { ms += 1000 / 72; P.feel.step(); } out.snap = bumps(felt[0]); quiet();
+    P.feel.pulse(h1, 1, 200); let least = 1; for (let i = 0; i < 10; i++) { P.feel.pulse(h1, 0.1, 15); ms += 1000 / 72; P.feel.step(); least = Math.min(least, felt[0].at(-1)[1]); } out.least = least; quiet();
+    const tear = (from, to, id, speed) => {
+      const b = P.bodies.find((x) => x.ape?.id === id), x1 = at(b, from), x2 = at(b, to), d = x2.clone().sub(x1).normalize(); let gone = 0;
+      for (const [h, x] of [[h1, x1], [h2, x2]]) { put(h, x); h.vel.set(0, 0, 0); P.grab(h); }
+      quiet();
+      const sounds = heard(() => { for (let f = 0; f < 72 * 5 && (!gone || ms - gone < 300); f++) {
+        ms += 1000 / 72; const m = Math.min(0.9, f * dt * speed) / 2;
+        put(h1, x1.clone().addScaledVector(d, -m)); put(h2, x2.clone().addScaledVector(d, m));
+        P.checkRips(dt); for (const o of P.bodies.slice()) if (o.rag && !o.pinned) P.stepRagdoll(o, dt);
+        P.tearing.step(dt); P.stepStrands(dt); P.guts.step(dt); P.feel.step();
+        if (!gone && P.bodies.filter((x) => x.ape === b.ape).length > 1) gone = ms;
+      } });
+      const before = felt[0].filter(([t]) => t < gone).map((x) => x[1]), n = before.length >> 1, mean = (a) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+      const res = { gone: !!gone, sounds, early: +mean(before.slice(0, n)).toFixed(2), late: +mean(before.slice(n)).toFixed(2), kick: Math.max(0, ...felt[1].filter(([t]) => t >= gone && t < gone + 60).map((x) => x[1])) };
+      for (const h of [h1, h2]) P.release(h);
+      quiet();
+      return res;
+    };
+    out.arm = tear('hand_L', 'torso_L', 0, 0.4);
+    out.half = tear('torso_L', 'torso_R', 1, 0.5);
+    const open = P.bodies.find((x) => x.ape?.id === 1 && x.pieces.some((q) => q.name === 'torso_L')), m = open.pieces.find((q) => q.name === 'torso_L').midFace.organs.find((q) => q.userData.organ === 'heart');
+    out.heart = heard(() => { m.updateWorldMatrix(true, false); put(h2, m.geometry.boundingBox.getCenter(new V()).applyMatrix4(m.matrixWorld)); P.grab(h2); }); out.held = h2.held?.organ?.kind ?? null;
+    quiet();
+    const H = P.organs.hearts.find((x) => x.b); H.life = 1; H.ph = 0.98; const n0 = felt[1].length;
+    for (let i = 0; i < 26; i++) { ms += 1000 / 72; P.organs.step(dt); P.feel.step(); } out.beat = bumps(felt[1].slice(n0));
+    for (let i = 0; i < 60; i++) S.play('bit', new V(0, 1, 0), 1); out.voices = S.voices.length;
+    return out;
+  });
+  console.log('  felt', JSON.stringify(r));
+  ok(r.snap >= 2 && r.least > 0.95, 'a bone breaking is felt as separate cracks, and a weak tick no longer cuts off a strong kick');
+  ok(r.arm.gone && r.arm.late > r.arm.early && r.arm.kick > 0.9 && ['stretch', 'tearstep', 'rip', 'snap'].every((s) => r.arm.sounds.includes(s)), 'an arm pulled off: it strains harder and harder, kicks as it goes, and skin and bone each sound');
+  ok(r.half.gone && r.half.kick > 0.9 && ['tearstep', 'rip', 'pluck', 'guts'].every((s) => r.half.sounds.includes(s)), 'a body torn in half: seams, the rip, and the guts sliding out');
+  ok(r.held === 'heart' && r.heart.includes('pluck') && r.beat === 2, 'the heart comes out with a pluck and beats lub-dub in the hand');
+  ok(r.voices <= 16, 'sixty bits landing at once stay within the voices there are');
+}
+
 // ---------- Russian roulette: two apes in pretend headsets and two computer apes at one table ----------
 // X.take(): the gun in the right fist; X.aim(nr): its barrel at that ape's head; X.turn(nr, loaded): the master makes it that ape's turn
 const ROULETTE_HELP = `Object.assign(X, (() => {
@@ -1307,6 +1395,32 @@ async function lobbyChecks(browser) {
   leave(A); await A.close();
 }
 
+// the fires that belong to a map (arena/pit.js: the bowls) burn whoever puts a hand or himself in them
+async function mapFireChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the map fire checks are skipped)'); return; }
+  const A = await openClient(browser, 'A', '?map=arena&solo=1', fs.readFileSync(process.env.IWER_JS, 'utf8'));
+  const until = (fn, ms = 8000) => A.waitForFunction(fn, null, { timeout: ms }).then(() => true, () => false);
+  await until(() => window.__proto.arena && window.__net.net.map === 'arena' && window.__net.net.joined, 120000);
+  await enterVR(A);
+  await until(() => X.d.game.ph === 'vote' && (X.d.game.votes = { [window.__net.net.myNr]: 0 }, X.d.game.t = 0, true), 30000);   // (the vote and its end at once: no coin toss between)
+  await until(() => X.d.game.ph === 'match' && X.d.area === X.d.maps[0], 20000);
+  const at = (hand) => A.evaluate(async (hand) => {   // beside the first bowl, a hand over it or well away from it
+    const f = X.d.area.fires[0];
+    X.d.me.safeT = 0; X.d.me.hp = 100;
+    await X.hand('left', [f.x + 1.1, f.y + 0.3, f.z + 0.3]);
+    await X.head(f.x + 0.75, f.y - 1, f.z, [-1, 0]);
+    await X.hand('right', hand ? [f.x + 0.1, f.y + 0.35, f.z] : [f.x + 0.75, f.y + 0.3, f.z - 0.5]);
+    const hp = X.d.me.hp; await new Promise((r) => setTimeout(r, 1500));
+    return Math.round(hp - X.d.me.hp);
+  }, hand);
+  const fires = await A.evaluate(() => X.d.area.fires.length), near = await at(false), inIt = await at(true);
+  ok(fires >= 4 && near <= 0 && inIt >= 10, `a hand in a fire bowl burns (${inIt} health in 1.5 s), beside it nothing happens (${near})`);
+  await A.evaluate(async () => { const f = X.d.area.fires[0]; X.d.me.hp = 9; await X.hand('right', [f.x, f.y + 0.3, f.z]); });
+  const dead = await until(() => X.d.me.dead, 4000), sc = await A.evaluate(() => X.d.game.sc);
+  ok(dead && Object.values(sc).every((v) => v[0] <= 0), `it can kill you, and nobody gets the point (${JSON.stringify(sc)})`);
+  leave(A); await A.close();
+}
+
 // two map changes while the first room is still answering: you end up in the second map's room
 // walls never hold you: a push off one while you fly along it leaves you at the speed you pushed with, whatever
 // the wall run (move/wallrun.js) does; and a run still works with nothing but your hands
@@ -1375,7 +1489,9 @@ async function roomsCheck(p, room) {
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
+  if (process.env.FIRES_ONLY) { await mapFireChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
+  if (process.env.FEEL_ONLY) { await feelChecks(browser); await browser.close(); return; }
   if (process.env.RIPS_ONLY) { await ripChecks(browser); await browser.close(); return; }
   if (process.env.FRUIT_ONLY) { await fruitChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');
@@ -1782,6 +1898,7 @@ async function roomsCheck(p, room) {
   await moreChecks(browser);
   await monsterChecks(browser);
   await arenaChecks(browser);
+  await mapFireChecks(browser);
   await rouletteChecks(browser);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

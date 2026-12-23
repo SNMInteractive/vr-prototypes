@@ -92,7 +92,7 @@ export function createOrgans(D) {
     const m = p.eye, e = eyeAt(p);
     p.eyeHeld = true;
     pulls.push((h.eye = { p, h, mesh: m, home: m.position.clone(), from: m.parent.worldToLocal(h.pos.clone()), c: e.c, n: e.n, way: 0, snd: 0 }));
-    D.pulse(h, 0.4, 40);
+    D.feel.play(h, 'grab', 0.5);
     D.playSound('squish', h.pos, 0.6, 1.35);
     return true;
   }
@@ -116,8 +116,8 @@ export function createOrgans(D) {
       m.parent.worldToLocal(_v.copy(h.pos)).sub(E.from);
       const len = _v.length(), out = _v.dot(E.n), way = Math.max(out, len * 0.6);
       m.position.copy(E.home).addScaledVector(E.n, Math.max(0, out) * EYE.out).addScaledVector(_v2.copy(_v).addScaledVector(E.n, -out).clampLength(0, 0.03), 0.4);
-      if (way > E.snd + 0.02) { E.snd = way; D.playSound('tearstep', h.pos, 0.25 + way * 4, 1.5); m.parent.localToWorld(_v2.copy(E.c).sub(p.kit.center)); D.emitBlood(_v2, h.vel, 4, 0.6, 0.9); }
-      D.pulse(h, Math.min(1, 0.15 + way * 7), 18);
+      if (way > E.snd + 0.02) { E.snd = way; D.playSound('stretch', h.pos, 0.3 + way * 4, 1.5); D.feel.play(h, 'thread', way * 6); m.parent.localToWorld(_v2.copy(E.c).sub(p.kit.center)); D.emitBlood(_v2, h.vel, 4, 0.6, 0.9); }
+      D.feel.rub(h, 'flesh', Math.min(1, 0.15 + way * 7));
       if (way < EYE.give) continue;
       m.position.copy(E.home).addScaledVector(E.n, EYE.give * EYE.out);
       h.eye = null; pulls.splice(i, 1);
@@ -266,13 +266,12 @@ export function createOrgans(D) {
     _v2.copy(cap.n).applyQuaternion(p.node.getWorldQuaternion(_q));
     if (!quiet) {
       D.emitBlood(root.position, _v2, 34, 1.5, 0.9);
-      D.playSound('squish', root.position, 1, 0.75);
-      D.playSound('tearstep', root.position, 0.8, 0.8);
+      D.playSound(isEye ? 'eyeout' : 'pluck', root.position, 1, isEye ? 1 : 0.9);
     }
     if (h) {
       D.attachHand(b, h);
       b.settle = 1;
-      D.pulse(h, 0.9, 90);
+      D.feel.play(h, isEye ? 'eyeout' : 'pluck');
       D.send({ k: 'o', d: p.ape.id, p: p.name, o: name });
     }
     return b;
@@ -296,7 +295,7 @@ export function createOrgans(D) {
       if (power > 0.05) D.playSound('heart', _v, 0.3 + 0.55 * Math.min(1.4, power), good ? 1.04 : 0.8 + 0.15 * H.life);
       H.jet = 0.17; H.jetK = power * (H.b ? 1 : 0.35);
     }
-    if (h) D.pulse(h, clamp(0.25 + 0.45 * power, 0.1, 1), good ? 85 : 55);
+    if (h) D.feel.play(h, 'beat', power * (good ? 0.6 : 0.45));
   }
   function pressed(H, h) {
     const now = D.now(), gap = now - H.lastPress, T = beatTime(H);
@@ -329,7 +328,7 @@ export function createOrgans(D) {
     const b = H.b, h = b?.primary ?? null, theirs = !!b?.netHeld;
     const was = H.life;
     if (H.life > 0 && (b || !D.closed(H.piece))) H.life = Math.max(0, H.life - dt / (h || theirs ? HEART.hand : b ? HEART.floor : HEART.body));
-    if (was > 0 && H.life === 0) { H.streak = 0; H.cpr = 0; if (h) D.pulse(h, 0.3, 400); }
+    if (was > 0 && H.life === 0) { H.streak = 0; H.cpr = 0; if (h) D.feel.play(h, 'flutter'); }
     if (H.life > 0) {
       H.ph += dt / beatTime(H);
       if (H.ph >= 1) {
@@ -376,11 +375,12 @@ export function createOrgans(D) {
     const sq = h ? triggerOf(h) : 0;
     if (h && !b.heart && sq > 0.55 && !b.pressed) {   // wrung out
       b.pressed = true;
-      D.playSound('squish', h.pos, 0.7, 0.8 + Math.random() * 0.2);
-      D.pulse(h, 0.5, 40);
+      D.playSound('wring', h.pos, 0.8, b.organ?.kind === 'eye' ? 1.6 : 1);
+      D.feel.play(h, 'wring', 1);
       D.emitBlood(b.obj.position, _v.set(rnd(-0.3, 0.3), -0.4, rnd(-0.3, 0.3)), 14, 0.8, 0.9);
       b.bleed = Math.max(b.bleed, 2);
-    } else if (sq < 0.35) b.pressed = false;
+    } else if (sq < 0.35) { if (b.pressed) D.playSound('squish', b.obj.position, 0.35, 0.8); b.pressed = false; }   // it fills out again
+    if (h && dt > 0) { D.feel.rub(h, 'flesh', Math.abs(sq - (b.sqWas ?? sq)) > 0.004 ? 0.15 + 0.45 * sq : 0, Math.abs(sq - (b.sqWas ?? sq)) * 0.06 / dt); b.sqWas = sq; }   // it gives between your fingers
     const want = b.heart ? 0 : sq * 0.26 + (h ? 0.05 : b.sleeping ? 0.12 : 0);
     b.squashV += ((want - b.squash) * 260 - b.squashV * 13) * dt;
     b.squash = clamp(b.squash + b.squashV * dt, -0.2, 0.4);
