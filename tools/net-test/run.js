@@ -588,6 +588,12 @@ async function arenaChecks(browser) {
   const A = await openClient(browser, 'A', '?map=arena', iwer), B = await openClient(browser, 'B', '?map=arena', iwer);
   for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.arena && window.__net.net.map === 'arena' && window.__net.net.joined, null, { timeout: 120000 }); await enterVR(p); }
   const until = (p, fn, ms = 8000, arg = null) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  // the voices a page starts (arena/cries.js, and the roar), by name
+  for (const p of [A, B]) await p.evaluate(() => {
+    const start = AudioBufferSourceNode.prototype.start; window.__cries = [];
+    AudioBufferSourceNode.prototype.start = function (...a) { for (const n of ['cry', 'choke', 'burn', 'roar']) if ([X.d.SND[n]].flat().includes(this.buffer)) window.__cries.push(n); return start.apply(this, a); };
+  });
+  const heard = async () => { const l = []; for (const p of [A, B]) l.push(await p.evaluate(() => window.__cries.splice(0).join('+'))); return l.join(' / '); };
   const nr = (p) => p.evaluate(() => window.__net.net.myNr);
   const nA = await nr(A), nB = await nr(B);
   ok(rooms.get('arena-public-1')?.members.size === 2 && await until(B, () => X.d.game.ph === 'vote') && await A.evaluate(() => X.d.game.ph === 'vote' && X.d.area === X.d.lobby), 'Arena: two apes in its lobby, the vote opens');
@@ -649,6 +655,8 @@ async function arenaChecks(browser) {
   const holed = (p) => until(p, () => window.__proto.bodies.some((b) => b.ape?.id >= 500000 && b.ape.dead && b.pieces.some((q) => q.shapes?.length)), 3000);
   const sc = await B.evaluate(() => X.d.game.sc);
   ok(died && sc[nA]?.[0] === 1 && sc[nB]?.[1] === 1 && await holed(A) && await holed(B), `4 shots kill: 1 point for A, a death for B, a body with the holes in it on both screens (${JSON.stringify(sc)})`);
+  const h1 = await heard();
+  ok(h1 === 'cry / cry', `a shot ape cries out, for both, and no monster roars (${h1})`);
   const back = await until(B, () => !X.d.me.dead && X.d.me.hp === 100, 7000);
   ok(back && await B.evaluate(() => { const c = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])); return X.d.area.spawns.some((s) => Math.hypot(s.x - c.x, s.z - c.z) < 1.2); }), 'B is back at a spawn a few seconds later, whole');
   // A lets go: the pistol lies there for both; an empty gun clicks
@@ -709,6 +717,7 @@ async function arenaChecks(browser) {
   const seesBone = await until(A, (n) => X.d.game.bg === n && X.d.hunt.remoteMonsters.has(n), 6000, nB);
   ok(ate.got === 'fruit' && ate.before === -1 && isBone && seesBone, 'B picks the fruit up, eats it and is Bonegrin; A sees the monster');
   // Bonegrin grabs A with both hands and pulls: A is torn apart, 1 point
+  await heard();
   await A.evaluate((s) => X.head(s[0], 0, s[1], [s[2], s[3]]), spot);
   await B.evaluate((s) => X.head(s[0] + s[2] / 2.2, 0, s[1] + s[3] / 2.2, [-s[2], -s[3]]), spot);
   await A.evaluate(() => { X.d.me.safeT = 0; });
@@ -730,6 +739,8 @@ async function arenaChecks(browser) {
   const sc2 = await A.evaluate(() => X.d.game.sc);
   for (const side of ['left', 'right']) await B.evaluate((s) => X.press(s, 'squeeze', 0), side);
   ok(rip.R && rip.L && ripped && sc2[nB]?.[0] === 1 && sc2[nA]?.[1] === 1, `Bonegrin rips A apart by hand (${JSON.stringify(rip)}): 1 point (${JSON.stringify(sc2)})`);
+  const h2 = await heard();
+  ok(/^roar\+(cry|choke) \/ roar\+(cry|choke)$/.test(h2), `the torn ape cries and Bonegrin roars over it (${h2})`);
   await until(A, () => !X.d.me.dead, 7000);
   // killing Bonegrin: 3 points, and it is an ape again
   await B.evaluate((n) => { X.d.takeHit(window.__net.net.myNr, n, 249, 'head', 'shotgun', X.V([0, 0, 1])); X.d.takeHit(window.__net.net.myNr, n, 249, 'head', 'shotgun', X.V([0, 0, 1])); }, nA);
@@ -737,6 +748,16 @@ async function arenaChecks(browser) {
   const k3 = await A.evaluate(() => ({ sc: X.d.game.sc, bg: X.d.game.bg, m: X.d.hunt.remoteMonsters.size }));
   await until(B, () => !X.d.me.dead, 7000);
   ok(k3.sc[nA][0] === 4 && k3.bg === -1 && await B.evaluate(() => !X.d.hunt.on && window.__proto.playerBody.scale.x === 1), 'killing Bonegrin is 3 points, and it comes back as an ape');
+  const h3 = await heard();
+  ok(h3 === 'roar / roar', `a dying Bonegrin roars, it doesn't cry like an ape (${h3})`);
+  // burnt, stabbed: these deaths used to be silent
+  for (const [kind, want] of [['molotov', 'burn'], ['bone', 'choke']]) {
+    await B.evaluate(([n, k]) => { X.d.me.safeT = 0; X.d.me.stab = null; X.d.takeHit(window.__net.net.myNr, n, 249, 'body', k, X.V([0, 0, 1])); }, [nB, kind]);
+    await sleep(800);
+    const h = await heard();
+    ok(h === `${want} / ${want}`, `killed by a ${kind}: ${want}, for both (${h})`);
+    await until(B, () => !X.d.me.dead, 7000);
+  }
   // a third ape comes in during the match, and gets what is going on
   const C = await openClient(browser, 'C', '?map=arena');
   const cIn = await until(C, () => window.__proto.arena?.debug.game.ph === 'match' && window.__proto.arena.debug.area === window.__proto.arena.debug.maps[1], 60000);
