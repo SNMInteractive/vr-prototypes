@@ -490,6 +490,10 @@ async function moreChecks(browser) {
   await shootAt('crossbow', 1, 'torso_L', 2);
   ok(await inIt('bolt'), 'the crossbow\'s bolt sticks in the dummy, on both screens');
   await reset();
+  // past the dummies: what flies into the wall leaves its mark there
+  await A.evaluate(async () => { const z = window.__proto.G.colliders.reduce((m, c) => (c.max.y > 2 && c.min.x < 2 && c.max.x > 2.2 && c.max.z < m ? c.max.z : m), 0); await X.take('crossbow'); await X.head(2, 0, z + 1.6, [0, -1]); await X.aim('right', [2, 1.3, z + 1.2], [2.1, 1.4, z]); await X.shoot(); });
+  ok(await both(() => window.__proto.marks.count === 1 && [...X.w.items.values()].some((i) => i.kind === 'bolt' && i.rest)), 'a bolt sticks in the wall in a hole of its own, on both screens');
+  await reset();
   await shootAt('flamer', 1, 'torso_L', 1.3, 700);
   const alight = await both(() => X.dummy(1).some((b) => b.fire)), fuel = await A.evaluate(() => X.w.hands.R?.ammo);
   ok(alight && fuel < 60 && fuel > 40, `the flamethrower sets a dummy alight, on both screens (${fuel} of 60 fuel left)`);
