@@ -209,6 +209,7 @@ export function createSkins(D) {
     for (const [ape, pieces] of now) {
       const S = apes.has(ape) ? check(apes.get(ape), pieces) : make(ape, pieces);
       for (const s of S.parts) s.shown = true;
+      if (ape.open && S.mesh.material.userData.open) S.mesh.material.userData.open.value = 1;
       for (const p of pieces) if (p.redraw) { p.redraw = false; S.woundsOld = true; }
       if (S.woundsOld || (S.wounds && S.woundSkel !== S.skel)) drawWounds(S);
     }

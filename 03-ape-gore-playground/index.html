@@ -2523,17 +2523,18 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
   mat.userData.skin = new THREE.Color(skin);
   mat.userData.skinHex = skin;
   mat.userData.bloodMap = { value: bloodMap };
+  mat.userData.open = { value: 0 };   // 1: this ape was cut open (gore/skins.js): the skin's inside is raw flesh, not dark fur
   mat.userData.bloody = (map) => toneMat(mat.color.getHex(), mat.userData.skinHex, mouth, furInside, stain, map);
   const mouthCol = new THREE.Color(mouth);
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { furMap: { value: FUR_TEX }, skinMap: { value: SKIN_TEX }, toneMap: { value: TONE_TEX }, skinCol: { value: mat.userData.skin }, mouthCol: { value: mouthCol }, darkCol: { value: APE_DARK_COL } });
-    if (bloodMap) sh.uniforms.bloodMap = mat.userData.bloodMap;
+    if (bloodMap) { sh.uniforms.bloodMap = mat.userData.bloodMap; sh.uniforms.uOpen = mat.userData.open; }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 tone;\nattribute vec2 toneUv;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;' + (stain ? '\nvStain = stain;' : ''));
     if (stain) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stain;\nvarying float vStain;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\n' : '') + (bloodMap ? 'uniform sampler2D bloodMap;\nfloat bLay = 0.0, bOn = 0.0;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
+      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\n' : '') + (bloodMap ? 'uniform sampler2D bloodMap;\nuniform float uOpen;\nfloat bLay = 0.0, bOn = 0.0;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <map_fragment>', `
         vec3 tw = pow(abs(normalize(vTriN)), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
         vec3 furT = (texture2D(furMap, vTriP.zy * 7.0) * tw.x + texture2D(furMap, vTriP.xz * 7.0) * tw.y + texture2D(furMap, vTriP.xy * 7.0) * tw.z).rgb;
@@ -2589,7 +2590,16 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
         if (gl_FrontFacing) outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.3) * furRim * 0.2 * (1.0 - aWet) + aGlint * aWet * vec3(0.22, 0.17, 0.17);${stain ? `
         // wet blood catches a little light at grazing angles
         float wetRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.0) * smoothstep(0.3, 0.8, vStain);
-        if (gl_FrontFacing) outgoingLight += vec3(0.32, 0.04, 0.05) * wetRim * 0.35;` : ''}
+        if (gl_FrontFacing) outgoingLight += vec3(0.32, 0.04, 0.05) * wetRim * 0.35;` : ''}${bloodMap ? `
+        if (!gl_FrontFacing && uOpen > 0.5) {   // the inside of a skin that is open: wet meat with the fat showing through
+          float iF = bNoise(vTriP * vec3(26.0, 90.0, 26.0)), iP = bNoise(vTriP * 34.0 + 7.0), iV = smoothstep(0.08, 0.0, abs(bNoise(vTriP * 21.0 + 3.0) - 0.5));
+          vec3 iC = mix(vec3(0.13, 0.004, 0.007), vec3(0.42, 0.03, 0.03), iF * 0.75 + iP * 0.25);
+          iC = mix(iC, vec3(0.62, 0.33, 0.2), smoothstep(0.6, 0.85, iP) * 0.5);
+          iC = mix(iC, vec3(0.1, 0.0, 0.01), iV * 0.55);
+          float iL = dot(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(1.0)) / max(0.004, dot(diffuseColor.rgb, vec3(1.0)));
+          vec3 iN = normalize(normal + 0.5 * vec3(iF - 0.5, iP - 0.5, 0.0));
+          outgoingLight = iL * (iC + vec3(0.22, 0.16, 0.15) * pow(saturate(dot(iN, normalize(vViewPosition))), 26.0));
+        }` : ''}
         #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => (furInside ? 'apeToneF' : 'apeTone') + (stain ? 'S' : '') + (bloodMap ? 'B' : '');
@@ -3695,6 +3705,7 @@ function openFace(j, slow = false) {
 function openFaces(j, slow) {
   for (const p of [j.a, j.b]) {
     cutSeam(p, j.kind);
+    if (p.faces?.[j.kind]?.userData.plug) p.faces[j.kind].removeFromParent();   // (gore/cut.js had closed it: the torn one takes its place)
     for (const cap of p.kit.caps.filter((c) => c.joint === j.kind)) {
       const g = apeCap(cap, j.clean);
       g.position.sub(p.kit.center);
@@ -3706,6 +3717,7 @@ function openFaces(j, slow) {
       (p.faces ??= {})[j.kind] = g;
     }
     if (j.kind !== 'mid') continue;
+    if (p.ape) p.ape.open = true;
     const cap = p.kit.caps.find((c) => c.joint === 'mid'), shown = [];
     if (cap) (p.openCaps ??= []).push(cap);   // (where a hand can get at what is inside)
     if (p.organsShown) { if (p.midFace) p.midFace.group = p.faces?.mid; continue; }   // (a cut had opened it already)
