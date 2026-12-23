@@ -9,6 +9,7 @@ import { createBuilder, seeded, canvas, lam, FACE, scatterBones, splat, clothGeo
 import { createSurface } from '../look/surface.js';
 import { TEX } from '../look/textures.js';
 import { createAir } from '../look/fx.js';
+import { RACKS, rackBoxes, rackPads } from '../weapons/racks.js';
 
 const R = { x0: -9, x1: 9, z0: -7, z1: 7, h: 4.6 }, T = 0.5;
 const PANEL = { w: 2.1, h: 1.18, y: 1.06, x: 1.3 };   // a map's picture on the vote board (its middle)
@@ -100,7 +101,7 @@ export function buildArenaLobby(parent, maps) {
   }
 
   // ---- red banners either side of the board, and on the side walls ----
-  for (const [x, z, ry, s] of [[-3.95, R.z0 + 0.09, 0, 1], [3.95, R.z0 + 0.09, 0, 2], [R.x1 - 0.09, -4.4, FACE.west, 3], [R.x0 + 0.09, 4.0, FACE.east, 4], [R.x0 + 0.09, -5.6, FACE.east, 5]]) {
+  for (const [x, z, ry, s] of [[-3.95, R.z0 + 0.09, 0, 1], [3.95, R.z0 + 0.09, 0, 2], [R.x1 - 0.09, -4.4, FACE.west, 3], [R.x0 + 0.09, -3.2, FACE.east, 4], [R.x0 + 0.09, -5.6, FACE.east, 5]]) {
     put(clothGeo(1.05, 2.5, s), M.cloth, x, 2.55, z, ry);
     put(new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6), M.iron, x, 3.82, z, ry, 0, Math.PI / 2);
     const nx = Math.sin(ry), nz = Math.cos(ry);   // a skull in gold on each
@@ -111,7 +112,7 @@ export function buildArenaLobby(parent, maps) {
 
   // ---- fire bowls: iron bowls on three legs, coals and flames ----
   const fires = [];
-  for (const [x, z] of [[-3.95, -5.9], [3.95, -5.9], [-7.9, 6], [2.6, 6.2]]) {
+  for (const [x, z] of [[-3.95, -5.9], [3.95, -5.9], [-6.3, 6.2], [2.6, 6.2]]) {
     put(new THREE.CylinderGeometry(0.34, 0.2, 0.2, 10, 1), M.iron, x, 0.72, z);
     put(new THREE.TorusGeometry(0.34, 0.03, 5, 14), M.rust, x, 0.82, z, 0, Math.PI / 2);
     for (let i = 0; i < 3; i++) { const a = i / 3 * 6.283; put(new THREE.CylinderGeometry(0.025, 0.035, 0.75, 5), M.iron, x + Math.cos(a) * 0.23, 0.36, z + Math.sin(a) * 0.23, -a, 0, -0.18); }
@@ -158,6 +159,13 @@ export function buildArenaLobby(parent, maps) {
   shade(R.x1 - 0.24, 3.95, 0.4, 3.9);
   const rackSign = place(sign([{ text: 'TRY THEM OUT', size: 62, color: '#ffd77a' }, { text: 'GRIP: HOLD   TRIGGER: SHOOT', size: 34 }], 2.7, 0.6), R.x1 - 0.03, 2.1, 3.95, FACE.west);
   const pads = [['sword', 2.3], ['katana', 2.9], ['axe', 3.5], ['dagger', 4.05], ['pistol', 4.55], ['shotgun', 5.1], ['molotov', 5.62]].map(([kind, z]) => ({ kind, pos: new THREE.Vector3(R.x1 - 0.3, 0.56, z), wait: 4, still: true }));
+
+  // and a second one across the hall, on the west wall, for the later ones (weapons/racks.js; Shady, Dec 23)
+  const more = { ...RACKS[1], x: R.x0 + 0.02, z: -0.44 };
+  rackBoxes(more, (x0, y0, z0, x1, y1, z1, iron, solid) => box2(x0, y0, z0, x1, y1, z1, iron ? M.iron : M.wood, solid));
+  shade(more.x + 0.23, (more.z0 + more.z1) / 2 + more.z, 0.46, more.z1 - more.z0);
+  place(sign([{ text: 'MORE TO TRY', size: 62, color: '#ffd77a' }, { text: 'GRIP: HOLD   TRIGGER: SHOOT   LET GO: THROW', size: 34 }], 2.7, 0.6), R.x0 + 0.05, 2.3, (more.z0 + more.z1) / 2 + more.z, FACE.east);
+  pads.push(...rackPads(more).map((p) => ({ ...p, wait: 4 })));
 
   // ---- the board of who is here (west wall), the rules (south wall), the computer ----
   const scores = place(sign([], 3.4, 1.9, { bg: '#140c08' }), R.x0 + 0.05, 2.35, 0, FACE.east);

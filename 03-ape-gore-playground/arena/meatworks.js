@@ -365,6 +365,14 @@ export function buildMeatworks(parent) {
     // the loading dock
     P('shotgun', -15.6, FLOOR, 26.6), P('katana', 12.4, FLOOR, 26.6), P('pistol', -3.2, 2.7, 28.4), P('sword', -8.6, 0, 22.6), P('axe', 7.4, 0, 24.4), P('molotov', 3.4, 0, 17.6), P('dagger', -19.6, 0, 16.4), P('pistol', 19.6, 0, 29.6), P('molotov', -10.4, 0, 29.8),
   ];
+  pads.push(   // the later ones (Shady, Dec 23: "add moreeeee weapons")
+    P('rifle', -1, y1, 13.2), P('rifle', -3.4, y1, -13.2), P('crossbow', 0.2, y1, 6.4), P('smg', 0.2, y1, -6.4), P('crossbow', -20.2, y1, 6), P('smg', -20.2, y1, -6), P('rocket', -7, y1, 13.2),
+    P('cleaver', 3, 0, -1.2), P('cleaver', -14.2, 0, 8.4), P('cleaver', -14.2, 0, -4.4), P('scythe', -18.6, 0, -2), P('spear', -2.6, 0, 13.2), P('spear', 15.8, 0, 8.4), P('bat', 8.6, 0, -7.2), P('bat', -6.2, 0, -4.4), P('hammer', -16.2, 0, 13.2),
+    P('disc', 2.6, 0, 4), P('disc', -16.2, 0, -13.2), P('flamer', 17.8, 0, -13.2), P('grenade', 0.6, 0, 10.4), P('grenade', -20.2, 0, 2), P('grenade', -8.2, y1, -13.2),
+    // and in the three new rooms
+    P('flamer', -4.5, 0, -19), P('scythe', -14, 0, -28), P('grenade', -2.5, 0, -24), P('hammer', -9.5, 0, -19.5), P('spear', 1.5, 0, -17.5), P('cleaver', 14.5, 0, -17.5),
+    P('rocket', -2, 2.7, 21), P('smg', 13, 0.96, 21), P('bat', -14, 0, 19.5), P('disc', -2.5, 0, 24), P('crossbow', 1.5, 0, 28.5), P('grenade', 17, 0, 25), P('spear', -20.5, 0, 30.5), P('cleaver', -5.5, 0, 30.5),
+  );
   const spawns = [V(-19.6, 0, -8), V(-19.6, 0, 7.6), V(-13, 0, 0.2), V(-5.4, 0, -10.4), V(-8.6, 0, 11.2), V(5.4, 0, -11.2), V(5.2, 0, 11.4), V(9.8, 0, -2.4), V(7.2, 0, 3.4), V(12.7, 0, -12.6),
     V(12.7, 0, 5), V(20, 0, -4.4), V(20, 0, 9.4), V(17.4, 0, 12.8), V(-2.9, 0, 7.6), V(-2.9, 0, -7.4), V(-19.9, y1, -11.6), V(-19.9, y1, 11.6), V(9.6, y1, 12.9), V(3, y1, -12.9),
     // (33 with these: a count that 7 divides would put two apes on one spot at the start)
