@@ -66,8 +66,9 @@ import { faceShapes, stabHole, round } from './gore/face.js';
 import { createGibs } from './gore/gibs.js';
 import { createBlood } from './gore/blood.js';
 import { createSkins } from './gore/skins.js';
-import { createSpatter, CLEAN } from './gore/spatter.js';
+import { createSpatter, CLEAN, SPAN } from './gore/spatter.js';
 import { createDying } from './gore/dying.js';
+import { createPrints } from './gore/prints.js';
 import { createTearing } from './gore/tear.js';
 import { createOrgans } from './gore/organs.js';
 import { createGuts } from './gore/guts.js';
@@ -1239,7 +1240,9 @@ function stepLocomotion(dt) {
 const GRAB_RADIUS = 0.08;     // m, how close the hand must be to a body's bounds to grab it
 const RIP_PULL = 0.4;         // m, how much further apart the hands must pull to rip a dummy (the body stretches first; 0.3 until Shady asked to see the stretch more, Dec 12)
 const THROW_MULT = 1.2;       // released objects keep this much of the hand's velocity
-const BLEED_TIME = 9;         // s, how long a ripped half keeps bleeding
+const BLEED_TIME = 9;         // s, how long a ripped half keeps bleeding hard
+const OOZE_TIME = 50;         // s, then it drips, slower and slower, and the pool under it goes on growing
+const HEART = { alive: 2.1, dying: 0.75, stop: 11 };   // beats a second in terror and at the very end; s from death to the last beat
 const LEG_GAP = 0.3;          // m, dummy space below the hips (legless apes sit on their hips)
 const COM_Y = 0.7;            // m, dummy center of mass above its feet (pivot for tumbling)
 const HALF_X = 0.1;           // m, a half's center of mass offset from the cut
@@ -2221,10 +2224,44 @@ function stepBody(b, dt) {
   b.obj.updateMatrixWorld();
 }
 
-const _n0 = new THREE.Vector3();
+const _n0 = new THREE.Vector3(), _low = new THREE.Vector3(), _pt = new THREE.Vector3();
+// An ape's heart (Shady, Dec 23: "blood pumps with the heartbeat, slows as they die"): racing while it lives, then slower and
+// weaker until it stops. All of its wounds beat together. -> { at: beats so far, force: 0..1 }
+let bleedTick = 0;
+function heartbeat(ape, dt) {
+  const H = (ape.beat ??= { at: Math.random(), force: 1, dead: 0, tick: -1 });
+  if (H.tick === bleedTick) return H;
+  H.tick = bleedTick;
+  if (ape.dead) H.dead += dt;
+  const k = Math.min(1, H.dead / HEART.stop);
+  H.force = (1 - k) ** 1.2;
+  H.at += dt * (HEART.alive + (HEART.dying - HEART.alive) * Math.min(1, k * 1.3)) * (k >= 1 ? 0 : 1 - 0.25 * k * Math.sin(H.at * 2.1) ** 2);
+  return H;
+}
+// what the hard bleeding leaves behind: a drop gathers at the lowest place of each wound, hangs, and falls; if the wound
+// lies on the floor it seeps out under it
+function ooze(b, dt) {
+  if (!b.wounds?.length) return;
+  b.ooze = (b.ooze ?? OOZE_TIME) - dt;
+  if (b.ooze <= 0) return;
+  const old = 1 - b.ooze / OOZE_TIME;
+  for (const w of b.wounds) {
+    if ((w.drop = (w.drop ?? rnd(0, 0.4)) - dt) > 0) continue;
+    w.drop = (0.22 + 2.6 * old * old) * rnd(0.7, 1.4) * (w.big ? 0.7 : 1);
+    _low.y = Infinity;
+    for (let i = 0; i < w.pts.length; i += 2) { w.piece.node.localToWorld(_pt.copy(w.pts[i])); if (_pt.y < _low.y) _low.copy(_pt); }
+    if (_low.y === Infinity || _low.y < -20) continue;
+    _pt.copy(_low); _pt.y -= 0.07;
+    const deep = pointInCollider(_pt, _n0);
+    if (deep > 0 && deep < 0.2 && _n0.y > 0.5) { const c = pointInCollider.last, edge = c?.max ? Math.min(_pt.x - c.min.x, c.max.x - _pt.x, _pt.z - c.min.z, c.max.z - _pt.z) : 1; if (edge > 0.05) blood.pour(_pt.x, _pt.y + deep, _pt.z, 4.5 * (1 - 0.6 * old), edge, true); }
+    else blood.drip(_low);
+  }
+}
 function stepBleeding(b, dt) {
-  if (b.bleed <= 0) return;
-  b.bleed -= dt;
+  if (b.bleed <= 0) { ooze(b, dt); return; }
+  const H = b.ape ? heartbeat(b.ape, dt) : null;
+  b.bleed -= dt * (H && H.force > 0.15 && b.wounds?.some((w) => w.spurt) ? 0.6 : 1);   // (as long as the heart pumps)
+  b.ooze = OOZE_TIME;
   if (b.kind === 'gib' || b.kind === 'organ') {
     if (Math.random() < 0.3) emitBlood(b.obj.position, _v2.set(0, -1, 0), 1, 0.2, 0.3);
     return;
@@ -2242,20 +2279,31 @@ function stepBleeding(b, dt) {
       if (d < 0.6 && strength > 0.05) { const deep = pointInCollider(_v2, _n0); if (deep && _n0.y > 0.5 && y - _v2.y - deep > -0.03) blood.smear(_v2.x, _v2.y + deep, _v2.z, dx, dz, (w.big ? 0.11 : 0.065) * (0.6 + 0.4 * strength)); }
       w.last.copy(_v);
     }
-    const beat = 0.35 + 0.65 * Math.max(0, Math.sin(clock.elapsedTime * 7 + b.phase)) ** 2;
+    const sys = (H.at % 1) / 0.42, push = sys < 1 ? Math.sin(Math.PI * sys) ** 0.7 : 0, beat = 0.3 + 0.7 * push * (0.3 + 0.7 * H.force);
     // out of a hole in the skin it keeps welling up and running down
     if (strength > 0.2) for (const w of b.wounds) if (w.shot && Math.random() < dt * 0.9 * strength) spatter.run(w.piece, _v.copy(w.pts[(Math.random() * w.pts.length) | 0]).add(w.piece.kit.center), rnd(0.08, 0.3), rnd(0.003, 0.0052));
-    // a cut artery spurts with the heartbeat: a jet arcing out of the wound, swelling and dying, weaker with every beat
-    const heart = clock.elapsedTime * (1.5 + 0.5 * strength) + b.phase, sys = (heart % 1) / 0.45;
-    if (sys < 1 && strength > 0.12) {
-      const push = Math.sin(Math.PI * sys) ** 0.7;
+    // a cut artery: with every beat a jet arcs out of the wound, swelling and dying, lower and weaker as the heart gives up.
+    // At its top it throws a narrow, fast spray ahead
+    const force = Math.min(1, strength * 1.6) * H.force;
+    if (push > 0 && force > 0.05) {
       for (const w of b.wounds) {
         if (!w.spurt) continue;
         w.piece.node.localToWorld(_v.copy(w.artery ?? w.pts[0]));
-        if (Math.floor(heart) !== w.beat) { w.beat = Math.floor(heart); (w.lean ??= new THREE.Vector3()).set(rnd(-0.22, 0.22), 0.16, rnd(-0.22, 0.22)); if (strength > 0.4) emitBlood(_v, _v2.copy(w.n).applyQuaternion(w.piece.node.getWorldQuaternion(_gq)), 10 * w.spurt, 1.6 + strength, 0.5); }
+        const first = Math.floor(H.at) !== w.beat;
+        if (first) { w.beat = Math.floor(H.at); w.sprayed = false; (w.lean ??= new THREE.Vector3()).set(rnd(-0.22, 0.22), 0.16, rnd(-0.22, 0.22)); }
         _v2.copy(w.n).applyQuaternion(w.piece.node.getWorldQuaternion(_gq)).add(w.lean).normalize();
-        blood.jet(_v, _v2, (0.5 + 2.7 * strength) * push * (0.7 + 0.3 * w.spurt), 190 * dt * w.spurt * (0.4 + 0.6 * strength), 0.0024 + 0.0016 * strength, dt);
+        if (first && force > 0.4) emitBlood(_v, _v2, 10 * w.spurt, 1.6 + force, 0.5);
+        if (!w.sprayed && sys > 0.35 && force > 0.25) { w.sprayed = true; for (let i = 0; i < 2; i++) emitBlood(_v, _v2, 7 * (0.4 + 0.6 * w.spurt), 2.6 + 2.2 * force, 0.45); }   // (fewer than 8 at once: no sheets, no mist)
+        blood.jet(_v, _v2, (0.45 + 3.1 * force) * push * (0.7 + 0.3 * w.spurt), 190 * dt * w.spurt * (0.4 + 0.6 * force), 0.0024 + 0.0018 * force, dt);
       }
+    }
+    // the slow part of it: heavy drops off the lowest edge
+    if ((b.dripT = (b.dripT ?? 0) - dt) < 0) {
+      b.dripT = rnd(0.12, 0.35) / Math.min(2, b.wounds.length);
+      const w = b.wounds[(Math.random() * b.wounds.length) | 0];
+      _low.y = Infinity;
+      for (let i = 0; i < w.pts.length; i += 2) { w.piece.node.localToWorld(_pt.copy(w.pts[i])); if (_pt.y < _low.y) _low.copy(_pt); }
+      if (_low.y < Infinity) blood.drip(_low);
     }
     b.bleedAcc += dt * (10 + 100 * strength) * beat * Math.min(2, b.wounds.length);
     while (b.bleedAcc >= 1) {
@@ -2532,23 +2580,27 @@ TONE_TEX.flipY = false; TONE_TEX.colorSpace = THREE.NoColorSpace; TONE_TEX.aniso
 // as dark red flesh, for the inside of the mouth.
 // stain: the mesh has a per-vertex 'stain' (0..1 blood on it: your hands, see HAND BLOOD)
 // bloodMap: what has landed on this ape (gore/spatter.js), laid out like the tone map
+const SWELL = 0.011;   // m, how far the worst bruise stands out
 function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, stain = false, bloodMap = null) {
   const mat = new THREE.MeshLambertMaterial({ color: fur, vertexColors: true, side: DS });
   mat.userData.skin = new THREE.Color(skin);
   mat.userData.skinHex = skin;
   mat.userData.bloodMap = { value: bloodMap };
+  mat.userData.bloodNow = { value: 0 };   // (what green in it would be now: how old the blood is)
   mat.userData.open = { value: 0 };   // 1: this ape was cut open (gore/skins.js): the skin's inside is raw flesh, not dark fur
   mat.userData.bloody = (map) => toneMat(mat.color.getHex(), mat.userData.skinHex, mouth, furInside, stain, map);
   const mouthCol = new THREE.Color(mouth);
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { furMap: { value: FUR_TEX }, skinMap: { value: SKIN_TEX }, toneMap: { value: TONE_TEX }, skinCol: { value: mat.userData.skin }, mouthCol: { value: mouthCol }, darkCol: { value: APE_DARK_COL } });
-    if (bloodMap) { sh.uniforms.bloodMap = mat.userData.bloodMap; sh.uniforms.uOpen = mat.userData.open; }
+    if (bloodMap) { sh.uniforms.bloodMap = mat.userData.bloodMap; sh.uniforms.uOpen = mat.userData.open; sh.uniforms.bloodNow = mat.userData.bloodNow; }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 tone;\nattribute vec2 toneUv;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;' + (stain ? '\nvStain = stain;' : ''));
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;' + (stain ? '\nvStain = stain;' : '') + (bloodMap ? `
+      if (tone.z > 0.5) { vec4 bT = textureLod(bloodMap, toneUv, 0.0); transformed += normal * (bT.b * bT.b * ${SWELL} * (1.0 - bT.a)); }   // a bruise swells` : ''));
+    if (bloodMap) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform sampler2D bloodMap;');
     if (stain) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stain;\nvarying float vStain;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\n' : '') + (bloodMap ? 'uniform sampler2D bloodMap;\nuniform float uOpen;\nfloat bLay = 0.0, bOn = 0.0;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
+      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\n' : '') + (bloodMap ? 'uniform sampler2D bloodMap;\nuniform float uOpen;\nuniform float bloodNow;\nfloat bLay = 0.0, bOn = 0.0, bSw = 0.0;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <map_fragment>', `
         vec3 tw = pow(abs(normalize(vTriN)), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
         vec3 furT = (texture2D(furMap, vTriP.zy * 7.0) * tw.x + texture2D(furMap, vTriP.xz * 7.0) * tw.y + texture2D(furMap, vTriP.xy * 7.0) * tw.z).rgb;
@@ -2582,17 +2634,28 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
           aWet = max(aWet, bS * (0.35 + 0.65 * bIn)); aBump = furT - 0.78 + 0.7 * vec3(bN - 0.5, 0.0, 0.5 - bN);
         } else diffuseColor.rgb *= vColor;${bloodMap ? `
         // what has landed on it and what runs down it: crisp, thin and red at the edge, dark where it is thick
-        bLay = gl_FrontFacing ? texture2D(bloodMap, vToneUv).r * step(0.5, vTone.z) : 0.0;
+        vec4 bT = gl_FrontFacing ? texture2D(bloodMap, vToneUv) * step(0.5, vTone.z) : vec4(0.0);
+        bLay = bT.r;
+        if (bT.b > 0.02) {   // a bruise under it: yellow and red at its edge, purple, nearly black where it is worst
+          bSw = bT.b * bT.b * (1.0 - bT.a);
+          float bU = bT.b * (0.8 + 0.4 * bNoise(vTriP * 60.0));
+          vec3 bC = mix(vec3(0.4, 0.2, 0.05), vec3(0.34, 0.025, 0.06), smoothstep(0.08, 0.3, bU));
+          bC = mix(bC, vec3(0.085, 0.012, 0.075), smoothstep(0.35, 0.85, bU));
+          diffuseColor.rgb = mix(diffuseColor.rgb, bC * (0.6 + 0.5 * furT.g), smoothstep(0.05, 0.42, bU) * mix(0.72, 0.93, sk));
+          aWet = max(aWet, 0.3 * smoothstep(0.35, 0.8, bU));   // (stretched tight, it shines)
+        }
+        float bOld = (bloodNow - bT.g) * ${SPAN.toFixed(1)}, bDry = smoothstep(12.0, 95.0, bOld) * (1.0 - 0.3 * smoothstep(0.7, 1.0, bLay));
         float bW = clamp(fwidth(bLay), 0.05, 0.25);
         float bAsh = smoothstep(0.05, 0.22, max(vColor.r, max(vColor.g, vColor.b)));   // (burnt black with the fur under it)
         bOn = smoothstep(0.3 - bW, 0.3 + bW, bLay + (furT.g - 0.78) * 0.3 * (1.0 - sk)) * step(0.02, bLay);
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.27, 0.005, 0.01), vec3(0.085, 0.001, 0.004), smoothstep(0.32, 0.85, bLay)) * (0.75 + 0.32 * furT.g) * mix(0.16, 1.0, bAsh), bOn * 0.97);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(mix(vec3(0.27, 0.005, 0.01), vec3(0.085, 0.001, 0.004), smoothstep(0.32, 0.85, bLay)), mix(vec3(0.085, 0.011, 0.007), vec3(0.028, 0.003, 0.003), smoothstep(0.32, 0.8, bLay)), bDry) * (0.75 + 0.32 * furT.g) * mix(0.16, 1.0, bAsh), bOn * 0.97);
         sk *= 1.0 - bOn;
-        aWet = max(aWet * bAsh, bOn * (0.6 + 0.4 * smoothstep(0.35, 0.8, bLay)) * (0.15 + 0.85 * bAsh));` : ''}`)
+        aWet = max(aWet * bAsh, bOn * (0.6 + 0.4 * smoothstep(0.35, 0.8, bLay)) * (0.15 + 0.85 * bAsh) * (1.0 - 0.85 * bDry));` : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${bloodMap ? `
         vec3 bPx = dFdx(-vViewPosition), bPy = dFdy(-vViewPosition), bR1 = cross(bPy, normal), bR2 = cross(normal, bPx);   // (it stands up from the skin a little)
         float bH = smoothstep(0.28, 0.75, bLay) * 0.0014, bDet = dot(bPx, bR1);
-        if (bOn > 0.0) aBump = mix(aBump, clamp(-sign(bDet) * (dFdx(bH) * bR1 + dFdy(bH) * bR2) / max(abs(bDet), 1e-9) / 0.7, vec3(-1.6), vec3(1.6)) + 0.15 * aBump, bOn);` : ''}`)
+        if (bOn > 0.0) aBump = mix(aBump, clamp(-sign(bDet) * (dFdx(bH) * bR1 + dFdy(bH) * bR2) / max(abs(bDet), 1e-9) / 0.7, vec3(-1.6), vec3(1.6)) + 0.15 * aBump, bOn);
+        if (bSw > 0.0) normal = normalize(normal + clamp(-sign(bDet) * (dFdx(bSw) * bR1 + dFdy(bSw) * bR2) * ${SWELL} / max(abs(bDet), 1e-9), vec3(-0.8), vec3(0.8)));` : ''}`)
       .replace('#include <lights_lambert_pars_fragment>', THREE.ShaderChunk.lights_lambert_pars_fragment.replace('reflectedLight.directDiffuse +=', `if (aWet > 0.0) {
             vec3 aN = normalize(geometryNormal + aBump * 0.7);
             aGlint += directLight.color * (saturate(dot(aN, directLight.direction)) * pow(saturate(dot(aN, normalize(directLight.direction + geometryViewDir))), 60.0));
@@ -4244,6 +4307,16 @@ const wounds = createWounds({ bodies, kit: () => APE_KIT, NET, emitBlood, playSo
 const holes = createHoles({ mat: HOLE_MAT, spatter, skins, emitBlood, flesh: () => flesh });   // bullet holes, also in living players (gore/holes.js)
 
 const marks = createMarks(scene, world);   // what shots and blades leave on walls, floors and props (look/marks.js)
+// bloody hand prints of everybody who walks through it (gore/prints.js)
+const _myHands = { L: null, R: null }, _inSight = [];
+const prints = createPrints({ blood, hit: pointInCollider,
+  me() {
+    _myHands.L = _myHands.R = null;
+    if (PLAYER_APE && !playerForm) for (const h of hands) { const S = sideOf(h); if (S && h.source && !LOST_ARMS[S] && PLAYER_APE.sides[S]?.hand) { const o = (h.printHand ??= { side: null, h }); o.side = PLAYER_APE.sides[S]; _myHands[S] = o; } }
+    return _myHands;
+  },
+  others() { _inSight.length = 0; for (const p of NET.apes?.() ?? []) if (p.ape && p.group.visible && p.hands && !p.look.hidden && !p.look.ghost) _inSight.push(p); return _inSight; },
+  soaked: (h) => { const b = h.held; return !b ? 0 : b.kind === 'gib' || b.kind === 'organ' ? 1 : b.wounds?.length && b.bleed > 0 ? 0.5 : 0; } });
 
 // cutting a body anywhere (gore/cut.js)
 const dying = createDying({ bodies, batches, spatter, emitBlood, playSound, eyeMat: EYE_MAT, kit: () => APE_KIT });   // eyes and mouths (gore/dying.js)
@@ -4325,7 +4398,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB?.kind === 'torso' && pA.kind === 'torso' && tearing.auto(b, 0.34)) return;   // (it tears by itself)
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, prints, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
 window.__proto.marks = marks;
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
@@ -6092,10 +6165,11 @@ const STEPS = [
   function woundsStep(dt) { wounds.step(dt); },
   function organsStep(dt) { organs.step(dt); },
   function duelStep(dt) { duel.step(dt); },
-  function bleedingStep(dt) { for (const b of bodies) stepBleeding(b, dt); },
+  function bleedingStep(dt) { bleedTick++; for (const b of bodies) stepBleeding(b, dt); },
   stepStrands,
   function gutsStep(dt) { guts.step(dt); },
   stepHandBlood, stepBlood,
+  function printsStep(dt) { prints.step(dt); },
   function dyingStep(dt) { dying.step(dt); },
   function spatterStep(dt) { spatter.step(dt); holes.step(); marks.step(); },
   stepMapButtons, stepModePickers,

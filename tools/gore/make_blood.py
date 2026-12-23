@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""The shapes blood makes on floors and walls: 16 of them, 256 px each, in assets/gore/blood.webp (4 x 4).
+"""The shapes blood makes on floors and walls: 20 of them, 256 px each, in assets/gore/blood.webp (4 across, 5 down).
 
   row 0  pools            row 1  two splats of big drops, with spikes and satellites; two smears (dragged along x)
+  row 4  prints of bloody hands: two of the left one, two of the right
   row 2  drops that came in at a slant (flying toward +x)      row 3  a splat on a wall with runs going down
 
 Grey is how thick the blood lies: 0.3 is the edge. gore/blood.js draws everything above a level that sinks from 1 to
@@ -127,9 +128,30 @@ def run(k):
     return edge(f)
 
 
-cells = [pool(k) for k in range(4)] + [splat(k + 10) for k in range(2)] + [smear(k + 40) for k in range(2)] + [slant(k + 20) for k in range(4)] + [run(k + 30) for k in range(4)]
+# the hand that was set down in it: the left one, palm, two thick fingers ahead (up) and the thumb to the right
+def print_(k, flip):
+    r = np.random.default_rng(k + 90)
+    x = -X if flip else X
+    def seg(x0, y0, x1, y1, w0, w1):                  # a finger, joint to tip
+        dx, dy = x1 - x0, y1 - y0
+        t = np.clip(((x - x0) * dx + (Y - y0) * dy) / (dx * dx + dy * dy), 0, 1)
+        return np.hypot(x - x0 - dx * t, Y - y0 - dy * t) / (w0 + (w1 - w0) * t)
+    j = lambda s=0.02: r.normal(0, s)
+    parts = [seg(-0.12, -0.42 + j(), 0.12, -0.36 + j(), 0.3, 0.27), seg(-0.22, -0.18, 0.2, -0.16, 0.2, 0.19),      # heel and ball of the palm
+             seg(-0.24, 0.12, -0.31 + j(), 0.34, 0.115, 0.12), seg(-0.32, 0.47, -0.34 + j(), 0.7 + j(), 0.125, 0.115),
+             seg(0.14, 0.14, 0.17 + j(), 0.38, 0.115, 0.12), seg(0.18, 0.5, 0.19 + j(), 0.77 + j(), 0.125, 0.115),
+             seg(0.44, -0.2, 0.56 + j(), -0.02, 0.11, 0.115), seg(0.61, 0.08, 0.68 + j(), 0.25 + j(), 0.12, 0.105)]
+    d = np.min([p for p in parts], 0) + 0.05 * lumps(26, k)
+    press = np.clip((1.06 - d) / 0.16, 0, 1)           # pressed out to a rim, thin in the middle
+    rim = np.exp(-((d - 0.86) / 0.1) ** 2)
+    skin = 0.5 + 0.5 * np.sin((np.hypot(x * 1.1, Y - 0.1) + 0.02 * lumps(7, k + 2)) * 150)   # the lines of the skin
+    f = press * (0.56 + 0.14 * rim + 0.1 * lumps(9, k + 1) + 0.09 * lumps(3, k + 3) - 0.1 * skin)
+    return edge(gaussian_filter(np.clip(f, 0, 0.95), 0.6 * SS))
+
+
+cells = [pool(k) for k in range(4)] + [splat(k + 10) for k in range(2)] + [smear(k + 40) for k in range(2)] + [slant(k + 20) for k in range(4)] + [run(k + 30) for k in range(4)] + [print_(0, False), print_(1, False), print_(0, True), print_(1, True)]
 small = [c.reshape(N, SS, N, SS).mean((1, 3)) for c in cells]
-sheet = np.concatenate([np.concatenate(small[r * 4:r * 4 + 4], 1) for r in range(4)], 0)
+sheet = np.concatenate([np.concatenate(small[r * 4:r * 4 + 4], 1) for r in range(5)], 0)
 out = Path(__file__).resolve().parents[2] / '03-ape-gore-playground/assets/gore/blood.webp'
 Image.fromarray((np.clip(sheet, 0, 1) * 255).astype(np.uint8)).save(out, quality=82, method=6)
 print(out.name, out.stat().st_size // 1024, 'KB')
