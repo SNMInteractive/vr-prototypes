@@ -13,14 +13,15 @@
 // Online: your own game decides what your weapons hit and tells everyone (messages 'sh', 'hit', 'bm'); things
 // lying about are 'take'n and dropped ('dw') the same for all.
 import * as THREE from 'three';
-import { KINDS, SPEC } from './models.js';
+import { KINDS, SPEC, stands } from './models.js';
+import { createFlight } from './flight.js';
 import { GRAB } from '../baboon/hunt.js';
 import { BABOON_EYE_HEIGHT } from '../baboon/monster.js';
 
 const HEADSHOT = 2, REACH = 0.32;
-// what a hand holds, with your pose (net.js 'aw'): the left hand's kind + 16 x the right's, then these
-export const AW = { dead: 256, safe: 512, burn: 1024, bone: 2048 };   // bone: Bonegrin (the playground's fruit)
-export const heldKind = (aw, S) => KINDS[S === 'L' ? aw & 15 : (aw >> 4) & 15] ?? '';
+// what a hand holds, with your pose (net.js 'aw'): the left hand's kind + 64 x the right's, then these
+export const AW = { dead: 4096, safe: 8192, burn: 16384, bone: 32768, onL: 65536, onR: 131072 };   // bone: Bonegrin (the playground's fruit); on: the flamethrower in that hand is pouring
+export const heldKind = (aw, S) => KINDS[S === 'L' ? aw & 63 : (aw >> 6) & 63] ?? '';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 export const arr = (v) => [r2(v.x), r2(v.y), r2(v.z)];
@@ -36,7 +37,7 @@ export function createArms(G, W, sound, X) {
   // ---------- weapons lying about: on their pads, or dropped ----------
   const hands = { L: null, R: null };   // what you hold: { kind, ammo, mesh, plate, src, at, id, wait, ... }
   const items = new Map();              // dropped: id -> { id, kind, ammo, mesh, p, v, acc, t, rest }
-  const lies = (kind) => SPEC[kind].melee, stands = (kind) => kind === 'fruit' || kind === 'molotov';
+  const lies = (kind) => SPEC[kind].melee || kind === 'disc';
   function setUpPads(pads, group) {
     for (const p of pads) {
       p.mesh = W.make(p.kind);
@@ -46,10 +47,11 @@ export function createArms(G, W, sound, X) {
       if (p.rot) p.mesh.rotation.set(...p.rot, 'YXZ');
       else if (p.still) p.mesh.rotation.set(0, lies(p.kind) ? Math.PI : 0, 0);
       group.add(p.mesh);
+      for (const m of p.mesh.children) if (m.material === W.metalMat || m.material === W.matteMat) G.batches?.add(m);   // (all the pads together: one draw for the metal, one for the rest)
     }
   }
   const HOVER = 0.42;
-  const padAt = (p, out) => out.copy(p.pos).setY(p.pos.y + (p.rot ? 0 : p.still ? (lies(p.kind) ? 0.1 : 0.04) : HOVER));
+  const padAt = (p, out) => out.copy(p.pos).setY(p.pos.y + (p.rot ? 0 : p.still ? (lies(p.kind) ? 0.1 : 0.04) : HOVER + (SPEC[p.kind].float ?? 0)));
   function stepPads(dt) {
     clockT += dt;
     for (const p of X.pads()) {
@@ -79,8 +81,11 @@ export function createArms(G, W, sound, X) {
   const STEP = 1 / 90, LIE_R = 0.05, _n = new THREE.Vector3();
   function stepItem(it, dt) {
     it.t += dt;
+    if (it.gone) { it.mesh.visible = false; return; }
+    if (it.fuse != null) { air.fuse(it, dt); if (!items.has(it.id)) return; }
+    if (it.fly) { air.step(it, dt); return; }
     if (it.in) {   // left in a body
-      if (X.flesh?.lodged(it.in, it.mesh)) { it.p.copy(it.mesh.position); it.t = 0; it.rest = false; it.late = 0; return; }
+      if (X.flesh?.lodged(it.in, it.mesh)) { it.p.copy(it.mesh.position); if (!SPEC[it.kind].loose) it.t = 0; it.rest = false; it.late = 0; return; }
       if ((it.late = (it.late ?? 0) + dt) < (it.wait ?? 0)) return;
       it.in = null; it.v.set(0, 0, 0);
     }
@@ -90,7 +95,7 @@ export function createArms(G, W, sound, X) {
       it.acc -= STEP;
       it.v.y -= 9 * STEP;
       it.p.addScaledVector(it.v, STEP);
-      if (it.live && it.t > 0.06 && hitsFlesh(it)) { it.rest = true; it.broke = _n.copy(it.v).negate().normalize().clone(); break; }
+      if (SPEC[it.kind].breaks && it.live && it.t > 0.06 && hitsFlesh(it)) { it.rest = true; it.broke = _n.copy(it.v).negate().normalize().clone(); break; }
       for (const c of X.colliders()) {
         const { min: a, max: b } = c, p = it.p, r = LIE_R;
         if (p.x < a.x - r || p.x > b.x + r || p.y < a.y - r || p.y > b.y + r || p.z < a.z - r || p.z > b.z + r) continue;
@@ -100,7 +105,7 @@ export function createArms(G, W, sound, X) {
         const ax = 'xyz'[k >> 1], s = k & 1 ? 1 : -1;
         p[ax] += s * d[k];
         if (SPEC[it.kind].breaks && it.v[ax] * s < -SPEC[it.kind].breaks) { it.rest = true; it.broke = new THREE.Vector3().setComponent(k >> 1, s); break; }
-        if (it.v[ax] * s < 0) it.v[ax] *= -0.25;
+        if (it.v[ax] * s < 0) it.v[ax] *= SPEC[it.kind].fuse ? -0.42 : -0.25;
         if (k === 3) { it.v.x *= 0.9; it.v.z *= 0.9; if (it.v.lengthSq() < 0.05) it.rest = true; }
       }
       if (it.p.y < -3) { it.p.y = 0.1; it.rest = true; }
@@ -125,19 +130,22 @@ export function createArms(G, W, sound, X) {
   function stepItems(dt) {
     for (const it of [...items.values()]) {
       stepItem(it, dt);
+      if (!items.has(it.id)) continue;               // (it blew up)
+      if (it.gone) { if (it.t > 6) removeItem(it.id); continue; }
       if (it.broke) { if (it.live) burst(it, it.broke); else if (it.t > 6) removeItem(it.id); else it.mesh.visible = false; continue; }   // (theirs: their game says where)
-      if (it.kind === 'fruit') { it.mesh.rotation.y += dt * 0.8; it.mesh.position.y = it.p.y + 0.06 + Math.sin(clockT * 2.4) * 0.015; } else if (it.t > (it.ammo === 0 && SPEC[it.kind].pellets ? 3 : X.lie)) removeItem(it.id);
+      if (it.kind === 'fruit') { it.mesh.rotation.y += dt * 0.8; it.mesh.position.y = it.p.y + 0.06 + Math.sin(clockT * 2.4) * 0.015; } else if (it.t > (it.ammo === 0 && SPEC[it.kind].gun ? 3 : X.lie)) removeItem(it.id);
     }
   }
 
   // ---------- in your hands ----------
   const _gq = new THREE.Quaternion();
+  const RINGS = { katana: 1, dagger: 1.5, cleaver: 1.25, scythe: 0.8, spear: 1.1, disc: 1.35 };   // the ring of steel as you take it
   function hold(h, kind, ammo, src, id) {
     const S = handSide(h), mesh = W.make(kind), H = { kind, ammo, mesh, src, id, S, h, at: performance.now(), wait: 0, fired: true, tilt: 0.55, side: 0, kick: 0, swung: 0, clangT: 0, hits: new Map(), prev: null };
-    if (SPEC[kind].pellets) {
+    if (SPEC[kind].gun) {
       Object.assign(H, W.rayTilt(h));
       H.plate = W.makePlate();
-      H.plate.position.set(0, 0.137, kind === 'pistol' ? 0.03 : 0.0);   // standing on the back of the gun, clear of your hand
+      H.plate.position.set(0, ...(SPEC[kind].plate ?? [0.137, 0]));   // standing on the back of the gun, clear of your hand
       H.plate.rotation.x = -0.25;
       H.plate.userData.draw(ammo);
       mesh.add(H.plate);
@@ -147,7 +155,7 @@ export function createArms(G, W, sound, X) {
     placeInHand(H);
     G.pulse(h, 0.6, 60);
     sound('pick', h.pos, 0.8, 1, 1.5);
-    if (kind === 'katana' || kind === 'dagger') sound('shing', h.pos, 0.6, kind === 'dagger' ? 1.5 : 1, 1.5);
+    if (RINGS[kind]) sound('shing', h.pos, 0.6, RINGS[kind], 1.5);
     if (kind === 'molotov') sound('light', h.pos, 0.8, 1, 1.5);   // the rag catches as you take it
     if (kind === 'fruit') say('THE BONE FRUIT', 'HOLD IT TO YOUR MOUTH TO EAT IT', 4, '#ff8a70');
     return H;
@@ -180,8 +188,11 @@ export function createArms(G, W, sound, X) {
     W.same(it.mesh, H.mesh);
     if (b) { it.in = b; X.flesh.lodged(b, it.mesh); }
     if (H.kind === 'molotov') { it.live = true; thrown(it); }
-    send({ k: 'dw', i: id, w: KINDS.indexOf(H.kind), n: H.ammo, p, v, y: yaw, b });
+    const f = !b && it.v.length() > (SPEC[H.kind].flies ? 4 : 1.8) && (SPEC[H.kind].flies || SPEC[H.kind].fuse) ? 1 : undefined;   // (put down it just lies there; thrown it flies, or its fuse burns)
+    if (f) sendOff(it, true);
+    send({ k: 'dw', i: id, w: KINDS.indexOf(H.kind), n: H.ammo, p, v, y: yaw, b, f });
   }
+  const sendOff = (it, mine) => { if (SPEC[it.kind].flies) air.start(it, mine); else { it.live = mine; it.fuse = SPEC[it.kind].fuse; } };
   const thrown = (it) => { if (it.v.length() > 2) it.spin = 9; };   // (a bottle turns over as it flies)
   const dropBoth = () => { drop('L'); drop('R'); };
   const emptyHands = () => { takeAway('L'); takeAway('R'); };
@@ -192,7 +203,7 @@ export function createArms(G, W, sound, X) {
     let best = null, bestD = REACH;
     if (X.open()) {
       X.pads().forEach((p, i) => { if (p.t <= 0) { const d = padAt(p, _v).distanceTo(h.pos); if (d < bestD) { bestD = d; best = { pad: p, i }; } } });
-      for (const it of items.values()) { if (it.broke || (it.live && !it.rest)) continue; const d = it.p.distanceTo(h.pos); if (d < bestD) { bestD = d; best = { it }; } }
+      for (const it of items.values()) { if (it.broke || it.gone || it.fly || it.fuse != null || SPEC[it.kind].loose || (it.live && !it.rest)) continue; const d = it.p.distanceTo(h.pos); if (d < bestD) { bestD = d; best = { it }; } }
     }
     if (!best) return false;
     if (best.pad) {
@@ -342,12 +353,26 @@ export function createArms(G, W, sound, X) {
     }
     return hits;
   }
+  // a crossbow or a rocket launcher: the thing it shoots flies off as an item of its own (flight.js)
+  function launch(H) {
+    const sp = SPEC[H.kind], h = H.h;
+    H.mesh.updateWorldMatrix(true, false);
+    const d = new THREE.Vector3(0, 0, -1).transformDirection(H.mesh.matrixWorld), o = _o.set(0, sp.high ?? 0.068, -sp.muzzle).applyMatrix4(H.mesh.matrixWorld);
+    if (!clear(h.pos, o)) o.copy(h.pos);
+    const id = myNr() * 1000 + (uid++ % 1000), p = arr(o), v = arr(_v2.copy(d).multiplyScalar(sp.v));
+    sendOff(addItem(id, sp.shoots, 0, p, v), true);
+    send({ k: 'dw', i: id, w: KINDS.indexOf(sp.shoots), n: 0, p, v, y: 0, f: 1 });
+    H.kick = Math.min(0.9, H.kick + sp.kick);
+    G.pulse(h, 1, 120);
+    if (H.kind === 'rocket') G.velocity.addScaledVector(d, -1.3);
+  }
   function fire(H) {
     const sp = SPEC[H.kind], h = H.h;
     H.wait = sp.wait;
     if (H.ammo <= 0) { sound('dry', h.pos, 0.7, 1, 1.5); G.pulse(h, 0.3, 30); H.wait = 0.2; if (!H.told) { H.told = true; say('EMPTY', 'DROP IT AND TAKE ANOTHER ONE', 2, '#ffb040'); } return; }
     H.ammo--;
     H.plate.userData.draw(H.ammo);
+    if (sp.shoots) { launch(H); return; }
     H.mesh.updateWorldMatrix(true, false);
     const d = new THREE.Vector3(0, 0, -1).transformDirection(H.mesh.matrixWorld), o = _o.set(0, 0.068, -sp.muzzle).applyMatrix4(H.mesh.matrixWorld);
     if (!clear(h.pos, o)) o.copy(h.pos);   // the barrel is poked into a wall: the shot stays on your side
@@ -355,7 +380,8 @@ export function createArms(G, W, sound, X) {
     const hits = pellets(H.kind, start, d, seed, true);
     shotFx(H.kind, start, d);
     H.kick = Math.min(0.9, H.kick + sp.kick);
-    G.pulse(h, 1, H.kind === 'shotgun' ? 130 : 70);
+    G.pulse(h, sp.auto ? 0.6 : 1, H.kind === 'shotgun' || H.kind === 'rifle' ? 130 : sp.auto ? 40 : 70);
+    if (H.kind === 'rifle') G.velocity.addScaledVector(d, -0.6);
     if (H.kind === 'shotgun') G.velocity.addScaledVector(d, -1.1);   // it shoves you back a little
     const out = [];
     for (const [key, x] of hits) {
@@ -368,9 +394,9 @@ export function createArms(G, W, sound, X) {
     send({ k: 'sh', w: KINDS.indexOf(H.kind), a: arr(start), d: [d.x, d.y, d.z].map((v) => Math.round(v * 1e4) / 1e4), s: seed, ...(out.length ? { h: out } : {}) });
   }
   function shotFx(kind, o, d) {
-    W.flash(o, d, kind === 'shotgun' ? 0.5 : 0.3);
-    if (kind === 'pistol') W.shell(_v.copy(o).addScaledVector(d, -0.22), _v2.crossVectors(d, UP).normalize());
-    sound(kind, o, kind === 'shotgun' ? 1.8 : 1.3, 1, kind === 'shotgun' ? 6 : 4.5);
+    W.flash(o, d, kind === 'shotgun' ? 0.5 : kind === 'rifle' ? 0.42 : kind === 'smg' ? 0.22 : 0.3);
+    if (kind !== 'shotgun') W.shell(_v.copy(o).addScaledVector(d, kind === 'rifle' ? -0.62 : -0.22), _v2.crossVectors(d, UP).normalize());
+    sound(kind, o, kind === 'shotgun' ? 1.8 : kind === 'rifle' ? 2 : kind === 'smg' ? 1 : 1.3, 1, kind === 'shotgun' || kind === 'rifle' ? 6 : 4.5);
   }
   function bleed(at, d, dmg) {
     G.emitBlood(at, _v2.copy(d).setY(d.y + 0.3).normalize(), Math.min(26, 5 + dmg * 0.25), 2.2, 1.1);
@@ -393,8 +419,8 @@ export function createArms(G, W, sound, X) {
     const sp = SPEC[H.kind], now = performance.now() / 1000;
     H.mesh.updateWorldMatrix(true, false);
     const x = sp.edge ?? 0.01;
-    _ba.set(x, sp.blade[0], 0).applyMatrix4(H.mesh.matrixWorld);
-    _bb.set(sp.tip ?? x, sp.blade[1], 0).applyMatrix4(H.mesh.matrixWorld);
+    if (sp.line) { _ba.set(...sp.line[0], 0); _bb.set(...sp.line[1], 0); } else { _ba.set(x, sp.blade[0], 0); _bb.set(sp.tip ?? x, sp.blade[1], 0); }
+    _ba.applyMatrix4(H.mesh.matrixWorld); _bb.applyMatrix4(H.mesh.matrixWorld);
     // how fast the outer blade moves against your own body: running into someone doesn't cut, swinging does
     _rel.lerpVectors(_ba, _bb, 0.7).sub(G.camera.getWorldPosition(_eye));
     if (!H.prev) { H.prev = { a: _ba.clone(), b: _bb.clone(), rel: _rel.clone(), sp: 0 }; return; }
@@ -404,20 +430,21 @@ export function createArms(G, W, sound, X) {
     H.prev.sp += (v - H.prev.sp) * Math.min(1, dt * 40);
     const speed = H.prev.sp, live = X.live();
     if (speed > sp.speed[0] * 1.6 && now - H.swung > 0.45) { H.swung = now; sound('swing', _bb, 0.5, sp.pitch ?? 1.05, 1.5); }
-    if (live) X.flesh?.blade(H, sp, H.prev.a, H.prev.b, _ba, _bb, _sw, speed, dt);
+    if (live && sp.club) X.flesh?.club(H, sp, H.prev.a, H.prev.b, _ba, _bb, speed);
+    else if (live) X.flesh?.blade(H, sp, H.prev.a, H.prev.b, _ba, _bb, _sw, speed, dt);
     if (speed > sp.speed[0]) {
       const k = THREE.MathUtils.clamp((speed - sp.speed[0]) / (sp.speed[1] - sp.speed[0]), 0, 1), base = sp.dmg[0] + (sp.dmg[1] - sp.dmg[0]) * k;
       const strike = (shapes, key) => {   // the blade's path this frame against one ape
         let best = null;
         for (let i = 1; i <= 4; i++) {
           _ca.lerpVectors(H.prev.a, _ba, i / 4); _cb.lerpVectors(H.prev.b, _bb, i / 4);
-          for (const s of shapes) { const d = segSeg(_ca, _cb, s.a, s.b) - s.r; if (d < 0.02 && (!best || (s.part === 'head' && best.part !== 'head'))) best = { part: s.part, at: _c1.clone() }; }
+          for (const s of shapes) { const d = segSeg(_ca, _cb, s.a, s.b) - s.r - (sp.club?.r ?? 0); if (d < 0.02 && (!best || (s.part === 'head' && best.part !== 'head'))) best = { part: s.part, at: _c1.clone() }; }
           if (best) break;
         }
         const cooling = best && now - (H.hits.get(key) ?? -9) < sp.cool;
         if (best) H.hits.set(key, now);      // (one swing, one cut: it has to come out of them before it cuts again)
         if (cooling) return null;
-        if (best) { G.pulse(H.h, 0.9, 80); sound('cut', best.at, 1.1, 1, 2.5); }
+        if (best) { G.pulse(H.h, 0.9, 80); if (sp.club) G.punchFx(best.at, _v.copy(_sw).normalize().clone(), 0.5 + 0.5 * k, best.part === 'head'); else sound('cut', best.at, 1.1, 1, 2.5); }
         return best;
       };
       for (const y of X.dummies()) { const b = strike(y.shapes, y); if (b) { y.hit(base * (b.part === 'head' ? 1.4 : 1)); W.spray(b.at, _v.copy(_sw).normalize(), 0xc8a452, 10); } }
@@ -438,12 +465,16 @@ export function createArms(G, W, sound, X) {
   }
   function onMelee(d, from) {   // (a hit from a blade, or a broken bone: gore/duel.js)
     const dir = new THREE.Vector3().fromArray(d.d), at = new THREE.Vector3().fromArray(d.a);
-    if (KINDS[d.w] === 'fist') G.punchFx(at, dir, Math.min(1, d.n / 24), d.p === 'head');
-    else { bleed(at, dir, d.n); sound('cut', at, 1.1, 1, 2.5); }
+    const sp = SPEC[KINDS[d.w]];
+    if (!sp) return;
+    if (sp.jet) { if (d.v === myNr()) X.fire.catchMe(from); }
+    else if (KINDS[d.w] === 'fist') G.punchFx(at, dir, Math.min(1, d.n / 24), d.p === 'head');
+    else { bleed(at, dir, d.n); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else sound('cut', at, 1.1, 1, 2.5); }
     X.takeHit(d.v, from, d.n, d.p, KINDS[d.w], dir, d);
   }
 
   function stepHands(dt) {
+    air.begin(dt);
     for (const S of ['L', 'R']) {
       const H = hands[S];
       if (!H) continue;
@@ -455,8 +486,10 @@ export function createArms(G, W, sound, X) {
       if (H.ease) { H.ease.t += dt; placeInHand(H); }
       if (SPEC[H.kind].melee) { stepBlade(H, dt); continue; }
       if (H.kind === 'molotov') { X.fire.flame(rag(H.mesh), 0.11, S === 'L' ? 1 : 2); continue; }
+      if (!SPEC[H.kind].gun) continue;                     // (a grenade, a saw disc: only thrown)
       const v = H.h.source.gamepad?.buttons?.[0]?.value ?? 0;
-      if (v < 0.35) H.fired = false;                       // (a pull a shot: no automatic fire)
+      if (SPEC[H.kind].jet) { H.on = v > 0.5 && H.ammo > 0 && X.live(); if (H.on) air.pour(H, dt); else if (v > 0.55 && !H.fired && H.ammo <= 0) { H.fired = true; fire(H); } if (v < 0.35) H.fired = false; continue; }
+      if (v < 0.35 || (SPEC[H.kind].auto && H.ammo > 0)) H.fired = false;   // (a pull a shot, but for the machine gun)
       if (v > 0.55 && !H.fired && H.wait <= 0 && X.live()) { H.fired = true; fire(H); }
     }
   }
@@ -493,32 +526,34 @@ export function createArms(G, W, sound, X) {
         m.position.copy(W.gripPos(kind, _gp)).applyQuaternion(p.handQ[S]).add(p.hands[S]).add(p.group.position);
         m.quaternion.copy(p.handQ[S]).multiply(W.gripQuat(kind, _gq));
         bloody(t[S], dt);
+        if (SPEC[kind].jet && (p.aw & (S === 'L' ? AW.onL : AW.onR))) { air.jet(m, nr); t[S].noise = (t[S].noise ?? 0) - dt; if (t[S].noise <= 0) { t[S].noise = 0.27; sound('jet', m.position, 0.9, 1, 3); } }
         if (kind === 'molotov') X.fire.flame(rag(m), 0.11, nr * 2 + (S === 'L' ? 0 : 1));
       }
     }
   }
-  const code = () => KINDS.indexOf(hands.L?.kind ?? '') + 16 * KINDS.indexOf(hands.R?.kind ?? '');
+  const code = () => KINDS.indexOf(hands.L?.kind ?? '') + 64 * KINDS.indexOf(hands.R?.kind ?? '') + (hands.L?.on ? AW.onL : 0) + (hands.R?.on ? AW.onR : 0);
 
   // ---------- messages ----------
-  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0 && x[1] < 1e6), items: [...items.values()].filter((it) => !it.broke).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p), it.in ?? 0]) });
+  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0 && x[1] < 1e6), items: [...items.values()].filter((it) => !it.broke && !it.gone && !it.fly && it.fuse == null).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p), it.in ?? 0]) });
   function setList(d) {   // you came in while they were at it: what lies where
     (d.pads ?? []).forEach(([i, t]) => { const p = X.pads()[i]; if (p) p.t = t; });
     for (const [id, w, n, p, b] of d.items ?? []) if (W.has(KINDS[w])) { const it = addItem(id, KINDS[w], n, p, [0, 0, 0]); if (b) { it.in = b; it.wait = 6; } }   // (its body may still be on the way)
   }
   function onMessage(d, from) {   // true: it was one of these
     if (d.k === 'take') onTake(d, from);
-    else if (d.k === 'dw') { if (W.has(KINDS[d.w])) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; if (d.b) { it.in = d.b; it.wait = 1.5; X.flesh?.lodged(d.b, it.mesh); } if (it.kind === 'molotov') thrown(it); } }
+    else if (d.k === 'dw') { if (W.has(KINDS[d.w])) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; if (d.b) { it.in = d.b; it.wait = 1.5; X.flesh?.lodged(d.b, it.mesh); } if (it.kind === 'molotov') thrown(it); if (d.f) sendOff(it, false); } }
     else if (d.k === 'sh') onShot(d, from);
     else if (d.k === 'hit') onMelee(d, from);
     else if (d.k === 'bm') { removeItem(d.i); X.fire.burst(new THREE.Vector3().fromArray(d.p), new THREE.Vector3().fromArray(d.n), d.s, from); }
-    else return false;
+    else return air.onMessage(d, from);
     return true;
   }
-  function clearAll() { emptyHands(); clearItems(); for (const nr of [...theirs.keys()]) forget(nr); }
+  function clearAll() { emptyHands(); clearItems(); air.clear(); for (const nr of [...theirs.keys()]) forget(nr); }
 
-  const GRIPS = { fruit: { index: 0.45, big: 0.5, thumb: 0.4, wide: true }, melee: { index: 0.9, big: 0.95, thumb: 0.9 }, molotov: { index: 0.88, big: 0.92, thumb: 0.85 }, gun: { index: 0.38, big: 0.9, thumb: 0.85 } };
+  const GRIPS = { fruit: { index: 0.45, big: 0.5, thumb: 0.4, wide: true }, melee: { index: 0.9, big: 0.95, thumb: 0.9 }, molotov: { index: 0.88, big: 0.92, thumb: 0.85 }, grenade: { index: 0.6, big: 0.68, thumb: 0.6 }, disc: { index: 0.9, big: 0.95, thumb: 0.9 }, gun: { index: 0.38, big: 0.9, thumb: 0.85 } };
+  const air = createFlight(G, W, X, sound, { items, removeItem, rayWorld, wallSide: _hitN, rayApes, segSeg, shapesOf, clear, bleed, mark, arr });
   return {
-    hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
+    air, hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
     rayWorld, clear, shapesOf, segSeg, rayApes, fire, mark, bleed, code, list, setList, clearAll, handSide,
     handGrip: (h) => { const H = hands[h.source ? handSide(h) : 'L']; return H?.h === h ? GRIPS[H.kind] ?? (SPEC[H.kind].melee ? GRIPS.melee : GRIPS.gun) : null; },
     torchHand: () => (hands.R && !hands.L ? G.hands.find((h) => h.handedness === 'left') ?? null : null),

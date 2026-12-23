@@ -199,6 +199,9 @@ export function buildPit(parent) {
   P('shotgun', 11.2, 2.6, 0); P('shotgun', -11.2, 2.6, 0);             // on the bridges
   P('shotgun', 0, 0.8, 2.2); P('axe', 0, 0.8, -2.2);                   // at the altar
   fruit.push(V(11.2, 0, 1.9), V(-11.2, 0, -1.9));                      // under the bridges
+  // the later weapons (Shady, Dec 23: "add moreeeee weapons"): where, and what lies there on each of the four sides
+  for (const [x, z, ...kinds] of [[7.1, -2.5, 'smg', 'crossbow', 'smg', 'rifle'], [13.9, -6.9, 'spear', 'bat', 'spear', 'bat'], [9.1, -6.9, 'cleaver', 'grenade', 'cleaver', 'grenade'],
+    [3.1, -5.3, 'hammer', 'scythe', 'disc', 'crossbow'], [4.3, -13.7, 'grenade', 'disc', 'grenade', 'flamer'], [11.5, -2.5, 'rocket', 'scythe', 'flamer', 'hammer']]) kinds.forEach((kind, q) => { const p = turn(q, x, z); P(kind, p[0], 0, p[1]); });
   return {
     ...B, name: 'THE BONE PIT', step, pads, spawns, fruit, loadModels,
     env: { background: 0xb45a34, fog: [18, 62], hemi: 1.25, hemiColors: [0xe4bcc4, 0x7a4a34] },
