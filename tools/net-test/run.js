@@ -572,6 +572,7 @@ async function solidChecks(browser) {
         const w = H.h.grip.getWorldPosition(X.V([0, 0, 0]));
         await X.hand('right', [w.x, 1.95, w.z]); await X.head(3, 0, 3, [0, -1]);
         for (const [up, edge, y] of [[[0.05, -1, 0.05], [1, 0, 0], 0.3], [[0.3, -1, -1], [0, -1, 0], 0.25], [[0, 0, -1], [0, -1, 0], 0.13]]) {
+          if (X.w.hands.R !== H) return { ...out, kind: `${kind} fell` };
           X.quat('right', X.turn('right', up, edge)); await X.frames(2);
           await X.hand('right', [3, 1.95, 2.45]);
           const b0 = body.position.clone(), y0 = c.position.y;

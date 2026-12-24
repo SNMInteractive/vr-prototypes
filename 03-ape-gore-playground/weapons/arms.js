@@ -190,7 +190,7 @@ export function createArms(G, W, sound, X) {
         H.clangT = now;
       }
     }
-    H.met = true; H.metT = now;
+    H.met = true; H.metT = now; (H.metN ??= new THREE.Vector3()).copy(r.n);
     put(h, r.p, r.q);
   }
   function put(h, p, q) {   // the hand you see goes here (world)
@@ -526,11 +526,19 @@ export function createArms(G, W, sound, X) {
     H.prev.a.copy(_ba); H.prev.b.copy(_bb); H.prev.rel.copy(_rel);
   }
   // Where the blade runs into a wall, floor or prop it scores it, from where it went in to where it came out (look/marks.js)
-  const _sc = new THREE.Vector3();
+  // (your own stops on it, keepOut: then where it lies against it, from the point back)
+  const _sc = new THREE.Vector3(), _sf = new THREE.Vector3(), _sd = new THREE.Vector3();
   function score(H, fast) {
-    const len = _sc.subVectors(_bb, _ba).length(), d = _sc.divideScalar(len), t = fast ? rayWorld(_ba, d, len) : len, M = H.score;
-    if (t < len && _hitN.lengthSq() > 0) {
-      const at = _v.copy(_ba).addScaledVector(d, t);
+    const len = _sc.subVectors(_bb, _ba).length(), d = _sc.divideScalar(len), M = H.score;
+    let t = fast ? rayWorld(_ba, d, len) : len, on = t < len && _hitN.lengthSq() > 0;
+    _sf.copy(_ba).addScaledVector(d, t);
+    if (!on && fast && H.met) for (let i = 0; i < 4 && !on; i++) {
+      const from = _v.lerpVectors(_bb, _ba, i / 5), far = 0.035;
+      t = rayWorld(from, _sd.copy(H.metN).negate(), far); on = t < far && _hitN.lengthSq() > 0;
+      if (on) _sf.copy(from).addScaledVector(_sd, t);
+    }
+    if (on) {
+      const at = _sf;
       if (M && M.n.equals(_hitN) && M.a.distanceTo(at) < 0.9) { M.b.copy(at); return; }
       if (M) scored(H, M);
       H.score = { a: at.clone(), b: at.clone(), n: _hitN.clone(), way: _sw.clone() };
