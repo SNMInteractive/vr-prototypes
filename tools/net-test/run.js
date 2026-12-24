@@ -14,6 +14,7 @@
 // organs, the heart, guts, deadly stabs, stabbed players). CUTS_ONLY=1: cuts through any part, eyes, a shotgun's blast.
 // FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
 // nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
+// JUMPS_ONLY=1: turning with the stick is no punch, cut or throw; bodies stay inside the playground (IWER too).
 // WALL_ONLY=1: pushing off walls and running along them.
 // MOVE_ONLY=1: smooth moving: two hands share a push, jumps and throws don't depend on the frame rate, strokes flow, turning.
 // FIRES_ONLY=1: only the Arena map's own fires, that they burn (IWER too).
@@ -753,7 +754,6 @@ async function punchApes(browser, iwer, until) {
     await A.evaluate(async (nr) => { const s = X.w.shapesOf(nr).find((x) => x.part === 'head'); if (!s) return; const t = s.a.clone(), e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = t.clone().sub(e).setY(0).normalize(); await X.fist(t.clone().addScaledVector(d, -0.5).toArray(), t.toArray(), 90); }, nB);
     await sleep(250);
     hp.push(await B.evaluate(() => Math.round(window.__proto.duel.me.hp)));
-    gashes = Math.max(gashes, await A.evaluate((n) => (window.__proto.holes.worn.get(n)?.length ?? window.__proto.holes.worn.get(n)?.list?.length ?? 0), nB));
     await B.evaluate(() => { if (!window.__proto.duel.me.dead) return X.head(0.35, 0, 3.6, [-1, 0]); });
   }
   const body = await Promise.all([A, B].map((p) => until(p, () => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8), null, 4000)));
@@ -1621,7 +1621,7 @@ async function moveChecks(browser) {
       P.G.camera.position.set(0, 0.8, 0); rig.quaternion.identity(); P.wallRun.stop();
       for (const [i, h] of hs.entries()) {
         h.source = { handedness: i ? 'right' : 'left', gamepad: { buttons: [{ value: 0 }, { value: 0 }], axes: [0, 0, 0, 0] } };
-        rig.add(h.grip); h.grip.matrixAutoUpdate = true; h.anchor = null; h.lastW = null; h.run = undefined; set(i, 0.5, 0);
+        h.handedness = h.source.handedness; rig.add(h.grip); h.grip.matrixAutoUpdate = true; h.anchor = null; h.lastW = null; h.run = undefined; set(i, 0.5, 0);
       }
       rig.position.set(0, 0, z); P.velocity.set(0, 0, 0);
       for (let k = 0; k < 20; k++) step();
@@ -1658,6 +1658,10 @@ async function moveChecks(browser) {
     out.run = [Math.min(...sp), Math.max(...sp)].map((x) => +x.toFixed(2));
     for (const i of [0, 1]) set(i, 0.5, 0);
     { const z = rig.position.z; for (let k = 0; k < 72; k++) step(); out.stops = [+(z - rig.position.z).toFixed(2), +P.velocity.length().toFixed(2)]; }
+    // a snap turn with both hands on the ground: you turn on the spot
+    start(); for (let k = 0; k < 10; k++) { set(0, y0, 0); set(1, y0, 0); step(); }
+    { const q = rig.quaternion.clone(), p = rig.position.clone(), ax = hs[1].source.gamepad.axes; ax[2] = 0; P.stepSnapTurn(); ax[2] = 1; P.stepSnapTurn(); ax[2] = 0; for (let k = 0; k < 10; k++) step(); P.stepSnapTurn();
+      out.turn = [Math.round(q.angleTo(rig.quaternion) * 180 / Math.PI), +p.distanceTo(rig.position).toFixed(3)]; }
     return out;
   });
   console.log('  moving', JSON.stringify(r));
@@ -1665,6 +1669,7 @@ async function moveChecks(browser) {
   ok(r.still < 0.03, `hands held on the ground keep you there (${r.still} m in 10 s)`);
   ok(Math.max(...r.launch) - Math.min(...r.launch) < 0.15 && Math.abs(r.late - r.launch[2]) < 0.8, `a push is as strong at 36 to 120 frames a second (${r.launch} m/s) and with a late frame in it (${r.late})`);
   ok(r.run[0] > 2.4 && r.run[1] < 3.5, `strokes flow into each other (${r.run[0]} to ${r.run[1]} m/s)`);
+  ok(r.turn[0] === 30 && r.turn[1] < 0.02, `you can turn with your hands on the ground, on the spot (${r.turn[0]} degrees, ${r.turn[1]} m)`);
   ok(r.stops[0] < 1 && r.stops[1] < 0.05, `and you still stop without them (${r.stops[0]} m)`);
   await A.close();
 }
@@ -1818,6 +1823,54 @@ async function limitChecks(browser) {
   await A.close();
 }
 
+// ---------- turning with the stick, new spots, the playground's edge ----------
+// Your hands jump round with you when you turn: that is no throw, punch or cut, and what you hold comes along as it is.
+async function jumpChecks(browser) {
+  const iwer = process.env.IWER_JS && fs.readFileSync(process.env.IWER_JS, 'utf8');
+  if (!iwer) { console.log('  (jumps: no IWER_JS, skipped)'); return; }
+  const A = await openClient(browser, 'A', undefined, iwer);
+  await A.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 });
+  await enterVR(A); await A.evaluate(WEAPON_HELP); await A.evaluate(FIST_HELP);
+  const r = await A.evaluate(async () => {
+    const P = window.__proto, G = P.G, V = X.V, out = { fist: 0, fast: 0, shape: 0, vel: 0 }, h = G.hands.find((x) => x.handedness === 'right'), R = window.__xr.controllers.right;
+    const turn = async (x) => { R.updateAxes('thumbstick', x, 0); await X.frames(1); const v = h.vel.length(); await X.frames(2); out.vel = Math.max(out.vel, v, h.vel.length()); R.updateAxes('thumbstick', 0, 0); await X.frames(3); };
+    // the right hand rests beside a dummy's head and jumps across it with the turn, there and back
+    const across = async () => {
+      const f = X.at(1, 'head_R'), a = 15 * Math.PI / 180, d = 0.55;
+      await X.head(f.x, 0, f.z + d, [0, -1]);
+      const e = G.camera.getWorldPosition(V([0, 0, 0]));
+      await X.hand('right', [e.x + d * Math.sin(a), f.y, e.z - d * Math.cos(a)]); await X.press('right', 'squeeze', 1); await X.frames(12); out.vel = 0; const was = hurt();
+      for (let i = 0; i < 4; i++) { await turn(-1); await turn(1); }
+      out.fist = hurt() - was; await X.press('right', 'squeeze', 0);
+    };
+    const hurt = () => P.bodies.reduce((n, b) => n + (b.ape?.hurt ?? 0) + (b.ape?.dead ? 5 : 0), 0);
+    await across();
+    // a dummy's body in the hand: every part turns with you, none is flung
+    const T = P.bodies.find((b) => b.ape?.id === 2), at = X.at(2, 'hand_R');
+    await X.head(at.x, 0, at.z + 0.6, [0, -1]); await X.hand('right', at.toArray()); await X.press('right', 'squeeze', 1);
+    const e = G.camera.getWorldPosition(V([0, 0, 0])); await X.hand('right', [e.x + 0.1, 1.5, e.z - 0.45]); await X.frames(150);
+    out.held = h.held === T;
+    const eye = () => G.camera.getWorldPosition(V([0, 0, 0])), shape = () => { const o = eye(); return T.rag.links.map((l) => [Math.hypot(l.x.x - o.x, l.x.z - o.z), l.x.y]); };
+    const was = shape(), v0 = Math.max(...T.rag.links.map((l) => l.v.length()));
+    R.updateAxes('thumbstick', 1, 0); await X.frames(1);
+    out.shape = Math.max(...shape().map((s, i) => Math.hypot(s[0] - was[i][0], s[1] - was[i][1])));
+    for (let i = 0; i < 6; i++) { out.fast = Math.max(out.fast, ...T.rag.links.map((l) => l.v.length() - v0)); await X.frames(1); }
+    R.updateAxes('thumbstick', 0, 0); await X.press('right', 'squeeze', 0);
+    // thrown over the wall, or lost behind it: it comes back to the inside
+    P.resetDummies(); await X.frames(3);
+    const B = P.bodies.filter((b) => b.rag).slice(0, 3), t = [[11.2, 5.6, 0, 8, 2, 0], [0, 5.4, -11.2, 0, 1, -9], [13.5, 3, 12.6, 4, 0, 4]];
+    B.forEach((b, i) => { P.ragFromNodes(b); b.pinned = false; b.sleeping = false; const [x, y, z, ...v] = t[i], o = V([x, y, z]).sub(b.rag.root.x); for (const l of b.rag.links) { l.x.add(o); l.v.set(...v); l.w.set(0, 0, 0); } });
+    await X.frames(420);
+    out.edge = B.map((b) => P.bodies.includes(b) && b.rag.links.map((l) => l.x).reduce((m, p) => [Math.max(m[0], Math.abs(p.x), Math.abs(p.z)), Math.min(m[1], p.y)], [0, 9]).map((v) => +v.toFixed(2)));
+    return out;
+  });
+  console.log('  jumps', JSON.stringify(r));
+  ok(r.fist === 0 && r.vel < 0.6, `turning with the stick is no punch and no throw (hurt ${r.fist}, hand speed ${r.vel.toFixed(2)} m/s)`);
+  ok(r.held && r.fast < 1 && r.shape < 0.1, `a body in your hand turns with you as it hangs (${r.fast.toFixed(2)} m/s, ${r.shape.toFixed(3)} m)`);
+  ok(r.edge.every((e) => e && e[0] < 11.75 && e[1] > -0.05), `bodies thrown over the playground's walls stay inside (${JSON.stringify(r.edge)})`);
+  await A.close();
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   if (process.env.LIMITS_ONLY) { await limitChecks(browser); await browser.close(); return; }
@@ -1830,6 +1883,7 @@ async function limitChecks(browser) {
   if (process.env.BLOOD_ONLY) { await bloodChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
+  if (process.env.JUMPS_ONLY) { await jumpChecks(browser); await browser.close(); return; }
   if (process.env.LAIR_ONLY) { await lairChecks(browser); await browser.close(); return; }
   if (process.env.MOVE_ONLY) { await moveChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }

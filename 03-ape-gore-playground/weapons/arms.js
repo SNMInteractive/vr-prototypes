@@ -471,8 +471,11 @@ export function createArms(G, W, sound, X) {
     _ba.applyMatrix4(H.mesh.matrixWorld); _bb.applyMatrix4(H.mesh.matrixWorld);
     // how fast the outer blade moves against your own body: running into someone doesn't cut, swinging does
     _rel.lerpVectors(_ba, _bb, 0.7).sub(G.camera.getWorldPosition(_eye));
+    const jumped = H.jumps !== G.HOOKS.jumps;   // you turned with the stick, or were put somewhere else: no swing
+    H.jumps = G.HOOKS.jumps;
     if (!H.prev) { H.prev = { a: _ba.clone(), b: _bb.clone(), rel: _rel.clone(), sp: 0 }; return; }
-    if (_bb.distanceTo(H.prev.b) > 28 * Math.max(dt, 1e-3) && !H.flesh?.in) { H.prev.a.copy(_ba); H.prev.b.copy(_bb); H.prev.rel.copy(_rel); H.prev.sp = 0; return; }   // no arm is that quick: the headset lost your hand and found it again
+    if (jumped) { H.prev.a.copy(_ba); H.prev.b.copy(_bb); H.prev.rel.copy(_rel); }
+    if ((jumped || _bb.distanceTo(H.prev.b) > 28 * Math.max(dt, 1e-3)) && !H.flesh?.in) { H.prev.a.copy(_ba); H.prev.b.copy(_bb); H.prev.rel.copy(_rel); H.prev.sp = 0; return; }   // no arm is that quick: the headset lost your hand and found it again
     _sw.subVectors(_rel, H.prev.rel).divideScalar(Math.max(dt, 1e-3));
     const v = Math.min(12, _sw.length());
     H.prev.sp += (v - H.prev.sp) * Math.min(1, dt * 40);

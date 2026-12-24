@@ -470,10 +470,11 @@ export function createHunt(G, kit, X) {
   const gripHeld = () => G.hands.some((h) => h.source && h.squeeze && !G.LOST_ARMS[handSide(h)]);
   const _mA = new THREE.Vector3(), _mB = new THREE.Vector3(), _mH = new THREE.Vector3(), _mPrev = new THREE.Vector3(), _mVel = new THREE.Vector3();
   const _seg = new THREE.Line3();
-  let mouthHead = null, mouthPrevOk = false;   // a head you bit off: { b, t }
+  let mouthHead = null, mouthPrevOk = false, mouthJumps = 0;   // a head you bit off: { b, t }
   function myBite() { for (const [nr, H] of holds) if (H.by === myNr() && H.parts.M) return nr; return 0; }
   function stepBite(dt) {
     mouthOf(myNr(), _mB);
+    if (mouthJumps !== G.HOOKS.jumps) { mouthJumps = G.HOOKS.jumps; mouthPrevOk = false; }   // (a snap turn or a new spot: your head didn't swing)
     if (mouthPrevOk && dt > 0) _mVel.subVectors(_mB, _mPrev).divideScalar(dt); else _mVel.set(0, 0, 0);
     _mPrev.copy(_mB); mouthPrevOk = true;
     const grip = gripHeld();
