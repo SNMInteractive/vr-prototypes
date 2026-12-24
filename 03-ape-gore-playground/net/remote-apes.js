@@ -154,7 +154,7 @@ export function createRemoteApes(G) {
           return { bone: b, rest: b.quaternion.clone(), axis: axisW.clone().applyQuaternion(bind(b.name).quat.invert()) };
         });
       }
-      sides[S] = { fingers };
+      sides[S] = { fingers, hand: bones[`hand_${S}`] };
     }
     const chest = bind('chest');
     const chestRel = new THREE.Matrix4().compose(chest.pos.clone().sub(eyesB), chest.quat, ONE);

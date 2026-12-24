@@ -273,6 +273,7 @@ export async function startNet(G) {
   };
   NET.sendGame = (data, targets) => send(EV.GAME, data, targets ? { targetActors: targets } : undefined);
   NET.roster = () => (net.joined && client ? { me: net.myNr, master: client.myRoomMasterActorNr(), players: client.myRoomActorsArray().map((a) => a.actorNr) } : null);
+  NET.apes = () => remotes.players.values();
   NET.remote = (nr) => remotes.players.get(nr) ?? null;
   NET.setRemoteLook = (nr, look) => remotes.setLook(nr, look);
   // blood on your hands, for the others to see: [S, x, y, z, r, amt] splats (hand bone frame), sent in

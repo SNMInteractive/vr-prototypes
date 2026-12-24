@@ -10,8 +10,9 @@
 //
 // All marks are one draw with room for MAX, made once; a new one takes the oldest one's place.
 import * as THREE from 'three';
+import { LIMITS } from '../gore/limits.js';
 
-const MAX = 110, VERTS = 90;                 // marks; corners each
+const MAX = LIMITS.marks, VERTS = 90;                 // marks; corners each
 const WIDE = 4.2, DEEP = 0.09;               // the square round a hole, x its size; m in front of and behind the spot
 const BLADE = 0.0032, SIDE = 5;              // m, half as wide as a blade's groove is; the strip round it, x that
 const LIFT = 0.0015, REACH = [0.45, 0.6];    // m; how far before and past the solid box the surface you see is looked for
