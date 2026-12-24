@@ -24,6 +24,7 @@
 // MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
 // ROULETTE_ONLY=1: only the Russian roulette den (IWER too).
+// LIMITS_ONLY=1: only how much gore may move at once (gore/limits.js): slots used again, torn parts coming to rest.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). MORE_ONLY=1: only the later twelve (IWER too; =a and =b: a half of them each).
 // FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
@@ -1510,8 +1511,57 @@ async function roomsCheck(p, room) {
   ok(size('arena') === 1 && !size('lobby') && await p.evaluate(() => window.__net.net.joined && window.__net.net.map === 'arena'), `changing maps twice in a row lands in the last one's room (${[...rooms].filter(([, r]) => r.members.size).map(([n]) => n)})`);
 }
 
+// gore/limits.js: far more gore than there is room for. Stepped by hand at 72 Hz, all in one go.
+async function limitChecks(browser) {
+  const A = await openClient(browser, 'A');
+  const r = await A.evaluate(() => {
+    const P = window.__proto, V = P.G.camera.position.constructor, L = P.LIMITS, dt = 1 / 72, out = {}, rnd = (a, b) => a + Math.random() * (b - a);
+    // the box finder misses no box, on every map
+    let missed = 0;
+    const near = (cols) => { for (let i = 0; i < 20000; i++) { const p = new V(rnd(-30, 30), rnd(-0.5, 5), rnd(-30, 30)), n = P.boxes.near(cols, p.x, p.z); for (const c of cols) if (p.x >= c.min.x && p.x <= c.max.x && p.z >= c.min.z && p.z <= c.max.z && !n.includes(c)) missed++; } };
+    near(P.colliders); near(P.G.lobby.colliders); near(P.colliders);
+    out.missed = missed;
+    // every dummy torn into all its parts, and thrown up
+    for (let k = 0; k < 200; k++) {
+      const b = P.bodies.find((x) => x.ape && x.pieces.length > 1 && x.ape.joints.some((j) => j.intact && x.pieces.includes(j.a) && x.pieces.includes(j.b)));
+      if (!b) break;
+      const j = b.ape.joints.find((q) => q.intact && b.pieces.includes(q.a) && b.pieces.includes(q.b));
+      P.ripApe(b, null, null, j.a, j.b);
+    }
+    const parts = P.bodies.filter((b) => b.rag);
+    out.parts = parts.length;
+    for (const b of parts) { b.pinned = false; b.sleeping = false; for (const l of b.rag.links) l.v.set(rnd(-1.5, 1.5), rnd(2, 4), rnd(-1.5, 1.5)); }
+    const at = new V(0, 1.5, 0), up = new V(0, 1, 0), meshes = new Set();
+    for (let i = 0; i < 300; i++) meshes.add(P.gibbing.spawn(at, new V(rnd(-2, 2), 3, rnd(-2, 2))).obj);
+    for (let i = 0; i < 200; i++) P.blood.emit(at, up, 40, 2.5, 1.5);
+    P.blood.step(dt);
+    out.gibs = P.bodies.filter((b) => b.kind === 'gib').length; out.meshes = meshes.size; out.drops = P.blood.live;
+    out.most = 0; out.rest = 0; out.fast = 0;
+    for (let i = 0; i < 72 * 12; i++) {
+      P.loose.step();
+      out.most = Math.max(out.most, parts.filter((b) => !b.sleeping && !b.thrift).reduce((n, b) => n + b.rag.links.length, 0));
+      for (const b of P.bodies.slice()) if (b.rag && P.bodies.includes(b)) P.stepRagdoll(b, dt);
+      P.blood.step(dt);
+      for (const b of parts) for (const l of b.rag.links) out.fast = Math.max(out.fast, l.v.length());
+      if (parts.some((b) => !b.sleeping)) out.rest = (i + 1) / 72;
+    }
+    out.low = Math.min(...parts.flatMap((b) => b.rag.links.map((l) => l.x.y)));
+    out.end = P.blood.live; out.still = P.bodies.filter((b) => b.rag).length;
+    return out;
+  });
+  console.log('  limits', JSON.stringify(r));
+  const L = await A.evaluate(() => window.__proto.LIMITS);
+  ok(r.missed === 0, 'the box finder misses no wall, floor or box');
+  ok(r.gibs === L.gibs && r.meshes === L.gibs && r.drops <= L.drops && r.drops > L.drops * 0.8, `300 bits of meat and 8000 drops use ${r.meshes} and ${r.drops} slots, over and over`);
+  ok(r.parts >= 40 && r.most <= L.loose, `of ${r.parts} parts thrown up at once, ${r.most} are worked out in full (at most ${L.loose})`);
+  ok(r.still === r.parts && r.low > -0.02 && r.fast < 15 && r.rest < 11, `they all stay, on the floor (lowest ${r.low.toFixed(2)} m, fastest ${r.fast.toFixed(1)} m/s), at rest after ${r.rest.toFixed(1)} s`);
+  ok(r.end < L.drops * 0.02, `and the blood has landed (${r.end} drops left)`);
+  await A.close();
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  if (process.env.LIMITS_ONLY) { await limitChecks(browser); await browser.close(); return; }
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.ROULETTE_ONLY) { await rouletteChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
