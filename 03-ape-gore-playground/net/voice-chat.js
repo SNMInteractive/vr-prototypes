@@ -8,6 +8,8 @@ import * as THREE from 'three';
 
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
 
+const RETRY = { times: 4, wait: 1500 };   // ms
+
 export function createVoiceChat(G, remotes, send) {
   const supported = typeof RTCPeerConnection !== 'undefined';
   const peers = new Map();   // actorNr -> { pc, tr, queue, audio, el }
@@ -22,11 +24,17 @@ export function createVoiceChat(G, remotes, send) {
   function make(nr) {
     hangUp(nr);
     const pc = new RTCPeerConnection({ iceServers: ICE });
-    const p = { pc, tr: null, queue: [], audio: null, el: null };
+    const p = { pc, caller: false, tries: 0, tr: null, queue: [], audio: null, el: null };
     peers.set(nr, p);
     pc.onicecandidate = (e) => { if (e.candidate) send(nr, { t: 'ice', c: e.candidate.toJSON() }); };
     pc.ontrack = (e) => attach(nr, p, e.streams[0] ?? new MediaStream([e.track]));
-    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') console.warn('voice: no connection to', nr); };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') p.tries = 0;
+      if (pc.connectionState !== 'failed') return;
+      console.warn('voice: no connection to', nr);
+      // the line dropped (or never came up): the one who called calls again, a few times
+      if (p.caller && p.tries < RETRY.times) setTimeout(() => { if (peers.get(nr) === p) call(nr, p.tries + 1); }, RETRY.wait);
+    };
     return p;
   }
   function attach(nr, p, stream) {
@@ -46,10 +54,11 @@ export function createVoiceChat(G, remotes, send) {
     for (const c of p.queue.splice(0)) await p.pc.addIceCandidate(c).catch(() => {});
   }
 
-  async function call(nr) {
+  async function call(nr, tries = 0) {
     if (!supported) return;
     try {
       const p = make(nr);
+      p.caller = true; p.tries = tries;
       p.tr = p.pc.addTransceiver('audio', { direction: 'sendrecv' });
       useMic(p);
       const offer = await p.pc.createOffer();
