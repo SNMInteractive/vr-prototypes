@@ -4,8 +4,14 @@
 // what a server takes over: nothing else touches the numbers.
 import { MONSTERS } from './baboon/monsters.js';
 
+// Shady, Dec 24: "make everything free for now". While this is true nothing has a price: every monster is yours to equip.
+// To bring the prices back (baboon/monsters.js), set it to false; coins earned and monsters bought are kept meanwhile.
+// ?prices=1 shows the game with prices.
+const ALL_FREE = true;
+
 const KEY = 'ape-wallet', START = 50;   // a little to begin with
 export function createWallet() {
+  const allFree = ALL_FREE && new URLSearchParams(location.search).get('prices') !== '1';
   let coins = START, owned = new Set(), equipped = MONSTERS[0].id;
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null');
@@ -15,7 +21,7 @@ export function createWallet() {
       if (typeof s.equipped === 'string') equipped = s.equipped;
     }
   } catch { /* a broken save: start again */ }
-  const free = (m) => m.price === 0, has = (m) => free(m) || owned.has(m.id);
+  const free = (m) => allFree || m.price === 0, has = (m) => free(m) || owned.has(m.id);
   if (!MONSTERS.some((m) => m.id === equipped && has(m))) equipped = MONSTERS[0].id;
   const listeners = [];
   function changed() {
@@ -23,6 +29,7 @@ export function createWallet() {
     for (const f of listeners) f();
   }
   return {
+    allFree,
     get coins() { return coins; },
     get equipped() { return MONSTERS.find((m) => m.id === equipped); },
     owns: has,

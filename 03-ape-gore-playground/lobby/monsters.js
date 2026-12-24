@@ -53,7 +53,7 @@ export function buildMonsterStore(G, ctx) {
     const line = (text, size, y, color) => { x.font = `bold ${size}px monospace`; const f = (w - 50) / x.measureText(text).width; if (f < 1) x.font = `bold ${Math.floor(size * f)}px monospace`; x.fillStyle = color; x.fillText(text, w / 2, y); return x.measureText(text).width; };
     line(m.name, 76, 62, '#ffd77a');
     line(m.line, 40, 124, '#d8c8b8');
-    if (has) line(on ? 'EQUIPPED' : 'YOURS', 50, 184, on ? '#7ae07a' : '#f2e2b0');
+    if (has) line(on ? 'EQUIPPED' : W.allFree ? 'FREE' : 'YOURS', 50, 184, on ? '#7ae07a' : '#f2e2b0');
     else { const tw = line(`  ${m.price}`, 54, 184, '#ffd77a'); drawCoinIcon(x, w / 2 - tw / 2 + 14, 182, 26); }
     line(on ? 'YOU TURN INTO THIS ONE' : has ? 'POKE THE BUTTON TO EQUIP' : short > 0 ? `YOU NEED ${short} MORE COINS` : 'POKE THE BUTTON TO BUY', 40, 250, on ? '#a8c8a0' : !has && short > 0 ? '#ff8a60' : '#f2e2b0');
     st.card.material.map.needsUpdate = true;
@@ -81,11 +81,12 @@ export function buildMonsterStore(G, ctx) {
     const c = purse.material.map.image, x = c.getContext('2d'), w = c.width, h = c.height;
     x.fillStyle = '#160e0a'; x.fillRect(0, 0, w, h); x.strokeStyle = '#d8a040'; x.lineWidth = 10; x.strokeRect(5, 5, w - 10, h - 10);
     x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = 'bold 76px monospace'; x.fillStyle = '#ffd77a';
-    const t = `YOUR COINS: ${W.coins}`; x.fillText(t, w / 2 + 44, h / 2 + 4); drawCoinIcon(x, w / 2 - x.measureText(t).width / 2 - 14, h / 2, 40);
+    const t = W.allFree ? 'ALL FREE FOR NOW' : `YOUR COINS: ${W.coins}`; x.fillText(t, w / 2 + (W.allFree ? 0 : 44), h / 2 + 4); if (!W.allFree) drawCoinIcon(x, w / 2 - x.measureText(t).width / 2 - 14, h / 2, 40);
     purse.material.map.needsUpdate = true;
   };
   drawPurse();
-  place(sign([{ text: 'EARN COINS', size: 80, color: '#ffd77a' }, { text: "BY PLAYING BONEGRIN'S MAPS", size: 40 }, { text: 'SURVIVE A ROUND        40', size: 40 }, { text: 'WIN AS THE MONSTER     30', size: 40 }, { text: 'EACH APE YOU RIP       15', size: 40 }, { text: 'ALONE: 1 EVERY 4 S OUT THERE', size: 40 }], 2.8, 1.5), ROOM.x0 + 7.0, 1.95, ROOM.z0 + 0.02, FACE.south);
+  place(sign(W.allFree ? [{ text: 'PICK YOUR MONSTER', size: 80, color: '#ffd77a' }, { text: 'EVERY ONE IS FREE FOR NOW', size: 48 }, { text: 'POKE THE BUTTON BY ITS CAGE', size: 44 }, { text: 'TO EQUIP IT', size: 44 }]
+    : [{ text: 'EARN COINS', size: 80, color: '#ffd77a' }, { text: "BY PLAYING BONEGRIN'S MAPS", size: 40 }, { text: 'SURVIVE A ROUND        40', size: 40 }, { text: 'WIN AS THE MONSTER     30', size: 40 }, { text: 'EACH APE YOU RIP       15', size: 40 }, { text: 'ALONE: 1 EVERY 4 S OUT THERE', size: 40 }], 2.8, 1.5), ROOM.x0 + 7.0, 1.95, ROOM.z0 + 0.02, FACE.south);
   place(sign([{ text: 'IF THE WHEEL PICKS YOU', size: 56 }, { text: 'YOU PLAY AS THE ONE YOU EQUIPPED', size: 44, color: '#ffd77a' }], 3.4, 0.7), ROOM.x0 + 6.6, 2.0, ROOM.z1 - 0.02, FACE.north);
   for (const [x, z, f] of [[ROOM.x0 + 4.2, ROOM.z0 + 0.02, FACE.south], [ROOM.x0 + 4.2, ROOM.z1 - 0.02, FACE.north]]) torch(x, 2.4, z, f);
   plant(ROOM.x1 - 0.95, ROOM.z0 + 0.6, 1.0, 51); plant(ROOM.x1 - 0.95, ROOM.z1 - 0.6, 1.0, 53);
