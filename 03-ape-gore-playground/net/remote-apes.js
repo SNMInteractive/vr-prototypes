@@ -84,7 +84,9 @@ export function createRemoteApes(G) {
     G.spatter?.removeHost(nr);
     p.group.removeFromParent();
     p.beam.removeFromParent();
-    p.group.traverse((o) => { if (o.material?.map) o.material.map.dispose(); });
+    p.tag.material.map.dispose(); p.tag.material.dispose();
+    // (only what this ape has for itself: its fur's picture is every ape's, and yours, and had to be sent again)
+    p.group.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
     players.delete(nr);
   }
 
