@@ -352,7 +352,7 @@ export function buildMeatworks(parent) {
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const P = (kind, x, y, z) => ({ kind, pos: V(x, y, z) });
   const pads = [
-    P('sword', -16.2, 0, 3.4), P('sword', 3.2, 0, -7.4), P('katana', 9.9, 0, 0.6), P('sword', 12.6, 0, 11.6), P('katana', -9.6, 0, -11.2),
+    P('sword', -16.2, 0, 3.4), P('sword', 3.2, 0, -7.4), P('katana', 9.9, 0, 0.6), P('sword', 12.6, 0, 11.6), P('bloodglass', -9.6, 0, -11.2),
     { ...P('jawsaw', -3.0, 0, 0), wait: 30 }, P('axe', 19.8, 0, -8.4), P('axe', -19.8, 0, -10.0), P('axe', 8.6, 0, 12.4),
     P('pistol', -12.8, y1, -12.9), P('pistol', -12.8, y1, 12.9), P('pistol', 7.2, y1, -12.9), P('pistol', 7.2, y1, 12.9), P('pistol', -9.8, 0.96, -6), P('pistol', -9.8, 0.96, 6), P('pistol', 12.7, 0, -4.4),
     P('shotgun', 0, y1, 0), P('shotgun', 19.9, 0, 4.6), P('shotgun', -20, y1, 0),
