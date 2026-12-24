@@ -86,6 +86,7 @@ export function createRemoteApes(G) {
     G.spatter?.removeHost(nr);
     p.group.removeFromParent();
     p.beam.removeFromParent();
+    if (p.ape) for (const m of p.ape.meshes) G.lods?.drop(m);
     p.torch?.removeFromParent();
     p.tag.material.map.dispose();
     // (only what this ape has for itself: its fur's picture is every ape's, and yours, and had to be sent again)
@@ -120,7 +121,6 @@ export function createRemoteApes(G) {
       let hp = o; while (hp && !/^SM_ApePlayer_hand_[LR]$/.test(hp.name)) hp = hp.parent;
       if (hp) { o.material = handMat; handMeshes[hp.name.slice(-1)] = o; }
       else o.material = o.name === 'SM_ApePlayer_body' ? bodyIn : body;   // (dark fur inside the open wrist ends)
-      if (o.isSkinnedMesh) o.frustumCulled = false;
     });
     const headG = p.head;
     headG.scale.setScalar(G.APE_SCALE ?? 1);   // drawn smaller, like ours (index.html APE_SCALE); their chest bone carries the body's
@@ -166,7 +166,13 @@ export function createRemoteApes(G) {
     const skins = [headSk];
     rig.traverse((o) => { if (o.isSkinnedMesh && (o.material === body || o.material === bodyIn)) skins.unshift(o); });
     G.spatter?.addHost(p.nr, skins, [body, bodyIn], () => p.group.visible && !p.look.hidden && !p.look.ghost);   // blood lands on them (gore/spatter.js)
-    return { sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, bodyIn, handMat, handMeshes, cos };
+    // not drawn when they are out of the picture: a ball round the head and hands (three would measure the T-pose)
+    const meshes = [headSk];
+    rig.traverse((o) => { if (o.isSkinnedMesh) meshes.push(o); });
+    for (const m of meshes) { m.boundingSphere = new THREE.Sphere(); m.frustumCulled = true; }
+    // simpler from a few metres off; the head keeps its face
+    rig.traverse((o) => { if (o.isSkinnedMesh && o.material === bodyIn) G.lods?.add(o, { where: (v) => headG.getWorldPosition(v) }); });
+    return { meshes, sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, bodyIn, handMat, handMeshes, cos };
   }
 
   // ---------- posing: copy the sender's bone matrices, curl the fingers ----------
@@ -199,6 +205,19 @@ export function createRemoteApes(G) {
       });
     }
     A.rig.updateMatrixWorld(true);
+  }
+  const _ball = new THREE.Vector3(), _far = new THREE.Vector3(), _toMesh = new THREE.Matrix4();
+  function ballRound(p) {   // (after the head has been put in its place)
+    const A = p.ape;
+    p.head.updateWorldMatrix(true, false);
+    _ball.setFromMatrixPosition(p.head.matrixWorld);
+    let r = 1.1;
+    for (const S of ['L', 'R']) r = Math.max(r, _far.setFromMatrixPosition(A.sides[S].hand.matrixWorld).distanceTo(_ball) + 0.35);
+    for (const m of A.meshes) {
+      m.updateWorldMatrix(true, false);
+      m.boundingSphere.center.copy(_ball).applyMatrix4(_toMesh.copy(m.matrixWorld).invert());
+      m.boundingSphere.radius = r / Math.max(1e-3, Math.cbrt(Math.abs(m.matrixWorld.determinant())));
+    }
   }
 
   // ---------- network snapshots -> interpolated state ----------
@@ -274,7 +293,7 @@ export function createRemoteApes(G) {
       if (inside !== !!p.inside) { p.inside = inside; showApe(p); }
       p.tag.position.copy(st.hp).y += 0.3;
       if (p.ape && p.ape.cos && p.ape.cos.mask !== (p.cos | 0)) p.ape.cos.set(p.cos | 0);
-      if (p.ape) poseApe(p.ape, st);
+      if (p.ape) { poseApe(p.ape, st); ballRound(p); }
       if (st.w) {
         p.hands = p.hands ?? { L: new THREE.Vector3(), R: new THREE.Vector3() };
         p.hands.L.fromArray(st.w, 0);

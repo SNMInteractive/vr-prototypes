@@ -102,7 +102,7 @@ export function buildMonsterStore(G, ctx) {
       live.root.visible = false;
       group.add(live.root);
       live.teleport?.();
-      snd ??= createSounds(G, { later: true });
+      snd ??= createSounds(G);
       G.prewarm(live.root).then(() => { st.live = live; st.show = live.root; });
     }).catch((e) => console.warn('monster store', e));
   }
@@ -118,7 +118,6 @@ export function buildMonsterStore(G, ctx) {
       const rears = st.rearT < 1.1;
       st.live.pose({ mode: 'ai', state: rears ? 'roar' : 'idle', look: _eye, roar: rears ? Math.min(1, st.rearT / 1.1) : 0 }, dt);
     }
-    snd?.work();
     if (near) pokes.step(dt);
   }
   return { stands, step, click: pokes.click, press, light: new THREE.Vector3(ROOM.x0 + 5.2, ROOM.h - 0.7, cz) };
