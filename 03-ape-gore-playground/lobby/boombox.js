@@ -94,7 +94,7 @@ export function buildBoombox(G, opts) {
   const buffers = [], loading = [];
   function load(i) {
     loading[i] ??= new THREE.AudioLoader().loadAsync(RADIO_TRACKS[i].url).then((b) => { buffers[i] = b; return b; })
-      .catch((e) => { console.warn('radio track failed to load', RADIO_TRACKS[i].url, e); loading[i] = null; });
+      .catch((e) => { console.warn('radio track failed to load', RADIO_TRACKS[i].url, e); setTimeout(() => { loading[i] = null; if (active && state.track === i) load(i)?.then((b) => b && sync()); }, 8000); });   // (again in a while, not at once: that would never stop)
     return loading[i];
   }
 
@@ -117,13 +117,13 @@ export function buildBoombox(G, opts) {
     startedAt = -1;
     if (!active || !state.playing || ctx.state !== 'running') return;
     const buf = buffers[state.track];
-    if (!buf) { load(state.track)?.then(() => sync()); return; }
+    if (!buf) { load(state.track)?.then((b) => b && sync()); return; }
     // past the end (it ran on while nobody listened): on to the next tracks
     let guard = 0;
     while (position() >= buffers[state.track]?.duration - 0.05 && guard++ < 16) {
       const left = position() - buffers[state.track].duration;
       state.track = (state.track + 1) % RADIO_TRACKS.length; state.pos = Math.max(0, left); state.at = now();
-      if (!buffers[state.track]) { drawSign(); load(state.track)?.then(() => sync()); return; }
+      if (!buffers[state.track]) { drawSign(); load(state.track)?.then((b) => b && sync()); return; }
     }
     drawSign();
     audio.setBuffer(buffers[state.track]);

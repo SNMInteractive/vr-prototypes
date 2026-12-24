@@ -118,6 +118,7 @@ export function createDuel(G, D) {
     const msg = { k: 'd', w: d.w, id, a: arr(eye), y: Math.round(yaw * 100), at: d.a, d: d.d, s: d.s, p: d.p, c: G.myColor, by: from };
     for (const h of G.hands) G.release(h);
     corpse(msg, 'me');
+    G.NET.ownApe?.(id);
     D.send(msg);
     fall(from, how(d));
   }

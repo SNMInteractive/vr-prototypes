@@ -510,7 +510,8 @@ export function createBaboon(kit, opts = {}) {
   const _hq = new THREE.Quaternion(), _rq = new THREE.Quaternion(), _look = new THREE.Vector3(), _tm = new THREE.Vector3();
   const _poleL = V(1, -0.5, -0.9), _poleR = V(-1, -0.5, -0.9), _poleBad = V(-1, 0.25, -0.9), _handDown = V(0, -0.55, 0.8), _handBad = V(0.55, -0.65, 0.5), _handFwd = V(0, -0.35, 1);
   const _hd = new THREE.Vector3();
-  const vel = new THREE.Vector3(), prevPos = new THREE.Vector3();
+  const vel = new THREE.Vector3(), prevPos = new THREE.Vector3(), own_ = new THREE.Vector3();   // own_: a player's, smoothed
+  const OWN_FAST = 14, OWN_STEP = 3;   // m/s: a player's jump to another place; the most its feet reach ahead for
   let hasPrev = false;
 
   // in.mode 'player': in.eye (world), in.headQ (world), in.hands {L, R} (world or null), in.yaw (radians),
@@ -545,6 +546,13 @@ export function createBaboon(kit, opts = {}) {
       lean = th;
       _v.set(0, 0, WAIST.z + ez).multiplyScalar(S).applyQuaternion(root.quaternion);
       root.position.set(inp.eye.x - _v.x, g + lift, inp.eye.z - _v.z);
+      // how fast you go (it is put there only now; the AI's was before): its legs step ahead, its tail trails. Faster
+      // than you can run is a new spot, not a stride
+      _look.set(0, 0, 0);
+      if (hasPrev && dt > 0) _look.subVectors(root.position, prevPos).divideScalar(dt);
+      if (_look.length() > OWN_FAST) _look.set(0, 0, 0);
+      vel.copy(own_.lerp(_look, Math.min(1, dt * 12)));
+      speed = Math.hypot(vel.x, vel.z);
       state = lift > 0.25 ? 'air' : speed > 0.4 ? 'walk' : 'idle';
     } else {
       const roarUp = state === 'roar' ? rearOf(inp.roar ?? 0) : 0;
@@ -640,7 +648,7 @@ export function createBaboon(kit, opts = {}) {
     // hands and feet
     if (inp.mode === 'player') {
       if (state === 'air') hangLimbs(vel);
-      else if (LEGS) stepGait(dt, vel, { use: ['l', 'r'], groups: [['l'], ['r']], dur: 0.28, footLift: 0.12, min: 0.18 });
+      else if (LEGS) stepGait(dt, _look.copy(vel).setY(0).clampLength(0, OWN_STEP), { use: ['l', 'r'], groups: [['l'], ['r']], dur: 0.28, footLift: 0.12, min: 0.18 });
     } else if (state === 'jump' && inp.jump?.phase !== 'air') {
       // crouching to spring, or just landed: on its hands and feet (planted where it landed)
       if (inp.jump?.phase === 'land' && inp.jump.first) for (const l of limbs) { l.sw = null; l.plant = homeOf(l, _v.set(0, 0, 0), 0, l.hand ? (GALLOP?.reach ?? RUN.L.fwd) : 0).clone(); l.cur.copy(l.plant); opts.onPlant?.(l.hand ? 'hand' : 'foot', l.plant, 3, l.k, curMode); }
@@ -839,7 +847,7 @@ export function createBaboon(kit, opts = {}) {
   function teleport() {
     for (const l of limbs) { l.plant = null; l.sw = null; }
     for (const A of Object.values(arms)) { A.doing = ''; A.off.set(0, 0, 0); A.kind = null; A.glide?.set(0, 0, 0); }
-    hasPrev = false; pace.set(0, 0, 0); limp?.reset(); tail?.reset();
+    hasPrev = false; pace.set(0, 0, 0); own_.set(0, 0, 0); limp?.reset(); tail?.reset();
   }
   function dispose() { root.removeFromParent(); model.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.dispose(); }); }
   return { root, model, skins, bloodSkins: () => skins.map((o) => bloodSkin(o, S)), monster: kit.monster, eyeHeight: K.eyeHeight ?? BABOON_EYE_HEIGHT, tail, pose, setFirstPerson, eyeWorld, clawWorld, teleport, dispose, vel, limbs, get surge() { return limp?.surge ?? 1; }, get firstPerson() { return firstPerson; } };

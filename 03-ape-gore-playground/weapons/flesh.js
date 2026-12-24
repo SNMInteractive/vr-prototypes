@@ -881,7 +881,8 @@ export function createFlesh(D) {
     b.spasm = Math.max(b.spasm ?? 0, 0.5);
     if (t < dead || (!mine(by) && t < dead + 1.5)) return;
     D.wounds.kill(b);
-    if (mine(by)) { D.send({ k: 'k', d: b.ape.id, p: b.pieces.find((p) => p.kind === 'torso')?.name ?? b.pieces[0].name, s: 'burnt' }); D.NET.ownBody?.(b); }
+    D.send({ k: 'k', d: b.ape.id, p: b.pieces.find((p) => p.kind === 'torso')?.name ?? b.pieces[0].name, s: 'burnt' });   // (whoever finds it dead first says so: on another screen it may have burnt less long)
+    if (mine(by)) D.NET.ownBody?.(b);
   }
 
   // this frame's wounds { at, k: how deep, 0..1, by: whose weapon did it (what hands.L / .R hold in arms.js), run: m of the

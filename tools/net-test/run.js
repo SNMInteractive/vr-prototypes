@@ -15,6 +15,7 @@
 // FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
 // nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
 // JUMPS_ONLY=1: turning with the stick is no punch, cut or throw; bodies stay inside the playground (IWER too).
+// HICCUPS_ONLY=1: a headset that slept, controllers that come back swapped, a map that didn't load at once (the controllers: IWER too).
 // WALL_ONLY=1: pushing off walls and running along them.
 // REACT_ONLY=1: only how living dummies react: a hand on the wound, the limp, the crawl, who moves them online.
 // MOVE_ONLY=1: smooth moving: two hands share a push, jumps and throws don't depend on the frame rate, strokes flow, turning.
@@ -2234,6 +2235,91 @@ async function limitChecks(browser) {
   await A.close();
 }
 
+// ---------- hiccups ----------
+// what goes wrong now and then: a headset that slept, controllers that come back the other way round, a map that didn't
+// load at the first try, a kill whose part is called something else here
+async function hiccupChecks(browser) {
+  const iwer = process.env.IWER_JS && fs.readFileSync(process.env.IWER_JS, 'utf8');
+  const A = await openClient(browser, 'A', '?map=lobby', iwer);
+  const t = await A.evaluate(async () => {
+    const { Timeline } = await import('./net/smooth.js'), run = (late) => {   // 20 updates a second; after 5 s the sender's clock is `late` s behind
+      const T = new Timeline(); let next = 0, sent = 0, past = 0, n = 0;
+      for (let now = 0; now < 15; now += 1 / 72) {
+        if (now >= next) { next += 0.05; sent = now + 100 - (now > 5 ? late : 0); T.observe(sent, now + 0.04 + 0.02 * Math.abs(Math.sin(next * 91))); }
+        const at = T.renderTime(now + 0.06, 1 / 72);
+        if (now > 9) { n++; if (at > sent) past++; }
+      }
+      return { past: past / n, delay: T.delay };
+    };
+    return { calm: run(0), slept: run(30) };
+  });
+  console.log('  clocks', JSON.stringify(t));
+  ok(t.slept.past < 0.05 && Math.abs(t.slept.delay - t.calm.delay) < 0.08, `an ape whose headset slept for half a minute moves smoothly again (${(t.slept.past * 100).toFixed(0)}% of the time guessed)`);
+  // your own monster: its legs and tail know how fast you go
+  const m = await A.evaluate(async () => {
+    const { createBaboon, loadMonsterKit } = await import('./baboon/monster.js'), { MONSTERS } = await import('./baboon/monsters.js'), G = window.__net.G, V = G.camera.position.constructor, out = [];
+    for (const M of MONSTERS) {
+      const b = createBaboon(await loadMonsterKit(M, G.envMap), { groundAt: () => 0 }), eye = new V(0, b.eyeHeight, 0), q = new G.camera.quaternion.constructor();
+      let slow = 0, jump = 0;
+      const go = (dx) => { eye.x += dx; b.pose({ mode: 'player', eye, headQ: q, yaw: 0, hands: {} }, 1 / 72); };
+      for (let i = 0; i < 90; i++) go(2.5 / 72);
+      slow = Math.hypot(b.vel.x, b.vel.z);
+      go(30); jump = Math.hypot(b.vel.x, b.vel.z);
+      const bad = []; b.root.traverse((o) => { if (!Number.isFinite(o.matrixWorld.elements[12])) bad.push(o.name); });
+      out.push({ id: M.id, slow, jump, bad: bad.length });
+      b.dispose();
+    }
+    return out;
+  });
+  console.log('  own monster', JSON.stringify(m));
+  ok(m.every((x) => Math.abs(x.slow - 2.5) < 0.3 && x.jump < 3 && !x.bad), 'the monster you are walks at the speed you go, and a jump to another place is no stride');
+  // a map whose model doesn't come the first time
+  let cut = 0;
+  await A.route('**/baboon/game.js', (route) => { cut++; return route.abort(); }, { times: 1 });
+  await A.evaluate(() => window.__net.G.setMap('baboon')); await sleep(300);
+  const first = await A.evaluate(() => window.__net.G.currentMap);
+  await A.evaluate(() => window.__net.G.setMap('baboon'));
+  const then = await A.evaluate(() => window.__net.G.currentMap);
+  ok(cut === 1 && first === 'lobby' && then === 'baboon', `a map that didn't load loads the next time you go there (${first}, then ${then})`);
+  // someone else's kill, on a part that is called something else here
+  await A.evaluate(() => window.__net.G.setMap('playground'));
+  const k = await A.evaluate(() => { const G = window.__net.G, b = G.bodies.find((x) => x.ape && !x.ape.dead); G.netGore({ k: 'k', d: b.ape.id, p: 'torso_L~zz', h: [0, 0, 0], n: [0, 0, 1000], s: 'heart' }, 9); return b.ape.dead; });
+  ok(k === true, 'a kill counts even when the part it hit has another name here');
+  if (iwer) {
+    await enterVR(A);
+    const w = await A.evaluate(async () => {
+      const P = window.__proto, G = P.G, C = window.__xr.controllers, side = (o) => { while (o && !G.hands.some((h) => h.grip === o)) o = o.parent; return G.hands.find((h) => h.grip === o)?.handedness; }, out = [];
+      const look = () => [side(P.watch), side(G.flashlight.on ? P.torch : null)];
+      G.setFlashlight(true, true); await X.frames(3); out.push(look());
+      for (const s of ['right', 'left', null]) {   // both off, then back on, this one first
+        if (!s) break;
+        C.left.connected = C.right.connected = false; await X.frames(5);
+        C[s].connected = true; await X.frames(5); C[s === 'left' ? 'right' : 'left'].connected = true; await X.frames(5);
+        out.push(look(), [G.hands[0].handedness, G.hands[1].handedness]);
+      }
+      return out;
+    });
+    console.log('  controllers', JSON.stringify(w));
+    ok(w[2][0] !== w[4][0] && [w[0], w[1], w[3]].every((x) => x[0] === 'right' && x[1] === 'right'), 'controllers that come back the other way round: the watch and the torch stay on the right');
+  }
+  leave(A); await A.close();
+  // the body of a player who died lies in one place, on every screen
+  const [C, D] = [await openClient(browser, 'C'), await openClient(browser, 'D')];
+  for (const p of [C, D]) await p.waitForFunction(() => window.__net.net.players === 2, null, { timeout: 120000 });
+  const nC = await C.evaluate(() => window.__net.net.myNr), away = [];
+  for (const [w, part] of [['rocket', 'body'], ['katana', 'body'], ['shotgun', 'head']]) {
+    await D.evaluate(([n, w, part]) => { const P = window.__proto, c = P.G.camera.getWorldPosition(P.G.camera.position.clone()); P.duel.me.safe = 0; P.duel.takeHit({ n: 999, p: part, s: 0, w, a: [c.x, c.y - (part === 'head' ? 0 : 0.35), c.z], d: [0.6, 0, 0.8] }, n); }, [nC, w, part]);
+    const spots = (p) => p.evaluate(() => { const G = window.__net.G, id = Math.max(...G.bodies.map((b) => b.ape?.id ?? 0)); return { id, still: G.bodies.every((b) => b.ape?.id !== id || (b.sleeping && !b.netHeld)), at: Object.fromEntries(G.bodies.filter((b) => b.ape?.id === id).map((b) => [b.pieces.map((q) => q.name).sort().join('+'), b.obj.position.toArray()])) }; });
+    for (const p of [C, D]) await p.waitForFunction(() => { const G = window.__net.G, id = Math.max(...G.bodies.map((b) => b.ape?.id ?? 0)); return id >= 700000 && G.bodies.every((b) => b.ape?.id !== id || (b.sleeping && !b.netHeld)); }, null, { timeout: 240000 });
+    const [x, y] = [await spots(C), await spots(D)];
+    for (const k in x.at) if (y.at[k]) away.push([w, k.slice(0, 24), +Math.hypot(...x.at[k].map((v, i) => v - y.at[k][i])).toFixed(2)]);
+    await D.waitForFunction(() => !window.__proto.duel.me.dead, null, { timeout: 240000 });
+  }
+  console.log('  dead players', JSON.stringify(away));
+  ok(away.length >= 5 && away.every((e) => e[2] < 0.1), 'the body of a player who died lies in the same place on every screen');
+  leave(C); leave(D); await C.close(); await D.close();
+}
+
 // ---------- turning with the stick, new spots, the playground's edge ----------
 // Your hands jump round with you when you turn: that is no throw, punch or cut, and what you hold comes along as it is.
 async function jumpChecks(browser) {
@@ -2295,6 +2381,7 @@ async function jumpChecks(browser) {
   if (process.env.BLOOD_ONLY) { await bloodChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
+  if (process.env.HICCUPS_ONLY) { await hiccupChecks(browser); await browser.close(); return; }
   if (process.env.JUMPS_ONLY) { await jumpChecks(browser); await browser.close(); return; }
   if (process.env.LAIR_ONLY) { await lairChecks(browser); await browser.close(); return; }
   if (process.env.MOVE_ONLY) { await moveChecks(browser); await browser.close(); return; }
@@ -2707,6 +2794,7 @@ async function jumpChecks(browser) {
   for (const p of [A, B, C]) { leave(p); await p.close(); }
   if (process.env.MAIN_ONLY) { await browser.close(); return; }
   await moveChecks(browser);
+  await hiccupChecks(browser);
   await ripChecks(browser);
   await limpChecks(browser);
   await weaponChecks(browser);
