@@ -33,12 +33,11 @@ const ARM = { upperarm: true, forearm: true }, LIMB = { upperarm: true, forearm:
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, rnd = (a, b) => a + Math.random() * (b - a);
 
 // D: bodies, cutting, flesh(), wounds, spatter, batches, NET, buildRag, unstretch, attachHand, ragHold, boneStub, goreDetail,
-// apePath, emitBlood, spawnGib, playSound, hasSound(name), pulse, findPiece, bodyOfPiece, canRip(), tearOf(b), send(message), BLEED_TIME
+// apePath, emitBlood, spawnGib, playSound, feel, findPiece, bodyOfPiece, canRip(), tearOf(b), send(message), BLEED_TIME
 export function createBreaks(D) {
   const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _e = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
 
   const breakOf = (p) => p.ape.joints.find((j) => j.kind === 'break' && j.intact && (j.a === p || j.b === p)) ?? null;
-  const sound = (name, at, vol, rate) => { if (D.hasSound(name)) D.playSound(name, at, vol, rate); else if (name === 'snap') { D.playSound('crunch', at, vol, 0.95 * rate); D.playSound('crunch', at, vol * 0.7, 1.5 * rate); } else D.playSound('crunch', at, vol * 0.25, 1.4 * rate); };
   // the stretch of bone in an arm part: its line (model frame) and what of it can break, along it in m; null: it can't
   function boneOf(p) {
     if (!ARM[p.kind] || p.kit.caps.some((c) => c.joint === 'break')) return null;
@@ -78,6 +77,7 @@ export function createBreaks(D) {
     if (!r) return null;
     const ape = b.ape, out = op.a.clone(), j = { name: `break_${q.name}`, kind: 'break', a: p, b: q, intact: true, at: op.q.clone(), axis: n.clone(), out, poke: null };
     ape.joints.push(j);
+    (ape.broken ??= {})[p.side] = true;   // (an arm it can't use any more)
     ape.total = (ape.total ?? 10) + r.made.length;
     for (const x of [p, q]) for (const m of x.kit.meshes) lump(m.geo, op.q, out);
     seam(p, q, n, d); seam(q, p, n, d);
@@ -91,8 +91,8 @@ export function createBreaks(D) {
     b.wounds = b.pieces.flatMap((x) => x.wounds);
     const at = p.node.localToWorld(op.q.clone().sub(p.kit.center)), k = clamp(op.v.x, 0.3, 1);
     if (!quiet) {
-      sound('snap', at, 0.9 + 0.5 * k, 1.05 - 0.12 * k + rnd(-0.04, 0.04));
-      for (const h of held) D.pulse(h, 1, 90);
+      D.playSound('snap', at, 0.9 + 0.5 * k, 1.05 - 0.12 * k + rnd(-0.04, 0.04));
+      for (const h of held) D.feel.play(h, 'snap', k);
       b.sleeping = false;
       // the loose end drops and whips round
       const L = b.rag.linkByPiece.get(q);
@@ -168,8 +168,8 @@ export function createBreaks(D) {
     D.spatter.hurt(p, [hole], 0.03, 0.8);
     for (let i = 0; i < 2; i++) D.spawnGib(at, _a.copy(away).multiplyScalar(rnd(0.6, 1.5)).add(_b.set(rnd(-0.4, 0.4), rnd(0, 0.7), rnd(-0.4, 0.4))));
     D.playSound('stab', at, 1, 0.8);
-    sound('snap', at, 0.55, 1.2);
-    for (const g of [b.primary, b.secondary]) if (g) D.pulse(g, 1, 70);
+    D.playSound('snap', at, 0.55, 1.2);
+    for (const g of [b.primary, b.secondary]) if (g) D.feel.play(g, 'stabbone', 0.6);
     b.sleeping = false;
     return true;
   }
@@ -251,8 +251,8 @@ export function createBreaks(D) {
     if (_q2.w < 0) _q2.set(-_q2.x, -_q2.y, -_q2.z, -_q2.w);
     const turn = 2 * Math.acos(Math.min(1, _q2.w)), was = S.k;
     S.k = Math.min(meant, _e.length() / BREAK.side + clamp((turn - BREAK.turn[0]) / BREAK.turn[1], 0, 1));
-    if (S.k > 0.35 && S.k < 1 && (S.buzz = (S.buzz ?? 0) - dt) <= 0) { S.buzz = 0.07; D.pulse(A, 0.7 * S.k, 25); D.pulse(C, 0.7 * S.k, 25); }   // you feel it give
-    if (S.k > 0.55 && was <= 0.55) sound('grind', C.pos, 0.5, 1);
+    if (S.k > 0.2) for (const h of [A, C]) D.feel.rub(h, 'bone', 0.2 + 0.75 * S.k, 0.12 * Math.abs(S.k - was) / dt);   // you feel it strain, and splinter as it gives
+    if (S.k > 0.55 && was <= 0.55) D.playSound('grind', C.pos, 0.5, 1);
     S.t = S.k >= 1 ? S.t + dt : 0;
     if (S.t < BREAK.hold) return;
     S.t = 0;
@@ -298,7 +298,8 @@ export function createBreaks(D) {
         if (!j.intact || was === undefined) continue;
         // the ends grate on each other when it is waved about
         J.rub = (J.rub ?? 0) + Math.abs(J.bent - was);
-        if (J.rub > 0.7 && (b.primary || b.secondary)) { J.rub = 0; sound('grind', _c.copy(J.rA).applyQuaternion(J.A.q).add(J.A.x), 0.4, rnd(0.9, 1.15)); for (const h of [b.primary, b.secondary]) if (h && LIMB[h.piece?.kind]) D.pulse(h, 0.3, 25); }
+        for (const h of [b.primary, b.secondary]) if (h && LIMB[h.piece?.kind]) D.feel.rub(h, 'bone', Math.min(0.55, Math.abs(J.bent - was) / dt * 0.12), 0.03 * Math.abs(J.bent - was) / dt);
+        if (J.rub > 0.7 && (b.primary || b.secondary)) { J.rub = 0; D.playSound('grind', _c.copy(J.rA).applyQuaternion(J.A.q).add(J.A.x), 0.4, rnd(0.9, 1.15)); for (const h of [b.primary, b.secondary]) if (h && LIMB[h.piece?.kind]) D.feel.play(h, 'thread', 0.4); }
         if (!j.poke && (b.primary || b.secondary) && (J.bent > BREAK.open || (J.pull ?? 0) > BREAK.pull * 0.16)) pokeOut(j);
       }
     }

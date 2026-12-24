@@ -108,7 +108,7 @@ export function buildMonsterStore(G, ctx) {
   }
   function step(dt) {
     G.camera.getWorldPosition(_eye);
-    const near = _eye.z < ROOM.z1 + 0.6 && Math.hypot(_eye.x - ROOM.x0, _eye.z - cz) < NEAR + 6;   // (from the end of the hall on)
+    const near = _eye.z < ROOM.z1 + 0.6 && _eye.z > ROOM.z0 - 7.6 && Math.hypot(_eye.x - ROOM.x0, _eye.z - cz) < NEAR + 6;   // (from the end of the hall on)
     for (const st of stands) {
       if (near && !st.loading) bring(st);
       if (!st.live) continue;

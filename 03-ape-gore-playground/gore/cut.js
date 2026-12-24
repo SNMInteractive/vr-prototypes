@@ -457,8 +457,7 @@ export function createCutting(D) {
       if (!w || !A || !B || A === B) continue;
       for (const kind of w.area > 0.004 ? ['vessel', 'vessel', 'flesh', 'tendon'] : ['flesh', 'vessel']) { const pb = w.pts[(Math.random() * w.pts.length) | 0]; D.addStrand(A, pb.clone().add(q.kit.center).sub(r.p.kit.center), B, pb.clone(), { na: r.p.node, nb: q.node, kind }); }
     }
-    D.playSound('stab', at, big ? 1.3 : 0.9, big ? 0.7 : 1);
-    if (bone || op.k) D.playSound('crunch', at, big ? 1.2 : 0.6, big ? 0.8 : 1.15);
+    if (bone || op.k) D.playSound('chopped', at, big ? 1.2 : 0.85, big ? 0.8 : 1.1); else D.playSound('slice', at, 0.9);
   }
   // a body cut through the belly: the intestines slide out of both faces
   function spill(done, quiet) {

@@ -13,9 +13,10 @@ import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { NOISE } from '../look/textures.js';
 import { moreModels } from './models-more.js';
+import { createJawsaws, jawsawSounds } from './jawsaw.js';
 
 export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov', 'dagger', 'fist',
-  'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'bolt', 'missile'];   // (their numbers go over the net)
+  'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'bolt', 'missile', 'jawsaw'];   // (their numbers go over the net)
 const upright = { molotov: true, grenade: true, fruit: true };   // (these stand; guns and blades lie down)
 export const stands = (kind) => !!upright[kind];
 // "a pistol", "an axe": how a kill is told
@@ -57,6 +58,8 @@ export const SPEC = {
   grenade: { name: 'GRENADE', throw: 1.5, fuse: 2.2, boom: { r: 3.2, dmg: 140 }, push: 5, how: 'BLOWN TO PIECES' },
   // breaks: m/s into something that breaks it, throw: x your hand's speed, rag: m up to the burning end
   molotov: { name: 'MOLOTOV', breaks: 2.2, throw: 1.4, rag: 0.175, push: 0, burns: true },
+  // the Jawsaw (jawsaw.js): held like a gun, but its chain cuts what it is held into; dmg: a bite (SAW.tick s apart) out of a player
+  jawsaw: { gun: true, saw: true, blunt: true, name: 'JAWSAW', how: 'SAWN APART', dmg: 12, ammo: 1, push: 0.25 },
   fruit: { name: 'BONE FRUIT' },
   bone: { name: 'BROKEN BONE', push: 1.1 },   // sticking out of a torn-off part (gore/duel.js): not a thing you pick up by itself
   fist: { name: 'FIST', push: 1.7 },          // your own (gore/punch.js)
@@ -231,7 +234,9 @@ export function createWeapons(G) {
   const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.08, envMap: G.envMap ?? null, envMapIntensity: 2.4, emissive: 0x140a02 });
   const geo = {};
   for (const k of KINDS) if (BUILD[k]) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte), glass: b.glass ? mergeGeometries(b.glass) : null }; }
+  const saws = createJawsaws(G);
   function make(kind) {
+    if (kind === 'jawsaw') return saws.make();
     const g = new THREE.Group();
     g.name = `Arena_${kind}`;
     if (geo[kind].metal) g.add(new THREE.Mesh(geo[kind].metal, metalMat));
@@ -245,6 +250,7 @@ export function createWeapons(G) {
   function stain(mesh, k) {
     const kind = mesh.userData.kind, len = SPEC[kind]?.blade;
     if (kind === 'fruit') return;
+    if (kind === 'jawsaw') { const v = mesh.userData.gore.value; v.x = THREE.MathUtils.clamp(v.x + k, 0, 1); return; }
     let g = mesh.userData.gore;
     if (!g) {
       g = mesh.userData.gore = { value: len ? new THREE.Vector3(0, len[0] - 0.04, len[0] + (len[1] - len[0]) * 0.4) : new THREE.Vector3(0, -0.1, 0.12) };
@@ -350,11 +356,12 @@ export function createWeapons(G) {
     for (const f of flashes) flashI.setMatrixAt(n++, _m.compose(f.p, f.q, _s.setScalar(f.s * (1 - f.t / 0.07 * 0.6))));
     flashI.count = n; flashI.instanceMatrix.needsUpdate = true;
   }
-  return { make, stain, same, has: (kind) => !!geo[kind], gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, metalMat, matteMat, mats: [metalMat, matteMat, fruitMat, glassMat] };
+  return { make, stain, same, has: (kind) => !!geo[kind] || kind === 'jawsaw', gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, metalMat, matteMat, mats: [metalMat, matteMat, fruitMat, glassMat] };
 }
 
 // ---------- sounds: tones and thumps (Shady: no windy, hissing sounds) ----------
 export function weaponSounds(buf, SND) {
+  jawsawSounds(buf, SND);
   const TAU = Math.PI * 2;
   const bang = (len, f, crack, body, tail) => buf(len, (t, n, lp, lp2) => (n * Math.exp(-t * 190) * crack + lp2 * 2.2 * Math.exp(-t * 48) * crack + Math.sin(TAU * (f * t - f * 1.1 * t * t)) * Math.exp(-t * body) * 1.1 + Math.sin(TAU * f * 2.7 * t) * Math.exp(-t * body * 2.4) * 0.5 + lp * 3 * Math.exp(-t * tail) * 0.5) * Math.min(1, t * 3000), 0.95);
   SND.pistol = [bang(0.4, 120, 0.9, 17, 14), bang(0.4, 128, 0.85, 18, 15)];
@@ -372,7 +379,6 @@ export function weaponSounds(buf, SND) {
   SND.pick = buf(0.2, (t) => { const u = t - 0.07; return (Math.sin(TAU * 620 * t) * Math.exp(-t * 60) + (u > 0 ? Math.sin(TAU * 1150 * u) * Math.exp(-u * 55) : 0)) * 0.45; });
   SND.swing = buf(0.2, (t) => { const u = t / 0.2; return Math.sin(Math.PI * u) ** 2 * Math.sin(TAU * (150 * t + 420 * t * t)) * 0.5; });   // a low tone rising: the blade's weight, not air
   SND.clang = buf(0.6, (t) => (Math.sin(TAU * 1270 * t) * 0.5 + Math.sin(TAU * 1913 * t) * 0.35 + Math.sin(TAU * 2740 * t) * 0.25) * Math.exp(-t * 11) * Math.min(1, t * 2000), 0.6);
-  SND.cut = buf(0.3, (t) => Math.sin(TAU * (130 * t - 130 * t * t)) * Math.exp(-t * 24) + (t > 0.02 ? Math.sin(TAU * (620 * (t - 0.02) - 1500 * (t - 0.02) ** 2)) * Math.exp(-(t - 0.02) * 26) * 0.5 : 0), 0.85);
   SND.slice = buf(0.34, (t) => (Math.sin(TAU * (900 * t - 1100 * t * t)) * Math.exp(-t * 34) * 0.55 + Math.sin(TAU * (210 * t - 190 * t * t)) * Math.exp(-t * 20)) * Math.min(1, t * 1500), 0.85);   // clean through: a bright glide over a wet drop
   SND.shing = buf(0.9, (t) => { const e = Math.min(1, t * 40) * Math.exp(-t * 5.5); return e * (Math.sin(TAU * (1850 * t + 260 * t * t)) * 0.4 + Math.sin(TAU * (2790 * t + 300 * t * t)) * 0.28 + Math.sin(TAU * 4130 * t) * 0.12 * Math.exp(-t * 6)); }, 0.5);
   // the molotov: its rag catching, the bottle breaking (a handful of glassy pings), the fire taking hold, burning
