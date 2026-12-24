@@ -703,7 +703,7 @@ async function punchApes(browser, iwer, until) {
   await A.evaluate(() => X.head(-0.4, 0, 3.6, [1, 0]));
   await B.evaluate(async () => { await X.head(0.35, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.3, 1.2, 0.4); window.__xr.controllers.right.position.set(0.3, 1.2, 0.4); window.__proto.duel.me.safe = 0; await X.frames(6); });
   await sleep(700);
-  let n = 0; const hp = [];
+  let n = 0, gashes = 0; const hp = [];
   for (; n < 12 && !(await B.evaluate(() => window.__proto.duel.me.dead)); n++) {
     await A.evaluate(async (nr) => { const s = X.w.shapesOf(nr).find((x) => x.part === 'head'); if (!s) return; const t = s.a.clone(), e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = t.clone().sub(e).setY(0).normalize(); await X.fist(t.clone().addScaledVector(d, -0.5).toArray(), t.toArray(), 90); }, nB);
     await sleep(250);

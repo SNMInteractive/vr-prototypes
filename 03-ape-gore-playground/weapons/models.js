@@ -358,7 +358,7 @@ export function createWeapons(G) {
     for (const f of flashes) flashI.setMatrixAt(n++, _m.compose(f.p, f.q, _s.setScalar(f.s * (1 - f.t / 0.07 * 0.6))));
     flashI.count = n; flashI.instanceMatrix.needsUpdate = true;
   }
-  return { make, stain, maskOf, same, has: (kind) => !!geo[kind], gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, metalMat, matteMat, mats: [metalMat, matteMat, fruitMat, glassMat] };
+  return { make, stain, maskOf, same, has: (kind) => !!geo[kind] || kind === 'jawsaw', gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, metalMat, matteMat, mats: [metalMat, matteMat, fruitMat, glassMat] };
 }
 
 // ---------- sounds: tones and thumps (Shady: no windy, hissing sounds) ----------
