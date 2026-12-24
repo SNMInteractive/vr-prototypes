@@ -24,9 +24,11 @@
 // MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons and the watch.
 // WATCH_ONLY=1: only the watch's buttons (IWER too).
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
+// LAIR_ONLY=1: only the two Bonegrin maps' ground: he can get everywhere you can, and does, without getting stuck.
 // JAWSAW_ONLY=1: only the Jawsaw (IWER too).
 // ROULETTE_ONLY=1: only the Russian roulette den (IWER too).
 // LIMITS_ONLY=1: only how much gore may move at once (gore/limits.js): slots used again, torn parts coming to rest.
+// TORCH_ONLY=1: only another player's flashlight.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). MORE_ONLY=1: only the later twelve (IWER too; =a and =b: a half of them each).
 // FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
@@ -144,6 +146,43 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   return page;
 }
 
+// Bonegrin mode's maps underfoot (baboon/nav.js): no spot on the ground where an ape is out of his reach, and 40 chases
+// from one random spot to another, each of which has to get there in about the time the way takes
+async function lairChecks(browser) {
+  for (const id of ['lair', 'crypt']) {
+    const A = await openClient(browser, 'A', `?map=baboon&monstermap=${id}`);
+    await A.waitForFunction(() => window.__proto.baboon?.debug.soloSpin >= 0);
+    const o = await A.evaluate(async () => {
+      const P = window.__proto, g = P.baboon, m = g.map, N = m.nav, ai = g.ai, D = g.debug, cam = P.G.camera, S = m.safe, C = m.colliders, lim = m.half - 0.5;
+      P.G.renderer.setAnimationLoop(null);
+      await Promise.all([m.loadPiles(), m.loadStatues()]); N.build();
+      const pockets = [];
+      for (let z = -lim; z < lim; z += 0.5) for (let x = -lim; x < lim; x += 0.5) {
+        const y = m.groundAt(x, z, 0.75);
+        if (y < -1 || Math.hypot(x - S.x, z - S.z) < S.r + 1) continue;
+        if (C.some(({ min: a, max: b }) => b.y > y + 0.1 && a.y < y + 0.75 && Math.hypot(x - Math.max(a.x, Math.min(x, b.x)), z - Math.max(a.z, Math.min(z, b.z))) < 0.16)) continue;
+        if (!N.reaches(x, z, 1.4)) pockets.push(`${x} ${z}`);
+      }
+      D.skipWheel(); P.G.scene.attach(cam); D.aiReset();
+      let sd = 7; const R = () => (sd = sd * 16807 % 2147483647) / 2147483647, late = [];
+      for (let i = 0; i < 40; i++) {
+        let x, z, h;
+        do { x = (R() - 0.5) * 2 * lim; z = (R() - 0.5) * 2 * lim; h = N.heightAt(x, z); } while (Number.isNaN(h) || Math.hypot(x - S.x, z - S.z) < S.r + 3);
+        cam.position.set(x, h + 0.8, z); cam.updateMatrixWorld(true);
+        const way = N.search(N.nearest(ai.pos.x, ai.pos.z, 2), N.nearest(x, z)), max = 6 + way.length * 0.6 / 4 * 2;
+        let t = 0;
+        ai.state = 'run'; ai.t = 0; ai.stuck = 0; ai.jump = null;
+        while (t < max && Math.hypot(ai.pos.x - x, ai.pos.z - z) > 1.7) { ai.lostT = 0; ai.seen.copy(cam.position); ai.ballT = ai.whipT = 9; if (ai.state !== 'jump') ai.state = 'run'; D.stepAI(1 / 45); t += 1 / 45; }
+        if (t >= max) { late.push(`at ${ai.pos.toArray().map((v) => v.toFixed(1))} for ${x.toFixed(1)} ${z.toFixed(1)}`); ai.pos.set(x, h, z); }
+      }
+      return { pockets, late };
+    });
+    ok(!o.pockets.length, `${id}: no spot on the ground is out of the monster's reach ${o.pockets.slice(0, 12).join(', ')}`);
+    ok(!o.late.length, `${id}: 40 chases across the map all get there ${o.late.join('; ')}`);
+    await A.close();
+  }
+}
+
 const dead = (p, id) => p.evaluate((d) => window.__proto.bodies.find((x) => x.ape?.id === d)?.ape.dead === true, id);
 // gore/: what A does to the dummies and to B, as B sees it, and what someone who joins A's room by code gets
 // a page that has just opened stands still for seconds while its shaders are built (no GPU here): wait until it draws
@@ -189,6 +228,23 @@ async function goreChecks(A, B) {
   ok(await until(B, () => window.__proto.duel.me.dead), 'B is dead at once');
   ok(await until(A, () => window.__proto.bodies.some((x) => x.ape?.id >= 700000 && x.ape.dead)), 'A sees B\'s body drop');
   ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100), 'B is back a few seconds later');
+}
+
+// look/torch.js: B holds a lit flashlight; A sees it in B's hand, its glass bright from the front and nothing of it from behind
+async function torchChecks(A, B) {
+  await B.evaluate(() => { const G = window.__net.G, h = G.hands.find((x) => x.handedness === 'right') ?? G.hands[1]; window.__netSendAlways = true; window.__torch = h;
+    G.setFlashlight(true, true); G.scene.attach(h.grip); h.grip.matrixAutoUpdate = true; h.grip.position.set(1, 1.3, 3); h.grip.quaternion.identity(); h.grip.updateMatrixWorld(true); });
+  const nr = await B.evaluate(() => window.__net.net.myNr);
+  const seen = await A.waitForFunction((n) => { const t = window.__net.remotes.players.get(n)?.torch; return t?.visible && Math.hypot(t.position.x - 1, t.position.y - 1.3, t.position.z - 2.99 - 0.02) < 0.03; }, nr, { timeout: 20000 }).then(() => true, () => false);
+  ok(seen, 'A sees the flashlight in B\'s hand');
+  if (!seen) return;
+  // how bright the middle of the picture is, A's eye 0.6 m from the torch: in the beam, beside it, behind it
+  const lum = await A.evaluate((n) => { const G = window.__net.G, r = G.renderer, V = G.camera.position.constructor, t = window.__net.remotes.players.get(n).torch, gl = r.getContext(), px = new Uint8Array(4), at = t.children[1].getWorldPosition(new V());
+    return [[0, 0, -0.6], [-0.6, 0, 0], [0, 0, 0.75]].map((o) => { const c = G.camera.clone(); c.layers.set(0); c.position.set(...o).add(at); c.lookAt(at); c.updateMatrixWorld(true); r.render(G.scene, c);
+      gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return Math.min(px[0], px[1], px[2]); }); }, nr);
+  ok(lum[0] > 235 && lum[1] < 150 && lum[2] < 150, `its glass is bright when it points at A, not from beside or behind it (${lum.join(', ')} of 255)`);
+  await B.evaluate(() => { window.__net.G.setFlashlight(false, true); });
+  ok(await A.waitForFunction((n) => !window.__net.remotes.players.get(n).torch.visible, nr, { timeout: 20000 }).then(() => true, () => false), 'switched off, it is gone from B\'s hand');
 }
 
 // gore/cut.js, the eyes and a shotgun's blast: what A does, B sees, and so does someone who comes later
@@ -757,10 +813,10 @@ async function limpChecks(browser) {
     };
     ai.state = 'walk'; ai.t = 0; ai.alert = 0;
     const walk = run(60, false);
-    // the chase in the open, round in a circle: nothing in the way for a while
-    const walls = g.map.colliders.splice(0); ai.pos.set(0, 0, -8); ai.vel.set(0, 0, 0); ai.jump = null; ai.m.teleport();
-    const chase = run(40, true);
-    g.map.colliders.push(...walls); cam.position.copy(was);
+    // the chase in the open, round in a circle: nothing in the way for a while, and no walls in its map of the ground
+    const walls = g.map.colliders.splice(0), nav = g.map.nav, { toward } = nav; nav.toward = (p, x, z, _dt, out) => out.set(x - p.x, 0, z - p.z); ai.pos.set(0, 0, -8); ai.vel.set(0, 0, 0); ai.jump = null; ai.m.teleport();
+    const chase = run(120, true);   // (long enough that a few hard turns do not decide it)
+    nav.toward = toward; g.map.colliders.push(...walls); cam.position.copy(was);
     return { walk, chase };
   });
   ok(got.walk.speed > 0.5 && got.walk.headMax - got.walk.headMin > 0.2 && got.walk.headMin > 0.4 && got.walk.miss < 0.06 && !got.walk.bad, `Bonegrin limps about: it gets somewhere, its body heaves, its head stays off the ground, its hands stay where they are planted (${JSON.stringify(got.walk)})`);
@@ -1725,6 +1781,7 @@ async function limitChecks(browser) {
   if (process.env.BLOOD_ONLY) { await bloodChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
+  if (process.env.LAIR_ONLY) { await lairChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.WATCH_ONLY) { await watchChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await watchChecks(browser); await browser.close(); return; }
@@ -1740,6 +1797,7 @@ async function limitChecks(browser) {
   const st = async (p) => p.evaluate(() => ({ room: window.__net.net.room, players: window.__net.net.players, nr: window.__net.net.myNr }));
   console.log('A', await st(A), 'B', await st(B));
   ok((await st(A)).players === 2 && (await st(B)).players === 2, 'both in the public room');
+  if (process.env.TORCH_ONLY) { await torchChecks(A, B); await browser.close(); return; }
   if (process.env.GORE_ONLY) { await goreChecks(A, B); await browser.close(); return; }
   if (process.env.CUTS_ONLY) { await cutChecks(A, B); await browser.close(); return; }
   if (process.env.SMOOTH_ONLY) { await smoothness(A, B); await browser.close(); return; }
