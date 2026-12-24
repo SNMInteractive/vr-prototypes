@@ -2662,12 +2662,12 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
     if (bloodMap) { sh.uniforms.bloodMap = mat.userData.bloodMap; sh.uniforms.uOpen = mat.userData.open; sh.uniforms.bloodNow = mat.userData.bloodNow; }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 tone;\nattribute vec2 toneUv;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;' + (stain ? '\nvStain = stain;' : '') + (bloodMap ? `
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;' + (stain ? '\nvStainD = stain;' : '') + (bloodMap ? `
       if (tone.z > 0.5) { vec4 bT = textureLod(bloodMap, toneUv, 0.0); transformed += normal * (bT.b * bT.b * ${SWELL} * (1.0 - bT.a)); }   // a bruise swells` : ''));
     if (bloodMap) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform sampler2D bloodMap;');
-    if (stain) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float stain;\nvarying float vStain;');
+    if (stain) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 stain;\nvarying vec2 vStainD;\n#define vStain vStainD.x');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying float vStain;\n' : '') + (bloodMap ? 'uniform sampler2D bloodMap;\nuniform float uOpen;\nuniform float bloodNow;\nfloat bLay = 0.0, bOn = 0.0, bSw = 0.0;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
+      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying vec2 vStainD;\n#define vStain vStainD.x\n' : '') + (bloodMap ? 'uniform sampler2D bloodMap;\nuniform float uOpen;\nuniform float bloodNow;\nfloat bLay = 0.0, bOn = 0.0, bSw = 0.0;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <map_fragment>', `
         vec3 tw = pow(abs(normalize(vTriN)), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
         vec3 furT = (texture2D(furMap, vTriP.zy * 7.0) * tw.x + texture2D(furMap, vTriP.xz * 7.0) * tw.y + texture2D(furMap, vTriP.xy * 7.0) * tw.z).rgb;
@@ -2683,9 +2683,9 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
         // blood: soaks in blotchy along the fur's strands, fresh red where it's thick, dark where it's thin
         float bn = bNoise(vTriP * 55.0) * 0.65 + bNoise(vTriP * 160.0) * 0.35;
         float bm = smoothstep(0.18, 0.5, vStain * (0.45 + 1.1 * bn) + (furT.r - 0.78) * 0.5);
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(BLOOD_DRY, BLOOD_WET, smoothstep(0.35, 0.9, vStain)) * (0.75 + 0.35 * furT.g), bm * 0.94);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(mix(vec3(0.27, 0.005, 0.01), vec3(0.085, 0.001, 0.004), smoothstep(0.3, 0.95, vStain)), mix(vec3(0.085, 0.011, 0.007), vec3(0.028, 0.003, 0.003), smoothstep(0.3, 0.95, vStain)), vStainD.y) * (0.75 + 0.35 * furT.g), bm * 0.94);
         sk *= 1.0 - bm;
-        aWet = bm * smoothstep(0.25, 0.7, vStain); aBump = furT - 0.78 + 0.5 * vec3(bn - 0.5, 0.0, 0.5 - bn);` : ''}
+        aWet = bm * smoothstep(0.25, 0.7, vStain) * (1.0 - 0.85 * vStainD.y); aBump = furT - 0.78 + 0.5 * vec3(bn - 0.5, 0.0, 0.5 - bn);` : ''}
         if (!gl_FrontFacing) diffuseColor.rgb = ${furInside ? 'diffuseColor.rgb * 0.4' : 'vec3(0.16, 0.012, 0.018)'};`)
       // Blood in the fur is kept in the corners' colours (stainNear). How much there is comes back out of them here, and
       // is drawn as fine as the fur: soaked through near the wound, then running down the strands, dark where it is thin
@@ -2733,7 +2733,7 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
         float furRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.5) * (1.0 - sk) * (1.0 - mo) * (1.0 - dk);
         if (gl_FrontFacing) outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.3) * furRim * 0.2 * (1.0 - aWet) + aGlint * aWet * vec3(0.22, 0.17, 0.17);${stain ? `
         // wet blood catches a little light at grazing angles
-        float wetRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.0) * smoothstep(0.3, 0.8, vStain);
+        float wetRim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.0) * smoothstep(0.3, 0.8, vStain) * (1.0 - 0.85 * vStainD.y);
         if (gl_FrontFacing) outgoingLight += vec3(0.32, 0.04, 0.05) * wetRim * 0.35;` : ''}${bloodMap ? `
         if (!gl_FrontFacing && uOpen > 0.5) {   // the inside of a skin that is open: wet meat with the fat showing through
           float iF = bNoise(vTriP * vec3(26.0, 90.0, 26.0)), iP = bNoise(vTriP * 34.0 + 7.0), iV = smoothstep(0.08, 0.0, abs(bNoise(vTriP * 21.0 + 3.0) - 0.5));
@@ -3705,7 +3705,7 @@ function stainNear(piece, cap) {
 }
 
 // ---------- Blood on your hands (Shady, Dec 12: "if blood comes on your hand you get stained") ----------
-// Your ape's hands (and other players' hands) carry a per-vertex 'stain' (0..1) that toneMat draws as blood
+// Your ape's hands (and other players' hands) carry a per-vertex 'stain' (how much 0..1, how dry 0..1) that toneMat draws as blood
 // soaked into the fur. It comes from drops that hit the hand (stepBlood), from holding a torn part near its
 // wound or a gib (more the nearer the wound), and from pressing a hand into a blood pool. It dries off
 // slowly (HAND_BLOOD.dry s). Splats are sent online in the hand bone's frame (NET.onHandBlood).
@@ -3716,11 +3716,11 @@ function handStain(mesh) {
   if (mesh.userData.stain) return mesh.userData.stain;
   mesh.geometry = mesh.geometry.clone();   // its own stain (the geometry is shared with other apes)
   const n = mesh.geometry.attributes.position.count;
-  const a = new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage);
+  const a = new THREE.BufferAttribute(new Float32Array(n * 2), 2).setUsage(THREE.DynamicDrawUsage);
   mesh.geometry.setAttribute('stain', a);
   const jit = new Float32Array(n);   // a fixed lumpiness per vertex, so splats soak in blotchy
   for (let i = 0; i < n; i++) jit[i] = 0.55 + Math.random() * 0.9;
-  return (mesh.userData.stain = { mesh, a, jit, pos: new Float32Array(n * 3), posAt: -1, any: false });
+  return (mesh.userData.stain = { mesh, a, jit, age: new Float32Array(n), t: 0, pos: new Float32Array(n * 3), posAt: -1, any: false });
 }
 // blood on the hand around world point p: radius r (m), amount amt (1 soaks it)
 function stainHand(st, p, r, amt) {
@@ -3735,10 +3735,28 @@ function stainHand(st, p, r, amt) {
     const dx = st.pos[i * 3] - p.x, dy = st.pos[i * 3 + 1] - p.y, dz = st.pos[i * 3 + 2] - p.z, d2 = dx * dx + dy * dy + dz * dz;
     if (d2 > r2) continue;
     const k = 1 - Math.sqrt(d2) / r;
-    arr[i] = Math.min(1, arr[i] + amt * k * k * st.jit[i]);
+    const more = (1 - arr[i * 2]) * Math.min(1, amt * k * k * st.jit[i]);   // (of what is still clean: it builds up hit by hit)
+    if (more < 0.002) continue;
+    arr[i * 2] += more;
+    st.age[i] *= 1 - Math.min(1, more * 3);   // wet again
+    arr[i * 2 + 1] = THREE.MathUtils.smoothstep(st.age[i], 12, 95);
   }
   st.any = true;
   st.a.needsUpdate = true;
+}
+// it darkens as it dries (like the blood on bodies: 12 to 95 s), and comes off slowly
+function dryHand(st, dt) {
+  if (!st?.any || (st.t += dt) < 0.4) return;
+  const a = st.a.array, f = Math.exp(-st.t / HAND_BLOOD.dry);
+  let any = false;
+  for (let i = 0; i < st.age.length; i++) {
+    if (!a[i * 2]) continue;
+    st.age[i] += st.t;
+    a[i * 2] = a[i * 2] < 0.01 ? 0 : a[i * 2] * f;
+    a[i * 2 + 1] = THREE.MathUtils.smoothstep(st.age[i], 12, 95);
+    any ||= a[i * 2] > 0;
+  }
+  st.t = 0; st.any = any; st.a.needsUpdate = true;
 }
 function clearHandStain(st) { if (!st) return; st.a.array.fill(0); st.a.needsUpdate = true; st.any = false; }
 // the player's hands: { S: { st, centre (world, last frame), h } }
@@ -3750,6 +3768,17 @@ function myHandSplat(S, p, r, amt) {
   stainHand(e.st, p, r, amt);
   const hb = PLAYER_APE?.sides[S]?.hand;
   if (hb && NET.onHandBlood) { hb.worldToLocal(_hs2.copy(p)); outSplats.push([S, _hs2.x, _hs2.y, _hs2.z, r, amt]); }
+}
+// your weapon or your fist did something bloody: a wound at world point p wets the side of the hand toward it
+function handHit(h, p, amt) {
+  const S = h.handedness === 'left' ? 'L' : 'R', e = handBlood[S];
+  if (!e?.on) return;
+  const d = _hs.subVectors(p, e.c).length();
+  if (d < 0.45) myHandSplat(S, _hs.multiplyScalar(0.035 / Math.max(d, 0.035)).add(e.c), 0.07, amt * (1 - d / 0.45));
+}
+function wetFist(h, dir, amt) {   // on the knuckles
+  const S = h.handedness === 'left' ? 'L' : 'R', e = handBlood[S];
+  if (e?.on) myHandSplat(S, _hs.copy(e.c).addScaledVector(dir, 0.045), 0.045 + 0.09 * amt, amt * 2);
 }
 // once a frame, after the ape is posed
 function stepHandBlood(dt) {
@@ -3791,16 +3820,7 @@ function stepHandBlood(dt) {
       }
     }
   }
-  // it dries off, slowly
-  const f = Math.exp(-dt / HAND_BLOOD.dry);
-  for (const k in handBlood) {
-    const st = handBlood[k].st;
-    if (!st.any || (stainTick & 15)) continue;
-    const a = st.a.array; let any = false;
-    const f16 = f ** 16;
-    for (let i = 0; i < a.length; i++) { a[i] = a[i] < 0.01 ? 0 : a[i] * f16; any ||= a[i] > 0; }
-    st.any = any; st.a.needsUpdate = true;
-  }
+  for (const k in handBlood) dryHand(handBlood[k].st, dt);
   if (outSplats.length) { NET.onHandBlood?.(outSplats.slice()); outSplats.length = 0; }
 }
 
@@ -6107,7 +6127,7 @@ const G = {
   rouletteOn: ROULETTE_ON, lods, fewer, mergeStill, doze,
   NET, CLEAN, batches, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, feel, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
   marks,
-  toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
+  toneMat, splitTone, furLambert, stainHand, handStain, dryHand, handHit, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
@@ -6120,7 +6140,7 @@ const G = {
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } }, COSMETICS, dressApe,
 };
 const duel = createDuel(G, { STAB, bladeWorld, bloody: wounds.bloody, skinAt, stabWound, wounds, send: sendGore });   // stabbing other players (gore/duel.js)
-const punching = createPunch({ react: reacting, hands, camera, flesh, wounds, dying, spatter, breaks, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, send: sendGore, place: () => mapGame()?.punch ?? null, jumps: () => HOOKS.jumps,
+const punching = createPunch({ react: reacting, hands, camera, flesh, wounds, dying, spatter, breaks, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, wetFist, send: sendGore, place: () => mapGame()?.punch ?? null, jumps: () => HOOKS.jumps,
   busy: (h) => !!(h.held || h.eye || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)
 let baboonGame = null, baboonLoading = null, armory = null, armoryLoading = null, arenaGame = null, arenaLoading = null, rouletteGame = null, rouletteLoading = null, mapBusy = false;
 function loadBaboon() {

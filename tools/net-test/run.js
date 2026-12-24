@@ -422,10 +422,16 @@ async function weaponChecks(browser) {
   await A.evaluate(async () => { const e = X.at(0, 'forearm_L'); await X.head(e.x, 0, e.z + 1.1, [0, -1]); await X.sweep('right', [e.x, 0.95, e.z + 0.45], [e.x, 0.08, e.z + 0.45], 280, [X.turn('right', [0, 0.6, -1], [0, -1, 0]), X.turn('right', [0, -0.4, -1], [0, -1, 0])]); });
   const cut = await both(() => { const d = X.dummy(0), rest = d.find((b) => b.parts.includes('torso_L')); return d.length >= 2 && rest.stands && !rest.dead && !rest.parts.includes('hand_L') && rest.parts.includes('hand_R'); });
   ok(cut, `a cut through the arm takes the hand off, on both screens, and the dummy stays standing (${JSON.stringify(await B.evaluate(() => X.dummy(0).map((b) => b.parts.length)))} parts)`);
+  const blade = (p, who) => p.evaluate((n) => (n ? X.w.theirs.get(n)?.R : X.w.hands.R)?.mesh.userData.gore?.mean() ?? 0, who);
+  const red1 = await blade(A, 0);
   // across dummy 1's neck: its head falls
   await A.evaluate(async () => { const t = X.at(1, 'head_L'); await X.head(0, 0, t.z + 1.3, [0, -1]); await X.sweep('right', [0.45, 0.55, t.z + 0.65], [-0.45, 0.55, t.z + 0.65], 240, [X.turn('right', [0.2, 0, -1], [-1, 0, 0]), X.turn('right', [-0.4, 0, -1], [-1, 0, 0])]); });
   const head = await both(() => { const d = X.dummy(1), h = d.find((b) => b.parts.includes('head_L')); return d.length === 2 && !h.parts.includes('torso_L') && d.every((b) => b.dead || b === h) && d.find((b) => b.parts.includes('torso_L')).dead; });
   ok(head, 'a cut through the neck takes the head off, and it is dead on both screens');
+  const red2 = await blade(A, 0), redB = await blade(B, nA);
+  ok(red1 > 0.005 && red1 < 0.4 && red2 > red1 && red2 < 0.8 && redB > 0.005, `blood builds up on the blade cut by cut, and B sees it on A's katana (${red1.toFixed(3)}, ${red2.toFixed(3)}; on B's screen ${redB.toFixed(3)})`);
+  await A.evaluate(() => X.press('right', 'squeeze', 0));
+  ok(await both(() => [...X.w.items.values()].some((i) => i.kind === 'katana' && i.mesh.userData.gore?.mean() > 0.005)), 'it is still on it when it lies on the floor, on both screens');
   // the katana dropped; the dagger goes into dummy 2 and stays there when A lets go: B sees it sticking in it
   await A.evaluate(() => X.press('right', 'squeeze', 0));
   const dagger = await A.evaluate(() => X.take('dagger'));
@@ -565,7 +571,7 @@ async function jawsawChecks(browser) {
   const mid = await down(1, 'torso_L', 0.02, 0.12, true);
   await shot('jawsaw-body.png', [mid.at[0] + 1, 1.1, mid.at[2] + 1], [mid.at[0], 0.45, mid.at[2]]);
   ok(mid.held === 'handle' && await both(() => { const d = X.dummy(1); return d.length >= 2 && d.some((b) => b.dead); }), `held with both hands it goes down through dummy 1 and kills it, on both screens (${JSON.stringify(mid)})`);
-  ok(await until(A, () => X.w.hands.R.mesh.userData.gore.value.x > 0.2) , 'it is bloody afterwards');
+  ok(await until(A, () => X.w.hands.R.mesh.userData.gore?.mean() > 0.2) && await until(B, (n) => X.w.theirs.get(n)?.R?.mesh.userData.gore?.mean() > 0.05, nA), 'it is bloody afterwards, on both screens');
   await A.evaluate(async () => { await X.press('left', 'squeeze', 0); });
 
   // B: held against the chest until dead
@@ -884,10 +890,16 @@ async function punchApes(browser, iwer, until) {
   }, [id, part, closed, ms, n]);
   const open = await at(1, 'head_R', false, 90), slow = await at(1, 'head_R', true, 700);
   ok(!open.hurt && !slow.hurt, 'an open hand or a slow fist does not hurt a dummy');
+  // how much blood is on a right hand: yours, or player n's
+  const RED = (n) => { const st = (n ? window.__net.remotes.players.get(n)?.ape?.handMeshes.R : window.__proto.playerApe.sides.R.palm)?.userData.stain; let t = 0; if (st) for (let i = 0; i < st.a.count; i++) t += st.a.getX(i) / st.a.count; return t; };
+  const clean = await A.evaluate(RED, 0);
   const rockB = until(B, () => ['stand', 'drive', 'netHeld'].some((k) => window.__proto.bodies.find((b) => b.ape?.id === 1)?.[k]), null, 15000), hit = await at(1, 'head_R', true, 90);
   ok(hit.hurt > 0.25 && hit.hurt < 1 && hit.rocks && await rockB, `one punch in the face counts once and rocks the dummy, on both screens (${JSON.stringify(hit)})`);
+  const one = await A.evaluate(RED, 0);
   const gone = await at(1, 'head_R', true, 90, 14);
   ok(gone.dead && await until(B, () => X.dummy(1).every((b) => b.dead)), `enough punches kill it, on both screens (${gone.log.join(', ')})`);
+  const fist = [await A.evaluate(RED, 0), await B.evaluate(RED, await nr(A))];
+  ok(clean < 0.02 && one > clean && fist[0] > one && fist[1] > 0.01, `blood builds up on the fist punch by punch, and B sees it (${[clean, one, fist[0]].map((v) => v.toFixed(3)).join(', ')}; on B's screen ${fist[1].toFixed(3)})`);
   // it lies there: a punch knocks it on, and both see it in the same place
   await sleep(2500);
   const away = await A.evaluate(async () => {
@@ -909,7 +921,7 @@ async function punchApes(browser, iwer, until) {
   await A.evaluate(() => X.head(-0.4, 0, 3.6, [1, 0]));
   await B.evaluate(async () => { await X.head(0.35, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.3, 1.2, 0.4); window.__xr.controllers.right.position.set(0.3, 1.2, 0.4); window.__proto.duel.me.safe = 0; await X.frames(6); });
   await sleep(700);
-  let n = 0; const hp = [];
+  let n = 0, gashes = 0; const hp = [];
   for (; n < 12 && !(await B.evaluate(() => window.__proto.duel.me.dead)); n++) {
     await A.evaluate(async (nr) => { const s = X.w.shapesOf(nr).find((x) => x.part === 'head'); if (!s) return; const t = s.a.clone(), e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = t.clone().sub(e).setY(0).normalize(); await X.fist(t.clone().addScaledVector(d, -0.5).toArray(), t.toArray(), 90); }, nB);
     await sleep(250);

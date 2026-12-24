@@ -89,12 +89,15 @@ export function createFlight(G, W, X, sound, A) {
     if (ape.flesh) {
       if (f.cuts) {
         X.flesh.slice(ape.flesh, d.clone(), speed);
+        W.maskOf(it.mesh)?.hit(_v.set(0, f.tip, 0), 0.7);
         it.v.multiplyScalar(0.8);
         return false;
       }
       it.p.copy(at).addScaledVector(d, f.sink - f.tip);
       it.mesh.position.copy(it.p); aim(it, d);
       const b = X.flesh.impale(ape.flesh, it.mesh, d.clone(), f.sink, clamp(speed / 22, 0.4, 1));
+      const g = W.maskOf(it.mesh);
+      if (g) { g.stab(f.sink, 0.7); g.hit(_v.set(0, f.tip, 0), 0.4); }
       Object.assign(it, { fly: false, live: false, rest: false, in: b, late: 0, wait: 0, t: 0 });
       it.v.set(0, 0, 0);
       tell(it, b);
