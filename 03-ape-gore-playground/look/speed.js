@@ -27,6 +27,14 @@ export function quickMatrices() {
   };
 }
 
+// The maps you are not on (hidden): where their things are is only worked out now and then, not on every frame
+let dozing = false, tick = 0;
+export function doze(group) {
+  const whole = group.updateMatrixWorld;
+  group.updateMatrixWorld = function (force) { if (this.visible || force || !dozing || (tick + this.id) % 30 === 0) whole.call(this, force); };
+}
+export function placeAll(scene) { tick++; dozing = true; try { scene.updateMatrixWorld(); } finally { dozing = false; } }
+
 // ---------- Fewer triangles far away ----------
 // The same points with fewer triangles between them: a list of corners for the same shape, so skins, stains and tears go
 // on working. keep: how much of it is left (0..1); off: how far the surface may move, as a part of the shape's size.

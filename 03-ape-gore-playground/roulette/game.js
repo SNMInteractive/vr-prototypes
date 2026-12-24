@@ -11,7 +11,7 @@
 // which chamber is loaded. Your own game says when you pull ('pull'), who you point at ('aim') and whether you're in your headset ('in'). The gun in
 // another player's hand comes with their pose (net.js 'aw'). Computer apes are moved by every game itself, from the state.
 import * as THREE from 'three';
-import { createSounds } from '../baboon/sounds.js';
+import { createSounds, sharedSounds } from '../baboon/sounds.js';
 import { createHud } from '../baboon/hud.js';
 import { COATS } from '../net/remote-apes.js';
 import { KINDS, createWeapons, weaponSounds } from '../weapons/models.js';
@@ -50,13 +50,14 @@ export async function createRouletteGame(G) {
   root.name = 'Roulette';
   root.visible = false;
   G.scene.add(root);
+  G.doze(root);
   const den = buildDen(root);
   G.makeMapButton(den.group, den.button.pos, den.button.yaw, 'LOBBY', 'LEAVE THE DEN', 0xd8a040, () => G.setMap('lobby'), den.colliders);
   const term = { parent: den.group, colliders: den.colliders, pos: den.terminal.pos, yaw: den.terminal.yaw };
   if (G.NET.addTerminal) G.NET.addTerminal(term); else (G.NET.terminalQueue ??= []).push(term);   // (net.js may still be loading)
-  const { SND, buf, sound, work } = createSounds(G, { monster: false, later: true });
+  const { SND, buf, sound } = createSounds(G, { monster: false });
   rouletteSounds(buf, SND);
-  weaponSounds(buf, SND);
+  sharedSounds('weapons', SND, (S) => weaponSounds(buf, S));
   const W = createWeapons(G);   // (for how a gun sits in a fist, its flash, and what flies about)
   root.add(W.root);
   const gun = createRevolver(W.mats[0], W.mats[1]);
@@ -469,7 +470,6 @@ export async function createRouletteGame(G) {
   // The clocks run on wall time (as in the Arena), so a slow client stays in step with the master.
   function step(frameDt) {
     if (!active) return;
-    work();
     const wall = performance.now() / 1000, dt = lastWall ? Math.min(1, wall - lastWall) : frameDt;
     lastWall = wall;
     const r = roster(), k = r ? `${G.NET.state?.room}:${r.me}` : '';

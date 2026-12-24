@@ -57,7 +57,9 @@ import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
 import { createWallet } from './wallet.js';
 import { buildLobby, uvWorld } from './lobby/lobby.js';
 import { createSurface, watchFrameRate, FX } from './look/surface.js';
-import { quickMatrices, createLods, createPace, mergeStill, fewer } from './look/speed.js';
+import { quickMatrices, doze, placeAll, createLods, createPace, mergeStill, fewer } from './look/speed.js';
+import { makeSounds } from './baboon/sounds.js';
+import { sendTextures } from './look/pieces.js';
 import { TEX } from './look/textures.js';
 import { createAir, createBeams } from './look/fx.js';
 import { createBatches, HIDDEN } from './gore/batch.js';
@@ -245,7 +247,7 @@ scene.add(lamp);
 // The playground lives in `world`; the baboon map (baboon/) has its own group and colliders, and
 // `colliders` points at the list of the map you're on.
 const world = new THREE.Group();
-scene.add(world);
+scene.add(world); doze(world);
 const playgroundColliders = [];   // { min: Vector3, max: Vector3 }
 let colliders = playgroundColliders;
 // its light and textures: look/ (shared by all the maps). One lamp hangs in the middle; the wet floor mirrors it.
@@ -6008,7 +6010,7 @@ function teleport(pos, yaw) {
 // To bring it back: ROULETTE_ON = true. (The net test turns it on for its own checks.)
 const ROULETTE_ON = !!window.__rouletteOn;
 const G = {
-  rouletteOn: ROULETTE_ON, lods, fewer, mergeStill,
+  rouletteOn: ROULETTE_ON, lods, fewer, mergeStill, doze,
   NET, CLEAN, batches, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, feel, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
   marks,
   toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
@@ -6033,7 +6035,7 @@ function loadBaboon() {
     const onAll = { push: (...c) => { for (const x of game.maps) x.colliders.push(...c); } };   // (it stands on each of its maps)
     makeMapButton(game.stage, m.button, Math.atan2(m.spawn.x - m.button.x, m.spawn.z - m.button.z), 'LOBBY', 'BACK TO THE LIGHT', 0xd8a040, () => setMap('lobby'), onAll);
     baboonGame = game;
-    return [game.stage, ...game.maps.map((x) => x.group)].reduce((p, g) => p.then(() => prewarmShaders(g)), Promise.resolve()).then(() => game);   // its shaders built before you arrive
+    return [game.stage, ...game.maps.map((x) => x.group)].reduce((p, g) => p.then(() => prewarmShaders(g)), Promise.resolve()).then(() => sendTextures(renderer, game.stage, ...game.maps.map((x) => x.group))).then(() => game);   // its shaders built before you arrive
   });
   return baboonLoading;
 }
@@ -6041,7 +6043,7 @@ function loadBaboon() {
 function loadArena() {
   arenaLoading ??= import('./arena/game.js').then((m) => m.createArenaGame(G)).then((game) => {
     arenaGame = game;
-    return prewarmShaders(game.root).then(() => prewarmShaders(batches.root)).then(() => game);
+    return prewarmShaders(game.root).then(() => prewarmShaders(batches.root)).then(() => sendTextures(renderer, game.root)).then(() => game);
   });
   return arenaLoading;
 }
@@ -6056,7 +6058,7 @@ function loadRoulette() {
 // the playground's weapons (weapons/playground.js): made when you first go there
 function loadArmory() {
   armoryReset = () => armory?.reset();
-  armoryLoading ??= import('./weapons/playground.js').then((m) => m.createArmory(G)).then((a) => prewarmShaders(a.root).then(() => prewarmShaders(batches.root)).then(() => {
+  armoryLoading ??= import('./weapons/playground.js').then((m) => m.createArmory(G)).then((a) => prewarmShaders(a.root).then(() => prewarmShaders(batches.root)).then(() => sendTextures(renderer, world, a.root)).then(() => {
     armory = a;
     if (currentMap === 'playground') armoryHooks();
     return a;
@@ -6247,12 +6249,13 @@ const STEPS = [
   function fleshStep(dt) { flesh.step(dt); },
   function lodgedStep(dt) { stepLodged(lodged, dt); },
   function stretchStep(dt) { for (const b of bodies) if (b.rag) applyStretch(b, dt); },
-  function feelStep() { goreSounds.work(1.5); feel.step(); },   // (last: all that could be felt this frame has been)
+  function feelStep() { goreSounds.work(1.5); makeSounds(1.5); feel.step(); },   // (last: all that could be felt this frame has been)
 ];
 const DRAW = [
-  function skinsDraw() { SKIN_TICK++; /* (bones are posed for this frame now) */ scene.updateMatrixWorld(); skins.sync(camera.getWorldPosition(_goreEye)); lods.begin(camera); },
+  function skinsDraw() { SKIN_TICK++; /* (bones are posed for this frame now) */ placeAll(scene); skins.sync(camera.getWorldPosition(_goreEye)); },
   function spatterDraw() { spatter.draw(); },
   function goreDraw() { batches.sync(camera.getWorldPosition(_goreEye)); },
+  function lodsDraw() { lods.begin(camera); },   // (until lodsDone)
   function mirrorsDraw() { scene.matrixWorldAutoUpdate = false; renderMirrors(); },   // (updated above, for the mirrors and both eyes)
   function pictureDraw() { scene.matrixWorldAutoUpdate = false; try { renderer.render(scene, camera); } finally { scene.matrixWorldAutoUpdate = true; } },
   function lodsDone() { lods.end(); },

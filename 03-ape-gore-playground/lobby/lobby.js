@@ -78,7 +78,7 @@ export function uvWorld(geo, tile = 1) {
 export function buildLobby(G) {
   const group = new THREE.Group();
   group.name = 'Lobby';
-  G.scene.add(group);
+  G.scene.add(group); G.doze(group);
   const colliders = [];
   const surface = createSurface({ box: [MODE.x0 - 0.6, -0.4, STORE.z0 - 0.6, STORE.x1 + 0.6, STORE.h + 0.5, LOBBY.z1 + 0.6], cell: 0.3, glow: true, foot: { color: 0x33261a, height: 0.4, amount: 0.7 } });
   const mat = surface.mat, two = { side: THREE.DoubleSide };

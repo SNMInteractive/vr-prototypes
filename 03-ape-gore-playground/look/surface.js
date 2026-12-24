@@ -8,6 +8,7 @@
 // On top of that every material gets grain, stains, sand or dirt at its foot, and a shine where it is wet or
 // metal. The light count never changes and nothing is drawn twice in a frame (see the Quest frame rate rules).
 import * as THREE from 'three';
+import { piece } from './pieces.js';
 import { NOISE } from './textures.js';
 
 const Q = new URLSearchParams(location.search).get('fx');
@@ -207,7 +208,8 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
 
   // ---- the light volume, from the colliders ----
   // glows: the lamps of a map with a glow, written like the lights: [x, y, z, colour, intensity, distance, decay]
-  function bakeVolume(colliders, lights, glows = []) {
+  function bakeVolume(colliders, lights, glows = []) { piece(baking([...colliders], lights, glows)); }
+  function* baking(colliders, lights, glows) {   // (yield: a frame may come in between, pieces.js)
     const N = nx * ny * nz, occ = new Float32Array(N), sx = 1, sy = nx, sz = nx * ny;
     const span = (a, b, o, n) => [Math.max(0, Math.floor((a - o) / cell)), Math.min(n - 1, Math.floor((b - o) / cell - 1e-4))];
     const part = (a, b, o, i) => Math.max(0, Math.min(b, o + (i + 1) * cell) - Math.max(a, o + i * cell)) / cell;
@@ -231,11 +233,14 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
     };
     const blurH = (d, r) => { blur1(d, r, nx, sx, ny, sy, nz, sz); blur1(d, r, nz, sz, nx, sx, ny, sy); };
     const blur = (d, r) => { blurH(d, r); blur1(d, r, ny, sy, nx, sx, nz, sz); };
+    yield;
     const near = occ.slice(), far = occ.slice();
     blur(near, 1); blur(near, 1);
+    yield;
     blur(far, Math.max(2, Math.round(1.1 / cell))); blur(far, 1);
     const ss = THREE.MathUtils.smoothstep;
     for (let c = 0; c < N; c++) data[c * 4] = 255 * (1 - 0.62 * ss(near[c], 0.26, 0.8)) * (1 - 0.5 * ss(far[c], 0.3, 0.75));
+    yield;
     // how much of a light gets to each cell: carried outward from the lamp, cell by cell, stopped by what is solid
     // (R: no further than this, in m; to(c, v): what to do with cell c)
     const out = new Float32Array(N);
@@ -258,10 +263,11 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
       for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) { let v = 1; for (let j = ny - 1; j >= 0; j--) { const c = i + j * sy + k * sz; sky[c] = v; v *= 1 - occ[c]; } }
       blurH(sky, 1); blurH(sky, 2);
       for (let c = 0; c < N; c++) data[c * 4 + 1] = 255 * Math.min(1, sky[c] * 1.15);
-      if (sun === 0) { if (lights[1]) seen(lights[1], 2); } else { seen(lights[0], 2); seen(lights[1], 3); }
-    } else lights.slice(0, 3).forEach((l, i) => seen(l, i + 1));
+      if (sun === 0) { if (lights[1]) seen(lights[1], 2); } else { seen(lights[0], 2); yield; seen(lights[1], 3); }
+    } else for (const [i, l] of lights.slice(0, 3).entries()) { seen(l, i + 1); yield; }
     vol.needsUpdate = true;
     if (!glow) return;
+    yield;
     const E = new Float32Array(N * 3), col = new THREE.Color();
     for (const l of glows) {
       col.setHex(l[3]);
