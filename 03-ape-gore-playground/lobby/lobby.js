@@ -3,8 +3,8 @@
 //     bucket to change your coat, a mirror to see it, and a board that lists every ape in this lobby;
 //   - a hall north from the lobby, with a side hall west (sign: MODE ROOM) to the mode room, where the
 //     big buttons take you to the playground or Bonegrin's map;
-//   - at the end of the north hall, past the foyer, the cosmetics store (lobby/store.js): Shady's top hat
-//     and blue glasses on stands, a button to wear each, a mirror (open since Dec 13; it was "coming soon");
+//   - at the end of the north hall, past the foyer, the cosmetics store (lobby/store.js): a big hall with
+//     sections for the head, the face and the back, a mirror on a stage, a balcony (bigger since Dec 24);
 //   - west of the foyer the monster store (lobby/monsters.js): buy a monster with coins, equip it.
 // Shady's boombox by the south wall plays his music (lobby/boombox.js).
 // Decoration: torches, vines, crates, barrels, skull piles (Shady's model), wanted posters, log stairs
@@ -29,7 +29,9 @@ const HALL = { x0: -1.4, x1: 1.4, z0: -21, z1: -7, h: 3.5 };          // lobby -
 const SIDE = { x0: -12, x1: -1.4, z0: -15.4, z1: -12.6, h: 3.5 };     // hall -> mode room
 const MODE = { x0: -24, x1: -12, z0: -20, z1: -8, h: 5 };
 const FOYER = { x0: -5, x1: 5, z0: -27, z1: -21, h: 4.5 };            // in front of the store
-const STORE = { x0: -5, x1: 5, z0: -35, z1: -27, h: 4.5 };            // the cosmetics store (its floor runs under the foyer's wall)
+const ENTRY = { x0: -5, x1: 5, z0: -29.2, z1: -27, h: 4.5 };          // the store's front room (its floor runs under the foyer's wall)
+const STORE = { x0: -11, x1: 11, z0: -47, z1: -29.4, h: 6.2 };        // the cosmetics store (Shady, Dec 23: "bigger and better")
+const STORE_ARCH = { x0: -2.2, x1: 2.2, h: 2.7 };                     // front room -> store
 const BEASTS = { x0: -15, x1: -5, z0: -28.4, z1: -21.2, h: 4.5 };     // the monster store (its floor runs under the foyer's wall)
 const BEAST_DOOR = { z0: -25.4, z1: -22.8, h: 2.9 };
 const STORE_DOOR = { x0: -1.2, x1: 1.2, h: 2.9 };
@@ -78,7 +80,7 @@ export function buildLobby(G) {
   group.name = 'Lobby';
   G.scene.add(group);
   const colliders = [];
-  const surface = createSurface({ box: [MODE.x0 - 0.6, -0.4, STORE.z0 - 0.6, LOBBY.x1 + 0.6, LOBBY.h + 0.5, LOBBY.z1 + 0.6], cell: 0.3, foot: { color: 0x33261a, height: 0.4, amount: 0.7 } });
+  const surface = createSurface({ box: [MODE.x0 - 0.6, -0.4, STORE.z0 - 0.6, STORE.x1 + 0.6, STORE.h + 0.5, LOBBY.z1 + 0.6], cell: 0.3, glow: true, foot: { color: 0x33261a, height: 0.4, amount: 0.7 } });
   const mat = surface.mat, two = { side: THREE.DoubleSide };
   const lam = (color, extra = {}) => surface.dress(new THREE.MeshLambertMaterial({ color, ...extra }), { foot: 0 });
   const LEAF = { shine: 0.35, hard: 20, bump: 0.5, grain: 2.4, grainAmt: 0.8, foot: 0 };
@@ -93,7 +95,8 @@ export function buildLobby(G) {
   for (const m of [MAT.stone, MAT.hallFloor]) m.userData.tile = 2;   // (metres to a repeat; the rest: 1)
 
   // ---- static geometry, merged per material at the end ----
-  const bins = new Map();   // material -> [geometry]
+  const lobbyBins = new Map(), storeBins = new Map();   // material -> [geometry]; the cosmetics store's apart, so each is only drawn when it is in view
+  let bins = lobbyBins;
   const _m = new THREE.Matrix4(), _e = new THREE.Euler(), _qq = new THREE.Quaternion(), _s = new THREE.Vector3();
   function put(geo, mat, x = 0, y = 0, z = 0, ry = 0, rx = 0, rz = 0, s = 1) {
     _m.compose(_s.set(x, y, z), _qq.setFromEuler(_e.set(rx, ry, rz, 'YXZ')), new THREE.Vector3(s, s, s));
@@ -151,7 +154,9 @@ export function buildLobby(G) {
   room(MODE, MAT.floor, { e: [[SIDE.z0, SIDE.z1, H]] });
   room(FOYER, MAT.hallFloor, { s: [[HALL.x0, HALL.x1, H]], n: [[STORE_DOOR.x0, STORE_DOOR.x1, STORE_DOOR.h]], w: [[BEAST_DOOR.z0, BEAST_DOOR.z1, BEAST_DOOR.h]] });
   room(BEASTS, MAT.hallFloor, {}, ['e']);
-  room(STORE, MAT.floor, {}, ['s']);
+  room(ENTRY, MAT.floor, {}, ['n', 's']);
+  room(STORE, MAT.floor, { s: [[STORE_ARCH.x0, STORE_ARCH.x1, STORE_ARCH.h]] });
+  box2(STORE_ARCH.x0, -1, STORE.z1 - 0.03, STORE_ARCH.x1, 0.012, ENTRY.z0 + 0.03, MAT.woodDark);   // the sill between their floors
   // beams across the big rooms' ceilings
   for (let x = LOBBY.x0 + 2; x < LOBBY.x1; x += 4) box2(x - 0.15, LOBBY.h - 0.35, LOBBY.z0, x + 0.15, LOBBY.h, LOBBY.z1, MAT.woodDark, false);
   for (let z = MODE.z0 + 3; z < MODE.z1; z += 3) box2(MODE.x0, MODE.h - 0.35, z - 0.15, MODE.x1, MODE.h, z + 0.15, MAT.woodDark, false);
@@ -165,6 +170,7 @@ export function buildLobby(G) {
   frameZ(LOBBY.z0 - T / 2, HALL.x0, HALL.x1, H);
   frameZ(FOYER.z1 + T / 2, HALL.x0, HALL.x1, H);
   frameZ(FOYER.z0 - T / 2, STORE_DOOR.x0, STORE_DOOR.x1, STORE_DOOR.h);
+  frameZ(STORE.z1 + T / 2, STORE_ARCH.x0, STORE_ARCH.x1, STORE_ARCH.h);
   frameX(FOYER.x0 - T / 2, BEAST_DOOR.z0, BEAST_DOOR.z1, BEAST_DOOR.h);
   frameX(MODE.x1 + T / 2, SIDE.z0, SIDE.z1, H);
   frameX(HALL.x0 - T / 2, SIDE.z0, SIDE.z1, H);
@@ -497,17 +503,21 @@ export function buildLobby(G) {
   place(sign([{ text: 'MONSTER STORE', size: 70, color: '#ff8a5a' }], 2.8, 0.55, { bg: '#2a1210' }), FOYER.x0 + 0.02, BEAST_DOOR.h + 0.5, (BEAST_DOOR.z0 + BEAST_DOOR.z1) / 2, FACE.east);
   place(sign([{ text: '← MONSTERS', size: 58 }], 1.5, 0.36, { bg: '#2a1210' }), -2.6, 2.1, FOYER.z0 + 0.02, FACE.south);
   const beasts = buildMonsterStore(G, { group, MAT, FACE, box2, put, collide, sign, place, torch, plant, ROOM: BEASTS });
-  const store = buildStore(G, { group, surface, MAT, FACE, box, box2, put, collide, sign, place, torch, plant, crate, round, ROOM: STORE });
+  bins = storeBins;
+  const store = buildStore(G, { group, surface, MAT, FACE, box, box2, put, collide, sign, place, torch, plant, crate, barrel, round, vine, flames, ROOM: STORE, ENTRY, ARCH: STORE_ARCH });
+  bins = lobbyBins;
 
   // ---- lights: point lights for the mode room, the store foyer and the store (the lobby uses the game's lamp).
   // They stay in the scene on every map (off there), so the light count, and so the shaders, never change.
-  // The mode room and the monster store share one: you can't see either from the other (step moves it).
+  // The mode room, the monster store and the cosmetics store's stage share one, for the apes and models in them: it
+  // goes where you are (step moves it). What it does to the walls there is in the glow, with the stores' other lamps
+  // (look/surface.js: worked out once, so they cost a frame nothing).
   const modeLight = new THREE.Vector3((MODE.x0 + MODE.x1) / 2, MODE.h - 0.6, (MODE.z0 + MODE.z1) / 2);
   const extraLights = [new THREE.Vector3(0, FOYER.h - 0.5, (FOYER.z0 + FOYER.z1) / 2), store.lightPos, modeLight].map((p) => {
     const l = new THREE.PointLight(0xffc890, 0, 13, 2); l.position.copy(p); G.scene.add(l); return l;
   });
   // a hanging lamp under each light (and under the lobby's)
-  const LAMPS = [[0, LOBBY.h, 0], [(MODE.x0 + MODE.x1) / 2, MODE.h, (MODE.z0 + MODE.z1) / 2], [0, FOYER.h, (FOYER.z0 + FOYER.z1) / 2], [store.lightPos.x, STORE.h, store.lightPos.z], [beasts.light.x, BEASTS.h, beasts.light.z]];
+  const LAMPS = [[0, LOBBY.h, 0], [(MODE.x0 + MODE.x1) / 2, MODE.h, (MODE.z0 + MODE.z1) / 2], [0, FOYER.h, (FOYER.z0 + FOYER.z1) / 2], [beasts.light.x, BEASTS.h, beasts.light.z]];
   for (const [x, y, z] of LAMPS) {
     put(new THREE.CylinderGeometry(0.015, 0.015, 0.7, 4), MAT.iron, x, y - 0.35, z);
     put(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 10), MAT.woodDark, x, y - 0.72, z);   // a wheel of wood with candles on it
@@ -518,14 +528,15 @@ export function buildLobby(G) {
   const stepAir = createAir(group, flames, { n: 60, color: 0x4a3a24, box: [7, 4, 7] });
 
   // ---- merge the static pieces ----
-  for (const [mat, geos] of bins) {
+  for (const [mat, geos] of [...lobbyBins, ...storeBins]) {
     const m = new THREE.Mesh(mergeGeometries(geos), mat);
     m.matrixAutoUpdate = false;
     m.renderOrder = mat.userData.late ?? 0;   // (walls and floors after what stands in front of them)
     group.add(m);
   }
-  bins.clear();
-  surface.bakeVolume(colliders, [[0, LOBBY.h - 0.9, 0], ...extraLights.slice(0, 2).map((l) => l.position.toArray())]);
+  lobbyBins.clear(); storeBins.clear();
+  surface.bakeVolume(colliders, [[0, LOBBY.h - 0.9, 0], ...extraLights.slice(0, 2).map((l) => l.position.toArray())],
+    [[...modeLight.toArray(), 0xffc890, 17, 13, 2], [...beasts.light.toArray(), 0xffc890, 17, 13, 2], ...store.glows]);
 
   // ---- Shady's skull pile model (loads after the lobby is up) ----
   new GLTFLoader().loadAsync('assets/skull-pile.glb').then((gltf) => {
@@ -540,6 +551,18 @@ export function buildLobby(G) {
       p.col.min.set(c.x - sz.x * 0.4, 0, c.z - sz.z * 0.4); p.col.max.set(c.x + sz.x * 0.4, b.max.y * 0.66, c.z + sz.z * 0.4);
     }
   }).catch((e) => console.warn('lobby skull piles failed to load', e));
+
+  // ---- what you can't see from where you are is not drawn (frame rate) ----
+  // The lobby and the store only see each other down the hall: its walls hide everything more than FAR_X from the
+  // middle. So deep in the store the dye station, the board, the mode room and the monsters are put away, and out
+  // in the lobby or the mode room the store's side walls are.
+  const FAR_X = 4.4, away = { lobby: null, store: null };
+  function putAway(side, on) {
+    if (on === !!away[side]) return;
+    if (!on) { for (const o of away[side]) o.visible = true; away[side] = null; return; }
+    away[side] = group.children.filter((o) => o.visible && (o.userData.side ? o.userData.side === side : Math.abs(o.position.x) > FAR_X && (o.position.z < STORE.z1 ? 'store' : 'lobby') === side));
+    for (const o of away[side]) o.visible = false;
+  }
 
   // ---- each frame: flames, the dye buckets, the board ----
   const _tipAt = new THREE.Vector3(), _h = new THREE.Vector3(), _b = new THREE.Vector3();
@@ -579,7 +602,10 @@ export function buildLobby(G) {
     radio.step(dt);
     store.step(dt);
     beasts.step(dt);
-    extraLights[2].position.copy(G.camera.getWorldPosition(_h).z < HALL.z0 + 0.4 ? beasts.light : modeLight);
+    const z = G.camera.getWorldPosition(_h).z;
+    putAway('lobby', z < STORE.z1 - 6.6);
+    putAway('store', z > -11 || (z > HALL.z0 && _h.x < HALL.x0 - T));
+    extraLights[2].position.copy(z < ENTRY.z1 ? store.stageLight : z < HALL.z0 + 0.4 ? beasts.light : modeLight);
   }
   // desktop page: click a bucket
   const ray = new THREE.Raycaster();
@@ -603,6 +629,6 @@ export function buildLobby(G) {
     group, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, lights: extraLights, setTree, buckets, dip, drawBoard, radio, store, beasts,
     terminal: { pos: new THREE.Vector3(LOBBY.x0 + 0.75, 0, -1.0), yaw: Math.PI / 2 },   // its front faces east, into the room
     env: { background: 0x0c0a08, fog: [10, 48], hemi: 1.4, hemiColors: [0xd8c8b0, 0x3a2a1c], lamp: 30, lampPos: new THREE.Vector3(0, LOBBY.h - 0.9, 0) },
-    rooms: { LOBBY, HALL, SIDE, MODE, FOYER, STORE, BEASTS },
+    rooms: { LOBBY, HALL, SIDE, MODE, FOYER, ENTRY, STORE, BEASTS },
   };
 }

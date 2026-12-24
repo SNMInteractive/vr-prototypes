@@ -1325,7 +1325,9 @@ async function lobbyChecks(browser) {
     for (const t of pk.tiles) { const c = at(t.mesh); await poke(V([c.x, c.y + 0.02, c.z]), [side.x, side.z]); out.modes.push(pk.sel); }
     G.scene.visible = false;
     out.shop = [];
-    for (const s of L.store.stands) { const w = G.myCosmetics, c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [0, 1]); out.shop.push(G.myCosmetics !== w); await new Promise((d) => setTimeout(d, 700)); }
+    for (const s of L.store.stands) { const w = G.myCosmetics, c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), s.out); out.shop.push(G.myCosmetics !== w); await new Promise((d) => setTimeout(d, 700)); }
+    out.outfit = [];   // the two buttons for everything at once: all off, then all on
+    for (const s of [...L.store.sets].reverse()) { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), s.out); out.outfit.push(G.myCosmetics & 3); await new Promise((d) => setTimeout(d, 700)); }
     out.beasts = [];   // the monster store: too dear, bought, the other one equipped again
     {
       const [bone, grave] = L.beasts.stands, W = G.wallet, go = async (s) => { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [1, 0]); out.beasts.push(`${W.coins} ${W.equipped.id}`); await new Promise((d) => setTimeout(d, 700)); };
@@ -1363,6 +1365,7 @@ async function lobbyChecks(browser) {
   ok(r.dye === r.tins, `every paint tin dyes your coat when a finger dips in it (${r.dye} of ${r.tins})`);
   ok(new Set(r.modes).size === r.modes.length, `every mode can be picked with a fingertip (${r.modes})`);
   ok(r.shop.length === 2 && r.shop.every(Boolean), 'the hat and the glasses go on with a fingertip');
+  ok(r.outfit.join() === '0,3', `the outfit buttons take everything off and put everything on (${r.outfit})`);
   ok(r.beasts.join() === '50 bonegrin,0 gravetail,0 bonegrin' && r.alive === 2, `the monster store by fingertip: too dear, bought and on, the first one on again; both alive in their cages (${r.beasts}; ${r.alive})`);
   leave(A); await A.close();
 }

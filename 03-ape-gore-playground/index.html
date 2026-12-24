@@ -5224,7 +5224,7 @@ const MIRROR_RES = 640;   // texture width (px)
 const MIRROR_SHADER = { ...Reflector.ReflectorShader, fragmentShader: Reflector.ReflectorShader.fragmentShader
   .replace('vec4 base = texture2DProj( tDiffuse, vUv );', 'vec4 base = sRGBTransferEOTF( texture2DProj( tDiffuse, vUv ) );') };
 const mirrors = [];
-function makeMirror(parent, pos, yaw, w = 1.4, h = 2.2) {
+function makeMirror(parent, pos, yaw, w = 1.4, h = 2.2, res = MIRROR_RES) {   // (res: more for a wide one, so it stays sharp)
   const mat = new THREE.ShaderMaterial({ name: 'Mirror', uniforms: THREE.UniformsUtils.clone(MIRROR_SHADER.uniforms),
     vertexShader: MIRROR_SHADER.vertexShader, fragmentShader: MIRROR_SHADER.fragmentShader });
   mat.uniforms.color.value = new THREE.Color(0xb8c0c8);
@@ -5234,7 +5234,7 @@ function makeMirror(parent, pos, yaw, w = 1.4, h = 2.2) {
   mesh.rotation.y = yaw;
   parent.add(mesh);
   const views = [0, 1].map(() => {
-    const rt = new THREE.WebGLRenderTarget(MIRROR_RES, Math.round(MIRROR_RES * h / w), { type: THREE.UnsignedByteType });
+    const rt = new THREE.WebGLRenderTarget(res, Math.round(res * h / w), { type: THREE.UnsignedByteType });
     rt.texture.colorSpace = THREE.SRGBColorSpace;
     rt.isXRRenderTarget = true;   // (three.js then draws into it as into the headset's framebuffer: sRGB)
     return { rt, texMat: new THREE.Matrix4(), done: false };
