@@ -1089,7 +1089,7 @@ async function monsterChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the monster checks are skipped)'); return; }
   const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
   const until = (p, fn, arg = null, ms = 8000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
-  const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, '?map=baboon&monstermap=crypt', iwer)));
+  const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, '?map=baboon&monstermap=crypt&prices=1', iwer)));
   for (const p of [A, B]) { await until(p, () => { try { return !!window.__proto.baboon && window.__proto.currentMap === 'baboon'; } catch { return false; } }, null, 120000); await enterVR(p); }
   const bought = await B.evaluate(() => { const W = window.__net.G.wallet, [bone, grave] = window.__net.G.lobby.beasts.stands.map((s) => s.m), no = W.buy(grave); W.earn(200); return [no, W.buy(grave), W.equip(grave), W.coins, W.equipped.id, W.buy(bone)].join(); });
   ok(bought === 'false,true,true,0,gravetail,false', `B earns the coins, buys Gravetail and equips it (${bought})`);
@@ -1495,7 +1495,7 @@ async function fuzzChecks(browser) {
   const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, undefined, iwer)));
   const errs = [];
   for (const [n, p] of [['A', A], ['B', B]]) { p.on('pageerror', (e) => errs.push(`${n} ${e.message} ${(e.stack || '').split('\n').slice(1, 6).join(' | ')}`)); p.on('console', (m) => { if (/FRAME ERROR|failed|NaN/.test(m.text())) errs.push(`${n} ${m.text()}`); }); }
-  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP + ';' + FUZZ); await p.evaluate(() => { const W = window.__net.G.wallet; W.earn(500); W.buy(window.__net.G.lobby.beasts.stands[1].m); }); }   // (the monster with a tail)
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP + ';' + FUZZ); await p.evaluate(() => { const W = window.__net.G.wallet; W.equip(window.__net.G.lobby.beasts.stands[1].m); }); }   // (the monster with a tail)
   const res = await Promise.all([A, B].map((p, i) => p.evaluate(([s, t, m]) => window.fuzz(s, t, m), [seed * 2 + i, secs, maps]).catch((e) => ({ err: e.message.split('\n')[0] }))));
   const alive = await Promise.all([A, B].map((p) => p.evaluate(async () => { const f0 = window.__net.G.renderer.info.render.frame; await new Promise((r) => setTimeout(r, 1500)); return window.__net.G.renderer.info.render.frame - f0; })));
   console.log('  fuzz', JSON.stringify(res), 'frames after', alive.join());
@@ -1880,7 +1880,7 @@ async function lobbyChecks(browser) {
     for (const s of L.store.stands) { const w = G.myCosmetics, c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), s.out); out.shop.push(G.myCosmetics !== w); await new Promise((d) => setTimeout(d, 700)); }
     out.outfit = [];   // the two buttons for everything at once: all off, then all on
     for (const s of [...L.store.sets].reverse()) { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), s.out); out.outfit.push(G.myCosmetics & 3); await new Promise((d) => setTimeout(d, 700)); }
-    out.beasts = [];   // the monster store: too dear, bought, the other one equipped again
+    out.beasts = [];   // the monster store, all free (with prices: monsterChecks): on with one poke, a second changes nothing, the other one again
     {
       const [bone, grave] = L.beasts.stands, W = G.wallet, go = async (s) => { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [1, 0]); out.beasts.push(`${W.coins} ${W.equipped.id}`); await new Promise((d) => setTimeout(d, 700)); };
       await go(grave); W.earn(200); await go(grave); await go(bone);
@@ -1903,7 +1903,7 @@ async function lobbyChecks(browser) {
   ok(new Set(r.modes).size === r.modes.length, `every mode can be picked with a fingertip (${r.modes})`);
   ok(r.shop.length === 2 && r.shop.every(Boolean), 'the hat and the glasses go on with a fingertip');
   ok(r.outfit.join() === '0,3', `the outfit buttons take everything off and put everything on (${r.outfit})`);
-  ok(r.beasts.join() === '50 bonegrin,0 gravetail,0 bonegrin' && r.alive === 2, `the monster store by fingertip: too dear, bought and on, the first one on again; both alive in their cages (${r.beasts}; ${r.alive})`);
+  ok(r.beasts.join() === '50 gravetail,250 gravetail,250 bonegrin' && r.alive === 2, `the monster store by fingertip: Gravetail is free and on with one poke, no coins taken, then Bonegrin again; both alive in their cages (${r.beasts}; ${r.alive})`);
   leave(A); await A.close();
 }
 
