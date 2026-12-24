@@ -436,6 +436,7 @@ export function createCutting(D) {
     if (!quiet) fx(done, list, op, big);
     if (big && !ape.gutsOut) spill(done, quiet);
     if (list.length > 1) D.afterCut(body, list, held, { push, remote, quiet, slice: true });
+    if (!remote && !ape.dead) for (const r of done) for (const q of [r.p, ...r.made]) { const B = D.bodyOfPiece(q), w = B?.pieces.some((x) => x.kind === 'torso') && q.wounds.at(-1); if (w) D.react.hit(B, q, w.pts[0], w.n, { pain: 0.5 + 1.9 * clamp(w.area / 0.0035, 0, 1), k: 0.4 + 1.6 * clamp(w.area / 0.003, 0, 1) }); }
     ape.lastCut = done;
     return { list, done, big };
   }

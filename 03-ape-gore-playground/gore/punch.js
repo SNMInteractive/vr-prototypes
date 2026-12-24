@@ -88,9 +88,9 @@ export function createPunch(D) {
   function strike(T, tp, at, dir, k, mine) {
     const head = /head|skull/.test(tp.kind), ape = T.ape;
     fx(at, dir, k, head);
-    if (T.pinned && !ape.dead) {
+    if ((T.pinned || T.drive) && !ape.dead) {
       D.wounds.startRock(T, dir, 0.25 + 0.75 * k);
-      if (T.stand) shove(T, tp, at, dir, 0.4 * k);
+      if (T.stand || T.drive) shove(T, tp, at, dir, 0.4 * k);
     } else if (mine ? !T.netHeld : !!T.primary) shove(T, tp, at, dir, k);
     if (mine && !T.pinned && !T.netHeld && !T.lodge) D.NET.ownBody?.(T);
     if (head && k > 0.35) D.dying.bleedFace(T.pieces, 0.6 * k);
@@ -103,7 +103,9 @@ export function createPunch(D) {
     D.send({ k: 'f', d: ape.id, p: tp.name, a: r2(at), v: r2(dir), s: Math.round(k * 100) });
     D.pulse(h, 0.6 + 0.4 * k, 60 + 60 * k);
     if (ape.dead) return;
-    ape.hurt = (ape.hurt ?? 0) + (PUNCH.hurt[0] + (PUNCH.hurt[1] - PUNCH.hurt[0]) * k) * (PART[tp.kind] ?? 0.5) * power;
+    const n = (PUNCH.hurt[0] + (PUNCH.hurt[1] - PUNCH.hurt[0]) * k) * (PART[tp.kind] ?? 0.5) * power;
+    ape.hurt = (ape.hurt ?? 0) + n;
+    D.react.hit(T, tp, H.hole, H.n, { pain: n * 0.55, k: 0.3 + 0.4 * k, soft: power <= 1 });   // (a club leaves an arm lame, a fist does not)
     if (ape.hurt < D.wounds.HURT.bleedOut || !T.pieces.some((p) => p.kind === 'torso')) return;
     D.wounds.kill(T, _v.copy(dir).multiplyScalar(1 + 1.5 * k).setY(0.6).clone());
     D.send({ k: 'k', d: ape.id, p: tp.name, s: 'fist' });

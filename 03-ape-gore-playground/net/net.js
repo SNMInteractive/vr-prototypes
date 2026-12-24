@@ -19,7 +19,7 @@ import { createTerminal } from './terminal.js';
 import { bracket, nlerpQ } from './smooth.js';
 
 const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app (free plan: 20 players online at once)
-const APP_VERSION = 'ape-playground-14';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps; 9: the map wheel, the crypt and Gravetail; 10: twelve more weapons, wider 'aw'; 11: the Jawsaw; 12: the bigger Lair; 13: the bloodglass sword; 14: broken bones)
+const APP_VERSION = 'ape-playground-15';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps; 9: the map wheel, the crypt and Gravetail; 10: twelve more weapons, wider 'aw'; 11: the Jawsaw; 12: the bigger Lair; 13: the bloodglass sword; 14: dummies that react; 15: broken bones)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20, roulette: 6 };
@@ -212,7 +212,11 @@ export async function startNet(G) {
   client.onActorLeave = (a) => {
     remotes.remove(a.actorNr);
     voice.hangUp(a.actorNr);
-    for (const b of G.bodies) if (b.netOwner === a.actorNr && b.netHeld) { b.netHeld = false; b.netSnaps = null; b.sleeping = false; }
+    const first = a.actorNr !== net.myNr && client.myRoomMasterActorNr() === net.myNr;
+    for (const b of G.bodies) if (b.netOwner === a.actorNr) {
+      if (b.netHeld) { b.netHeld = false; b.netSnaps = null; b.sleeping = false; }
+      if (first) G.reacting.adopt(b);   // (a living dummy that player moved: someone has to)
+    }
     net.players = client.myRoomActorCount();
     terminal.dirty();
   };
@@ -261,6 +265,7 @@ export async function startNet(G) {
   }
   NET.ownBody = (b) => { if (b.ape && !b.netHeld) owned.set(b, now); };
   NET.moves = (b) => !net.joined || net.players < 2 || owned.has(b) || heldHere(b);   // is it this client that says where it is?
+  NET.moving = (b) => owned.has(b);
   NET.disownBody = (b) => owned.delete(b);   // a part left stuck in a body: everyone keeps it there themselves
   // the maps and the baboon game
   net.max = MAX_PLAYERS[net.map] ?? 8;
@@ -340,6 +345,8 @@ export async function startNet(G) {
     const [d, part] = e;
     const b = findBody(d, part);
     if (!b || heldHere(b)) return;
+    // two of you hurt the same dummy at once and both move it: the one who was in the room first goes on
+    if (e[9] === 2 && b.drive && owned.has(b) && net.myNr < from) return;
     if (b.lodge) {   // stuck in a body: an update from before it was left there doesn't pull it out
       if (b.lodge.from === from && t <= b.lodge.t) return;
       b.lodge = null;
@@ -352,7 +359,7 @@ export async function startNet(G) {
     b.netRecv = now;
     const snaps = b.netSnaps, last = snaps[snaps.length - 1];
     if (last && t <= last.t) return;
-    snaps.push({ t, r: rootOf(e), links: linksOf(e), done: !!e[9] });
+    snaps.push({ t, r: rootOf(e), links: linksOf(e), done: e[9] === 1 });
     if (snaps.length > 40) snaps.shift();
   }
   const _r = new Float32Array(7);
@@ -399,7 +406,7 @@ export async function startNet(G) {
       if (!G.bodies.includes(b)) { owned.delete(b); continue; }
       const holding = heldHere(b);
       const done = !holding && (b.sleeping || now - t > THROW_FOLLOW);
-      out.push([...keyOf(b), ...pose7(b.obj.matrixWorld), done ? 1 : 0, ...ragPose(b)]);
+      out.push([...keyOf(b), ...pose7(b.obj.matrixWorld), done ? 1 : b.drive ? 2 : 0, ...ragPose(b)]);
       if (done) owned.delete(b);
     }
     return out;

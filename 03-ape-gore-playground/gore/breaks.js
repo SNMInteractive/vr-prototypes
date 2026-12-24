@@ -27,13 +27,13 @@ export const BREAK = {
   easier: 0.62,                // x the pull that takes an arm off at a joint
   blend: 0.034, lump: 0.013,   // m: how sharp the skin folds, how high the bone stands under it
   out: 0.055,                  // m of bone you see
-  hurt: 0.5,
+  hurt: 0.5, pain: [0.8, 1.1], // what it does to a living dummy (REACT in gore/react.js): under the skin, and through it
 };
 const ARM = { upperarm: true, forearm: true }, LIMB = { upperarm: true, forearm: true, hand: true };
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, rnd = (a, b) => a + Math.random() * (b - a);
 
 // D: bodies, cutting, flesh(), wounds, spatter, batches, NET, buildRag, unstretch, attachHand, ragHold, boneStub, goreDetail,
-// apePath, emitBlood, spawnGib, playSound, feel, findPiece, bodyOfPiece, canRip(), tearOf(b), send(message), BLEED_TIME
+// react, apePath, emitBlood, spawnGib, playSound, feel, findPiece, bodyOfPiece, canRip(), tearOf(b), send(message), BLEED_TIME
 export function createBreaks(D) {
   const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _e = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
 
@@ -62,10 +62,17 @@ export function createBreaks(D) {
     if (o.lengthSq() < 1e-6) o.set(0, 0, 1).addScaledVector(B.n, -B.n.z);
     if (o.lengthSq() < 1e-6) o.set(1, 0, 0);
     const own = p.name.split('~')[1] ?? '';
-    return !!D.cutting.cut({ d: b.ape.id, t: 'k' + own, p: [p.name], n: B.n, q, a: o.normalize(), lo: -1, hi: 1, v: new THREE.Vector3(v, 0, 0), k: open ? 3 : 2 });
+    if (!D.cutting.cut({ d: b.ape.id, t: 'k' + own, p: [p.name], n: B.n, q, a: o.normalize(), lo: -1, hi: 1, v: new THREE.Vector3(v, 0, 0), k: open ? 3 : 2 })) return false;
+    ache(p, _a.copy(q).sub(p.kit.center).addScaledVector(o, 0.045), o, open);
+    return true;
   }
-  // (only whoever moves a loose body says what happens to it; one that stands or hangs from your hand is anyone's)
-  const mine = (b) => !b.netHeld && (b.pinned || !!b.primary || (D.NET.moves?.(b) ?? true));
+  // a living dummy feels it (gore/react.js): it lets that arm hang and gets away from you; open: there is a wound to hold
+  function ache(p, hole, n, open) {
+    const b = D.bodyOfPiece(p);
+    if (b?.pieces.some((x) => x.kind === 'torso')) D.react.hit(b, p, hole, n, { pain: open ? BREAK.pain[1] : BREAK.pain[0], soft: !open });
+  }
+  // (only whoever moves a loose body says what happens to it; a living dummy, and one that hangs from your hand, is anyone's)
+  const mine = (b) => b.pinned || !!b.primary || !!b.drive || (b.ape.lives && !b.ape.dead) || (!b.netHeld && (D.NET.moves?.(b) ?? true));
 
   // the op of a break, from here or from another player (gore/cut.js run)
   function run(op, { quiet = false } = {}) {
@@ -86,6 +93,7 @@ export function createBreaks(D) {
     b.rag = D.buildRag(b, b.rag);
     if (stand) stand.L = b.rag.linkByPiece.get(b.pieces.find((x) => x.kind === 'torso'));
     for (const h of held) if (h.piece === p || h.piece === q) h.piece = q.kit.box.distanceToPoint(q.node.worldToLocal(_a.copy(h.pos))) < p.kit.box.distanceToPoint(p.node.worldToLocal(_b.copy(h.pos))) ? q : p;
+    if (b.drive) { b.drive.L = b.rag.linkByPiece.get(b.pieces.find((x) => x.kind === 'torso' && b.rag.linkByPiece.get(x))); b.drive.pins = []; b.drive.pinned = null; b.drive.awake = true; }   // (it goes on moving by itself)
     if (b.primary) D.attachHand(b, b.primary);
     if (b.secondary) D.ragHold(b, b.secondary);
     b.wounds = b.pieces.flatMap((x) => x.wounds);
@@ -96,7 +104,7 @@ export function createBreaks(D) {
       b.sleeping = false;
       // the loose end drops and whips round
       const L = b.rag.linkByPiece.get(q);
-      if (b.pinned && !ape.dead) D.wounds.startRock(b, _a.copy(out).transformDirection(p.node.matrixWorld), 0.15 + 0.35 * k);
+      if ((b.pinned || b.drive) && !ape.dead) D.wounds.startRock(b, _a.copy(out).transformDirection(p.node.matrixWorld), 0.15 + 0.35 * k);
       if (L && !L.kin) L.w.add(_b.crossVectors(out, n).transformDirection(p.node.matrixWorld).multiplyScalar(4 + 5 * k));
       if (!ape.dead) ape.hurt = (ape.hurt ?? 0) + BREAK.hurt;
     }
@@ -176,6 +184,7 @@ export function createBreaks(D) {
   function pokeOut(j) {        // you did it: here and for the others
     const b = D.bodyOfPiece(j.a);
     if (!b || j.poke || !mine(b) || !poke(j)) return;
+    ache(j.a, j.poke.mesh.position.clone(), j.out, 1);
     D.send({ k: 'x', d: b.ape.id, p: j.b.name });
     if (!b.pinned) D.NET.ownBody?.(b);
   }
