@@ -259,6 +259,7 @@ export function createSaws(G, A) {
     _a.fromArray(SAW.a).applyMatrix4(M); _b.fromArray(SAW.b).applyMatrix4(M);
     _u.set(0, 1, 0).transformDirection(M); _n.set(1, 0, 0).transformDirection(M);
     const push = (H.push ??= V()), was = (H.was ??= V().copy(_b));
+    if (H.jumps !== G.HOOKS.jumps) { H.jumps = G.HOOKS.jumps; was.copy(_b); }   // (you turned with the stick: that is no push)
     push.lerp(_v.subVectors(_b, was).divideScalar(Math.max(dt, 1e-3)).clampLength(0, 4), Math.min(1, dt * 20)); was.copy(_b);
     let load = 0;
     if (X.live()) load = X.flesh?.saw(H, SAW, _a, _b, _u, _n, push, dt * fast) ?? 0;

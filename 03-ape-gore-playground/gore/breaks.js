@@ -32,7 +32,7 @@ export const BREAK = {
 const ARM = { upperarm: true, forearm: true }, LIMB = { upperarm: true, forearm: true, hand: true };
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, rnd = (a, b) => a + Math.random() * (b - a);
 
-// D: bodies, cutting, flesh(), wounds, spatter, batches, NET, buildRag, unstretch, attachHand, ragHold, boneStub, goreDetail,
+// D: bodies, cutting, flesh(), wounds, spatter, batches, NET, unstretch, rebuildRag, boneStub, goreDetail,
 // react, apePath, emitBlood, spawnGib, playSound, feel, findPiece, bodyOfPiece, canRip(), tearOf(b), send(message), BLEED_TIME
 export function createBreaks(D) {
   const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _e = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
@@ -89,13 +89,9 @@ export function createBreaks(D) {
     for (const x of [p, q]) for (const m of x.kit.meshes) lump(m.geo, op.q, out);
     seam(p, q, n, d); seam(q, p, n, d);
     // the ragdoll again, with one more link; hands go on holding what is in them
-    const held = [b.primary, b.secondary].filter(Boolean), stand = b.stand;
-    b.rag = D.buildRag(b, b.rag);
-    if (stand) stand.L = b.rag.linkByPiece.get(b.pieces.find((x) => x.kind === 'torso'));
+    const held = [b.primary, b.secondary].filter(Boolean);
     for (const h of held) if (h.piece === p || h.piece === q) h.piece = q.kit.box.distanceToPoint(q.node.worldToLocal(_a.copy(h.pos))) < p.kit.box.distanceToPoint(p.node.worldToLocal(_b.copy(h.pos))) ? q : p;
-    if (b.drive) { b.drive.L = b.rag.linkByPiece.get(b.pieces.find((x) => x.kind === 'torso' && b.rag.linkByPiece.get(x))); b.drive.pins = []; b.drive.pinned = null; b.drive.awake = true; }   // (it goes on moving by itself)
-    if (b.primary) D.attachHand(b, b.primary);
-    if (b.secondary) D.ragHold(b, b.secondary);
+    D.rebuildRag(b);
     b.wounds = b.pieces.flatMap((x) => x.wounds);
     const at = p.node.localToWorld(op.q.clone().sub(p.kit.center)), k = clamp(op.v.x, 0.3, 1);
     if (!quiet) {

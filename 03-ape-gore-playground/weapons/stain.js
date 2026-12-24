@@ -83,6 +83,7 @@ export function createMask(L, spec) {
       const f = k * (1 - smooth(Math.sqrt(d), r * 0.25, r));
       if (f <= 0.002) continue;
       const n = j * NU + i, more = (1 - amt[n]) * f;
+      if (!amt[n]) age[n] = 0;                // (clean till now: how old the blood there once was doesn't count)
       amt[n] += more;
       age[n] *= 1 - Math.min(1, f * 2.5);   // (wet again)
     }

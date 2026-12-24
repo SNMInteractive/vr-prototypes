@@ -982,7 +982,7 @@ function stepSnapTurn() {
     rig.position.sub(_head).applyQuaternion(_turnQ).add(_head);
   });
   if (hands.some((h) => h.anchor)) moveHistory.turn(_turnQ);   // (a push you are in the middle of goes on the way you face now)
-  for (const h of hands) if (h.anchor) { handWorld(h, _hw); h.anchor.x = _hw.x; h.anchor.z = _hw.z; }   // on the ground still, where the hand is now
+  for (const h of hands) if (h.anchor) { handWorld(h, _hw); h.anchor.x = _hw.x; h.anchor.z = _hw.z; if (!stillOn(h, HAND_RADIUS * playerBody.scale.x)) h.anchor = null; }   // on the ground still, where the hand is now (unless there is none there, or a wall)
   pulse(hand, 0.3, 30);
 }
 
@@ -1137,11 +1137,14 @@ function pairStep(hr, dt) {
     handWorld(h, _hw);
     const gap = _d.copy(_hw).sub(h.anchor).dot(h.normal);
     h.anchor.copy(_hw).addScaledVector(h.normal, -gap);   // (still on the same surface)
-    const met = resolveSphere(h.anchor, hr * 0.98);
-    // slid against something else, or off the edge: it lets go, and takes hold anew if there is anything there
-    if (met ? met.push.addScaledVector(h.normal, -met.push.dot(h.normal)).lengthSq() > 1e-6 : !resolveSphere(h.anchor, hr + 0.02)) h.anchor = null;
+    if (!stillOn(h, hr)) h.anchor = null;
   }
   return true;
+}
+// a hand's hold was moved along its surface. Against something else, or off the edge: it lets go, and takes hold anew if there is anything there
+function stillOn(h, hr) {
+  const met = resolveSphere(h.anchor, hr * 0.98);
+  return met ? met.push.addScaledVector(h.normal, -met.push.dot(h.normal)).lengthSq() <= 1e-6 : !!resolveSphere(h.anchor, hr + 0.02);
 }
 // a hand meets something: a soft pat, louder the harder it lands (v: m/s into the surface)
 const intoSurface = (h, normal, dt) => (h.lastW ? -_mov.copy(_hw).sub(h.lastW).dot(normal) / dt : 0);
@@ -3342,6 +3345,18 @@ function ragHold(b, h) {
   h.ragPt = (h.ragPt ?? new THREE.Vector3()).copy(h.pos).sub(L.x).applyQuaternion(_rq.copy(L.q).conjugate());
   return L;
 }
+// The ragdoll made anew for a body that stays one body (a cut that takes only a sliver off, a bone that breaks): what holds
+// on to its links goes on with the new ones. (h.piece of the hands on it: already one of its parts now)
+function rebuildRag(b) {
+  b.rag = buildRag(b, b.rag);
+  const chest = b.rag.linkByPiece.get(b.pieces.find((p) => p.kind === 'torso'));
+  if (b.stand) { if (chest) b.stand.L = chest; else b.stand = null; }                       // (rocking on its spot)
+  if (b.drive) {                                                                            // (moving by itself: gore/react.js)
+    if (chest) Object.assign(b.drive, { L: chest, pins: [], pinned: null, awake: true }); else b.drive = null;
+  }
+  if (b.primary) attachHand(b, b.primary);
+  if (b.secondary) ragHold(b, b.secondary);
+}
 
 // A body being torn in half hangs between your two hands instead of from the first one: turned so its two sides
 // face the hands that hold them, its middle half way between.
@@ -3737,6 +3752,7 @@ function stainHand(st, p, r, amt) {
     const k = 1 - Math.sqrt(d2) / r;
     const more = (1 - arr[i * 2]) * Math.min(1, amt * k * k * st.jit[i]);   // (of what is still clean: it builds up hit by hit)
     if (more < 0.002) continue;
+    if (!arr[i * 2]) st.age[i] = 0;   // (clean till now)
     arr[i * 2] += more;
     st.age[i] *= 1 - Math.min(1, more * 3);   // wet again
     arr[i * 2 + 1] = THREE.MathUtils.smoothstep(st.age[i], 12, 95);
@@ -4451,11 +4467,11 @@ const marks = createMarks(scene, world);   // what shots and blades leave on wal
 
 // cutting a body anywhere (gore/cut.js)
 const dying = createDying({ bodies, batches, spatter, emitBlood, playSound, eyeMat: EYE_MAT, kit: () => APE_KIT });   // eyes and mouths (gore/dying.js)
-const cutting = createCutting({ breaks: () => breaks, react: reacting, scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, buildRag, ragFromNodes, unstretch, spreadPoints, addStrand, emitBlood, gush, spawnGib, playSound, cutSeam, bodyOfPiece, findPiece,
+const cutting = createCutting({ breaks: () => breaks, react: reacting, scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, rebuildRag, ragFromNodes, unstretch, spreadPoints, addStrand, emitBlood, gush, spawnGib, playSound, cutSeam, bodyOfPiece, findPiece,
   flesh: M.flesh, EYE_MAT, BLEED_TIME, crater: tunnels.crater });
 
 // what weapons do to bodies (weapons/): on every map that has weapons
-const breaks = createBreaks({ react: reacting, bodies, cutting, flesh: () => flesh, wounds, spatter, batches, NET, buildRag, unstretch, attachHand, ragHold, boneStub, goreDetail, apePath, emitBlood, spawnGib, playSound, feel, findPiece, bodyOfPiece, canRip: () => HOOKS.canRip(), tearOf: (b) => tearing.tearOf(b), send: sendGore, BLEED_TIME });   // bones that snap (gore/breaks.js)
+const breaks = createBreaks({ react: reacting, bodies, cutting, flesh: () => flesh, wounds, spatter, batches, NET, unstretch, rebuildRag, boneStub, goreDetail, apePath, emitBlood, spawnGib, playSound, feel, findPiece, bodyOfPiece, canRip: () => HOOKS.canRip(), tearOf: (b) => tearing.tearOf(b), send: sendGore, BLEED_TIME });   // bones that snap (gore/breaks.js)
 const flesh = createFlesh({ breaks: () => breaks, spatter, bodies, NET, wounds, react: reacting, cutting, tunnels, ragFromNodes, ripApe, bodyOfPiece, findPiece, emitBlood, playSound, feel, pulse, spawnGib, BLOOD_STAIN, BLEED_TIME, woundMat: M.wound, blow: (...a) => punching.blow(...a), send: sendGore, tell: (msg) => NET.onStab?.(msg) });
 
 // Once at load, out of sight: a body torn slowly and then all the way, so the first real one doesn't make the game
