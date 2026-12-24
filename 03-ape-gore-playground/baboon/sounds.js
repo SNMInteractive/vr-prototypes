@@ -58,7 +58,7 @@ export function createSounds(G, { monster = true } = {}) {
       slapLp += (n - slapLp) * 0.09; slapLp2 += (slapLp - slapLp2) * 0.09;
       v += slapLp2 * 5.5 * o.slap * atk * Math.exp(-t * (o.light ? 55 : 42));
       // dirt and grit: short ringing ticks
-      for (const [g0, a, f] of grains) { const u = t - g0; if (u > 0 && u < 0.012) v += o.grit * 0.09 * a * Math.sin(TAU * f * u) * Math.exp(-u * 500); }
+      for (let i = 0; i < grains.length; i++) { const p = grains[i], u = t - p[0], a = p[1], f = p[2]; if (u > 0 && u < 0.012) v += o.grit * 0.09 * a * Math.sin(TAU * f * u) * Math.exp(-u * 500); }
       // a scuff on some takes: the foot sliding a little as the weight comes on
       if (scuff > 0.3) { const u = t - 0.03; if (u > 0 && u < 0.08) v += slapLp * 0.6 * Math.sin(Math.PI * u / 0.08) * (scuff - 0.3); }
       // the wet squelch of the mud: a quick falling "plop"
