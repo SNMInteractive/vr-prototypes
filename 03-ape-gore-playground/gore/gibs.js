@@ -5,9 +5,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MEAT, EDGE } from './meat.js';
+import { LIMITS } from './limits.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
-const MAX = 40, UV = 0.022;                 // (UV: about how big one is, in metres: the shapes are 1 across)
+const MAX = LIMITS.gibs, UV = 0.022;                 // (UV: about how big one is, in metres: the shapes are 1 across)
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _n = new THREE.Vector3(), _q = new THREE.Quaternion();
 let seed = 5;
@@ -92,15 +93,23 @@ export function createGibs(D) {
   const shapes = [strip(), strip(), strip(), lump(false, 0.6), lump(true, 0.5), lump(false, 0.75), lump(false, 0.45), shard()];
   const often = [0, 1, 2, 0, 1, 2, 3, 3, 4, 5, 6, 6, 7];
   for (const g of shapes) { g.userData.shared = true; g.computeBoundingBox(); g.computeBoundingSphere(); }
+  const ends = [new THREE.Vector3(0, -0.6, 0), new THREE.Vector3(0, 0.6, 0)];
   const list = [], box = new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1));
+  const pool = [];         // MAX of them, made the first time they are needed and used again after that, the oldest first
+  let next = 0;
   function spawn(pos, vel) {
-    if (list.length > MAX) D.removeBody(list.shift());
+    for (let k = 0; k < MAX && pool[next]?.primary; k++) next = (next + 1) % MAX;   // (not out of somebody's hand)
+    let b = pool[next];
+    if (b) { D.removeBody(b); const i = list.indexOf(b); if (i >= 0) list.splice(i, 1); }
     const r = Math.random() < 0.72 ? rnd(0.012, 0.024) : rnd(0.024, 0.038);
-    const mesh = new THREE.Mesh(shapes[often[(Math.random() * often.length) | 0]], D.material);
+    const mesh = b?.obj ?? new THREE.Mesh(shapes[0], D.material);
+    mesh.geometry = shapes[often[(Math.random() * often.length) | 0]];
+    mesh.quaternion.identity();
     mesh.scale.set(r * rnd(0.85, 1.35), r * rnd(0.7, 1.1), r * rnd(0.8, 1.2));
     mesh.position.copy(pos);
     D.batches.add(mesh);
-    const b = D.makeBody(mesh, [new THREE.Vector3(0, -0.6, 0), new THREE.Vector3(0, 0.6, 0)], 'gib', { angK: 0, box, heavy: 1.45, r });
+    b = pool[next] = D.makeBody(mesh, ends, 'gib', { angK: 0, box, heavy: 1.45, r });   // (a new body each time: nothing of the last one's flight is left on it)
+    next = (next + 1) % MAX;
     b.vel.copy(vel).multiplyScalar(rnd(0.75, 1.15));
     b.ang.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(11);
     b.bleed = 1.2;

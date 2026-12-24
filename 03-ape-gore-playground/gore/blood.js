@@ -7,8 +7,9 @@
 // On things: the shapes of assets/gore/blood.webp (tools/gore/make_blood.py), one draw for them all. A pool spreads
 // along its own outline and grows as long as blood runs into it, runs creep down the walls, and it all dries slowly.
 import * as THREE from 'three';
+import { LIMITS } from './limits.js';
 
-const MAXP = 3000, MAXD = 600, MAXM = 28;
+const MAXP = LIMITS.drops, MAXD = LIMITS.stains, MAXM = LIMITS.puffs;
 const POOL = 0, SPLAT = 4, SMEAR = 6, SLANT = 8, RUN = 12, PRINT = 16;   // cells of the picture (4 across, 5 down)
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = THREE.MathUtils.clamp;
@@ -28,6 +29,8 @@ export function createBlood(D) {
   const pHeavy = new Uint8Array(MAXP);         // a heavy drip: it splashes where it lands
   const pOut = new Uint8Array(MAXP);           // has it been out in the air yet (it starts inside a wound)
   let pNext = 0;
+  const flying = new Uint16Array(MAXP), inAir = new Uint8Array(MAXP);   // the slots in use: only these cost anything
+  let nFly = 0;
   const geo = new THREE.InstancedBufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
@@ -193,6 +196,7 @@ void main() {
   const scale = () => (D.low() ? 0.45 : 1);
   function put(pos, x, y, z, size) {
     const i = pNext, k = i * 3; pNext = (pNext + 1) % MAXP;
+    if (!inAir[i]) { inAir[i] = 1; flying[nFly++] = i; }
     pPos[k] = pos.x; pPos[k + 1] = pos.y; pPos[k + 2] = pos.z;
     pVel[k] = x; pVel[k + 1] = y; pVel[k + 2] = z;
     pLife[i] = rnd(6, 10); pSize[i] = size; pSheet[i] = 0; pOut[i] = 0; pHeavy[i] = 0;
@@ -374,7 +378,7 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
     lay(SMEAR + (Math.random() * 2 | 0), x, y, z, wide * rnd(1.1, 1.5), wide * rnd(0.7, 1), Math.atan2(-dz, dx), 0.05, 0.8);
   }
   function clearDecals() { used = next = 0; decals.count = 0; decalR.fill(0); pools.clear(); wet.clear(); feet.length = 0; }
-  function clear() { pLife.fill(0); pPos.fill(-100); geo.instanceCount = 0; mAge.fill(1); clearDecals(); }
+  function clear() { pLife.fill(0); inAir.fill(0); nFly = 0; pPos.fill(-100); geo.instanceCount = 0; mAge.fill(1); clearDecals(); }
 
   const _b = new THREE.Vector3(), _v = new THREE.Vector3();
   // how far from the middle of the face it hit to its edge (m): nothing hangs over the end of a box
@@ -414,9 +418,8 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
     time.value += dt;
     const g = D.gravity() * dt, low = D.low() ? 0.8 : 1;
     let live = 0, looks = low < 1 ? 60 : 260;
-    for (let i = 0; i < MAXP; i++) {
-      if (pLife[i] <= 0) continue;
-      const k = i * 3, sheet = pSheet[i], fall = sheet ? g * 0.35 : g, drag = Math.max(0, 1 - (sheet ? 3 : 0.12 + 0.0011 / pSize[i]) * dt);   // small ones are held up by the air
+    for (let f = nFly - 1; f >= 0; f--) {   // (from the end: a splash adds new ones behind the ones still to come)
+      const i = flying[f], k = i * 3, sheet = pSheet[i], fall = sheet ? g * 0.35 : g, drag = Math.max(0, 1 - (sheet ? 3 : 0.12 + 0.0011 / pSize[i]) * dt);   // small ones are held up by the air
       pVel[k] *= drag; pVel[k + 1] = pVel[k + 1] * drag - fall; pVel[k + 2] *= drag;
       pPos[k] += pVel[k] * dt; pPos[k + 1] += pVel[k + 1] * dt; pPos[k + 2] += pVel[k + 2] * dt;
       pLife[i] -= dt;
@@ -429,7 +432,7 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
         if (t === 0) pOut[i] = 1; else if (t === 2) gone = true;
       }
       if (!gone && !sheet) { const depth = D.hit(_b, _n); if (depth) { land(i, depth); gone = true; } }
-      if (gone) { pLife[i] = 0; pPos[k + 1] = -100; continue; }
+      if (gone) { pLife[i] = 0; pPos[k + 1] = -100; inAir[i] = 0; flying[f] = flying[--nFly]; continue; }
       const o = live * 4, age = sheet ? 1 - pLife[i] / pSpan[i] : 0;
       iPos.array[o] = pPos[k]; iPos.array[o + 1] = pPos[k + 1]; iPos.array[o + 2] = pPos[k + 2]; iPos.array[o + 3] = pSize[i] * low * (sheet ? 0.3 + 0.75 * age ** 0.6 : 1);
       iVel.array[o] = pVel[k]; iVel.array[o + 1] = pVel[k + 1]; iVel.array[o + 2] = pVel[k + 2]; iVel.array[o + 3] = sheet ? sheet + Math.min(0.99, age) : (i * 0.618034) % 1;
