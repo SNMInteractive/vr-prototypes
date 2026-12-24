@@ -31,6 +31,7 @@
 // LIMITS_ONLY=1: only how much gore may move at once (gore/limits.js): slots used again, torn parts coming to rest.
 // TORCH_ONLY=1: only another player's flashlight.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). MORE_ONLY=1: only the later twelve (IWER too; =a and =b: a half of them each).
+// SOLID_ONLY=1: only that held weapons are solid, and the sword that cuts straight through (IWER too; =a and =b: half each).
 // FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -706,6 +707,146 @@ async function moreChecks(browser) {
   for (const q of [A, B]) { leave(q); await q.close(); }
 }
 
+// ---------- weapons are solid, and the sword that cuts straight through (weapons/solid.js) ----------
+const SOLID_KINDS = ['katana', 'sword', 'axe', 'dagger', 'pistol', 'shotgun', 'bloodglass', 'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'jawsaw', 'molotov'];   // (the molotov last: let go of there, it burns where A stands)
+const SOLID_HELP = `Object.assign(X, (() => {
+  const P = window.__proto, V = X.V, W = () => X.w.W;
+  // how deep the weapon is in the floor or a box: every corner of its model
+  const deep = (H) => {
+    let most = 0; const v = V([0, 0, 0]);
+    H.mesh.updateWorldMatrix(true, true);
+    for (const s of W().shape(H.kind)) for (let i = 0; i < s.length; i += 3) {
+      v.set(s[i], s[i + 1], s[i + 2]).applyMatrix4(H.mesh.matrixWorld);
+      for (const c of P.colliders) most = Math.max(most, Math.min(v.x - c.min.x, c.max.x - v.x, v.y - c.min.y, c.max.y - v.y, v.z - c.min.z, c.max.z - v.z));
+    }
+    return most;
+  };
+  const lowest = (b) => { let m = 9; const v = V([0, 0, 0]); for (const L of b.rag.links) for (const s of L.samples) m = Math.min(m, v.copy(s).applyQuaternion(L.q).add(L.x).y); return m; };
+  const quat = (side, q) => window.__xr.controllers[side].quaternion.set(q.x, q.y, q.z, q.w);
+  // (a slow frame leaves a hand short of the rack: again, from above it)
+  const once = X.take, take = async (kind, side = 'right') => { let t = null; for (let i = 0; i < 4 && t?.kind !== kind; i++) { if (i) { await X.press(side, 'squeeze', 0); window.__xr.controllers[side].position.y = 1.9; await X.frames(20); } t = await once(kind, side); } return t; };
+  return { deep, lowest, quat, take };
+})())`;
+async function solidChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the checks of solid weapons are skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8'), part = (n) => !/^[ab]$/.test(process.env.SOLID_ONLY ?? '') || process.env.SOLID_ONLY === n;   // (SOLID_ONLY=a and =b: half each, side by side)
+  const [A, B] = [await openClient(browser, 'A', undefined, iwer), await openClient(browser, 'B', undefined, iwer)];
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP); await p.evaluate(SOLID_HELP); }
+  const until = (p, fn, arg = null, ms = 8000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  const both = async (fn, arg = null, ms = 8000) => (await Promise.all([A, B].map((p) => until(p, fn, arg, ms)))).every(Boolean);
+  const nr = (p) => p.evaluate(() => window.__net.net.myNr), nA = await nr(A), nB = await nr(B);
+  const reset = async () => { await A.evaluate(async () => { await X.press('right', 'squeeze', 0); window.__proto.resetDummies(); window.__net.G.NET.onReset(window.__net.G.NET.lookSeed); for (const p of X.w.pads) if (p.kind !== 'fruit') p.t = 0; }); await sleep(500); };
+  await B.evaluate(() => X.head(8, 0, 9, [-1, -1]));
+  if (part('a')) {
+    const bad = [];
+    let stopped = 0, moved = 0, far = 0, whose = '';
+    for (const kind of SOLID_KINDS) {
+      const r = await A.evaluate(async (kind) => {
+        const t = await X.take(kind), H = X.w.hands.R, c = window.__xr.controllers.right, body = window.__proto.playerBody, out = { kind: t?.kind, deep: 0, met: 0, moved: 0 };
+        if (t?.kind !== kind) return out;
+        const w = H.h.grip.getWorldPosition(X.V([0, 0, 0]));
+        await X.hand('right', [w.x, 1.95, w.z]); await X.head(3, 0, 3, [0, -1]);
+        for (const [up, edge, y] of [[[0.05, -1, 0.05], [1, 0, 0], 0.3], [[0.3, -1, -1], [0, -1, 0], 0.25], [[0, 0, -1], [0, -1, 0], 0.13]]) {
+          if (X.w.hands.R !== H) return { ...out, kind: `${kind} fell` };
+          X.quat('right', X.turn('right', up, edge)); await X.frames(2);
+          await X.hand('right', [3, 1.95, 2.45]);
+          const b0 = body.position.clone(), y0 = c.position.y;
+          for (let i = 1; i <= 20; i++) { c.position.y = y0 - (1.95 - y) * i / 20; await X.frames(1); if (i > 8) out.deep = Math.max(out.deep, X.deep(H)); }   // (down onto the floor in a third of a second)
+          await X.frames(4);
+          out.deep = Math.max(out.deep, X.deep(H)); out.met += H.met ? 1 : 0; out.moved = Math.max(out.moved, body.position.distanceTo(b0));
+        }
+        return out;
+      }, kind);
+      if (r.kind !== kind || r.deep > 0.02) bad.push(`${kind} ${JSON.stringify(r)}`);
+      stopped += r.met; moved = Math.max(moved, r.moved);
+      if (r.kind === kind) await until(B, (n) => { const H = X.w.theirs.get(n)?.R; return H && X.deep(H) < 0.03; }, nA, 2000);   // (its place comes a moment later)
+      if (r.kind === kind) { const d = await B.evaluate((n) => { const H = X.w.theirs.get(n)?.R; return H ? X.deep(H) : 9; }, nA); if (d > far) { far = d; whose = kind; } }
+      await A.evaluate(() => X.press('right', 'squeeze', 0));
+    }
+    ok(!bad.length && stopped >= 20, `none of the ${SOLID_KINDS.length} weapons goes into the floor when you push it down (${stopped} of ${SOLID_KINDS.length * 3} pushes met it)${bad.length ? `: ${bad.join(' ')}` : ''}`);
+    ok(moved < 0.01, `and none of it moves your body (${(moved * 1000).toFixed(1)} mm)`);
+    ok(far < 0.03, `B sees them lie on the floor too (at most ${(far * 1000).toFixed(0)} mm in it${whose && `: the ${whose}`})`);
+    // the bench of the rack, from above and from the front, and the wall behind it
+    const props = await A.evaluate(async () => {
+      const got = await X.take('sword'), H = X.w.hands.R, c = window.__xr.controllers.right, w = H.h.grip.getWorldPosition(X.V([0, 0, 0])), out = [got?.kind], body = window.__proto.playerBody;
+      await X.hand('right', [w.x + 0.5, 1.5, w.z]);
+      X.quat('right', X.turn('right', [-1, 0, 0], [0, -1, 0])); await X.frames(3); await X.hand('right', [w.x + 0.75, 1.0, w.z]);
+      const b0 = body.position.clone(), into = X.V([-1, 0, 0]).applyQuaternion(body.getWorldQuaternion(body.quaternion.clone()).invert()), down = X.V([0, -1, 0]);
+      let deep = 0, met = 0;
+      for (const [d, m] of [[into, 0.55], [down, 0.8]]) { for (let i = 0; i < 16; i++) { for (const k of ['x', 'y', 'z']) c.position[k] += d[k] * m / 16; await X.frames(1); deep = Math.max(deep, X.deep(H)); met += H.met ? 1 : 0; } }
+      out.push(+deep.toFixed(3), met, +body.position.distanceTo(b0).toFixed(3));
+      await X.press('right', 'squeeze', 0);
+      return out;
+    });
+    ok(props[0] === 'sword' && props[1] < 0.02 && props[2] > 2 && props[3] < 0.01, `the wall and the bench stop it as well (${props})`);
+    await reset();
+    // a body on the blade, pushed down hard
+    const on = [];
+    for (const kind of ['katana', 'dagger', 'spear']) {
+      on.push(await A.evaluate(async (kind) => {
+        await X.take(kind); const t = X.at(2, 'torso_R'), H = X.w.hands.R, c = window.__xr.controllers.right, L = X.w.SPEC[kind].blade[1];
+        await X.head(t.x, 0, t.z + 1.6, [0, -1]);
+        const up = X.turn('right', [0, 0, -1], [0, -1, 0]);
+        await X.sweep('right', [t.x, 0.3, t.z + L + 0.3], [t.x, 0.3, t.z + 0.05], 200, [up, up]); await X.frames(8);
+        for (let i = 0; i < 20; i++) { c.position.y += 0.045; await X.frames(1); }
+        const b = window.__proto.bodies.find((x) => x.spit); if (!b) return { kind, none: true };
+        let low = 9; const high = X.lowest(b);
+        for (let i = 0; i < 28; i++) { c.position.y -= 0.04; await X.frames(1); low = Math.min(low, X.lowest(b)); }
+        for (let i = 0; i < 40; i++) { await X.frames(1); low = Math.min(low, X.lowest(b)); }
+        const end = { kind, high: +high.toFixed(2), low: +low.toFixed(3), still: !!b.spit };
+        await X.press('right', 'squeeze', 0);
+        return end;
+      }, kind));
+      await reset();
+    }
+    ok(on.every((r) => r.still && r.low > -0.02), `a body stuck on your weapon stays above the ground however hard you push it down (${JSON.stringify(on)})`);
+  }
+  if (part('b')) {
+    // one swing each, not a hard one
+    const cut = async (name, from, to, up, ms) => {
+      const kind = await A.evaluate(async ([name, from, to, up, ms]) => {
+        const got = await X.take('bloodglass'), t = X.at(1, name), at = (p) => [t.x + p[0], t.y + p[1], t.z + p[2]];
+        await X.head(t.x, 0, t.z + 1.25, [0, -1]);
+        const edge = X.V(to).sub(X.V(from)).normalize().toArray(), q = X.turn('right', up, edge);
+        await X.sweep('right', at(from), at(to), ms, [q, q]); await X.press('right', 'squeeze', 0); window.__xr.controllers.right.position.y = 1.9; await X.frames(20);   // (up again: a hand on the floor would throw A into the air)
+        return got?.kind;
+      }, [name, from, to, up, ms]);
+      return kind;
+    };
+    const pieces = () => B.evaluate(() => X.dummy(1).map((b) => b.parts.length).join('+'));
+    await cut('head_L', [0.55, -0.12, 0.62], [-0.55, -0.12, 0.62], [0, 0, -1], 260);
+    ok(await both(() => { const d = X.dummy(1), h = d.find((b) => b.parts.some((n) => n.startsWith('head_L'))); return d.length > 1 && !h.parts.some((n) => n.startsWith('torso')) && d.some((b) => b.dead); }), `the bloodglass sword takes a head off in one swing, on both screens (${await pieces()} parts)`);
+    await reset();
+    await cut('torso_L', [0.62, -0.02, 0.62], [-0.62, -0.02, 0.62], [0, 0, -1], 260);
+    ok(await both(() => { const d = X.dummy(1); return d.length > 1 && d.filter((b) => b.parts.some((n) => n.startsWith('torso') || n.startsWith('belly'))).length > 1; }), `and goes clean through a body (${await pieces()} parts)`);
+    await reset();
+    await cut('forearm_L', [0, 0.5, 0.45], [0, -0.4, 0.45], [0, 0, -1], 300);
+    ok(await both(() => { const d = X.dummy(1), t = d.find((b) => b.parts.includes('torso_L')); return d.length > 1 && !t.parts.includes('hand_L') && !t.dead; }), `and through an arm (${await pieces()} parts)`);
+    await reset();
+    // B's arm: off, on both screens, and B lives on with what it was holding on the ground
+    await B.evaluate(async () => { await X.take('dagger'); await X.head(1.6, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.55, 1.1, -0.35); window.__xr.controllers.right.position.set(0.55, 1.1, -0.35); window.__proto.duel.me.safe = 0; });
+    await until(A, (n) => { const s = X.w.shapesOf(n).find((q) => q.part === 'body'); return s && Math.hypot(s.a.x - 1.6, s.a.z - 3.6) < 0.15; }, nB); await sleep(800);
+    const armed = await B.evaluate(() => X.w.hands.R?.kind);
+    const how = await A.evaluate(async (n) => {
+      const got = await X.take('bloodglass'), s = X.w.shapesOf(n).find((q) => q.part === 'R'), t = s.a.clone().lerp(s.b, 0.75);
+      await X.head(t.x - 1.0, 0, t.z - 0.1, [1, 0]);
+      const q = X.turn('right', [1, 0, 0], [0, -1, 0]);
+      await X.sweep('right', [t.x - 0.6, t.y + 0.5, t.z], [t.x - 0.6, t.y - 0.3, t.z], 260, [q, q]);
+      return [got?.kind, X.w.hands.R?.kind, s.a.toArray(), s.b.toArray()];
+    }, nB);
+    const off = await until(B, () => window.__proto.G.LOST_ARMS.R || window.__proto.G.LOST_ARMS.L), live = await B.evaluate(() => { const m = window.__proto.duel.me; return [!m.dead, m.hp, X.w.hands.R?.kind ?? null]; });
+    const fell = await both(() => window.__proto.bodies.some((b) => b.ape?.id >= 100000 && b.ape.id < 700000)), dropped = await until(A, () => [...X.w.items.values()].some((i) => i.kind === 'dagger'));
+    ok(armed === 'dagger' && off && fell && live[0] && live[1] > 40 && !live[2] && dropped, `one swing takes B's arm off: it falls on both screens with the dagger, and B lives on (${JSON.stringify([armed, off, fell, live, dropped, how])})`);
+    const dead = await A.evaluate(async (n) => {
+      const s = X.w.shapesOf(n).find((q) => q.part === 'body'), t = s.a.clone().lerp(s.b, 0.4);
+      await X.head(t.x - 1.0, 0, t.z, [1, 0]); const q = X.turn('right', [1, 0, 0], [0, 0, 1]);
+      await X.sweep('right', [t.x - 0.65, t.y, t.z - 0.6], [t.x - 0.65, t.y, t.z + 0.6], 260, [q, q]);
+    }, nB).then(() => until(B, () => window.__proto.duel.me.dead, null, 4000));
+    ok(dead, 'and one across the body kills');
+  }
+  for (const q of [A, B]) { leave(q); await q.close(); }
+}
+
 // ---------- fists (gore/punch.js) ----------
 // X.fist(from, to, ms, closed): the right hand to `from`, the grip closed there (or not), then along to `to`
 const FIST_HELP = `X.fist = async (from, to, ms = 90, closed = true) => {
@@ -761,7 +902,6 @@ async function punchApes(browser, iwer, until) {
     await A.evaluate(async (nr) => { const s = X.w.shapesOf(nr).find((x) => x.part === 'head'); if (!s) return; const t = s.a.clone(), e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = t.clone().sub(e).setY(0).normalize(); await X.fist(t.clone().addScaledVector(d, -0.5).toArray(), t.toArray(), 90); }, nB);
     await sleep(250);
     hp.push(await B.evaluate(() => Math.round(window.__proto.duel.me.hp)));
-    gashes = Math.max(gashes, await A.evaluate((n) => (window.__proto.holes.worn.get(n)?.length ?? window.__proto.holes.worn.get(n)?.list?.length ?? 0), nB));
     await B.evaluate(() => { if (!window.__proto.duel.me.dead) return X.head(0.35, 0, 3.6, [-1, 0]); });
   }
   const body = await Promise.all([A, B].map((p) => until(p, () => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8), null, 4000)));
@@ -1822,6 +1962,7 @@ async function jumpChecks(browser) {
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
   if (process.env.JAWSAW_ONLY) { await jawsawChecks(browser); await browser.close(); return; }
   if (process.env.MORE_ONLY) { await moreChecks(browser); await browser.close(); return; }
+  if (process.env.SOLID_ONLY) { await solidChecks(browser); await browser.close(); return; }
   if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
   if (process.env.BLOOD_ONLY) { await bloodChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
@@ -2238,6 +2379,7 @@ async function jumpChecks(browser) {
   await limpChecks(browser);
   await weaponChecks(browser);
   await moreChecks(browser);
+  await solidChecks(browser);
   await monsterChecks(browser);
   await arenaChecks(browser);
   await mapFireChecks(browser);

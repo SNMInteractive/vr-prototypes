@@ -14,6 +14,7 @@
 // lying about are 'take'n and dropped ('dw') the same for all.
 import * as THREE from 'three';
 import { KINDS, SPEC, stands } from './models.js';
+import { createSolid } from './solid.js';
 import { createFlight } from './flight.js';
 import { createSaws, SAW } from './jawsaw.js';
 import { GRAB } from '../baboon/hunt.js';
@@ -143,7 +144,7 @@ export function createArms(G, W, sound, X) {
 
   // ---------- in your hands ----------
   const _gq = new THREE.Quaternion();
-  const RINGS = { katana: 1, dagger: 1.5, cleaver: 1.25, scythe: 0.8, spear: 1.1, disc: 1.35 };   // the ring of steel as you take it
+  const RINGS = { bloodglass: 1.6, katana: 1, dagger: 1.5, cleaver: 1.25, scythe: 0.8, spear: 1.1, disc: 1.35 };   // the ring of steel as you take it
   function hold(h, kind, ammo, src, id) {
     const S = handSide(h), mesh = W.make(kind), H = { kind, ammo, mesh, src, id, S, h, at: performance.now(), wait: 0, fired: true, tilt: 0.55, side: 0, kick: 0, swung: 0, clangT: 0, hits: new Map(), prev: null };
     if (SPEC[kind].gun) {
@@ -170,7 +171,42 @@ export function createArms(G, W, sound, X) {
     W.gripPos(H.kind, H.mesh.position);
     W.gripQuat(H.kind, H.mesh.quaternion, H.tilt + H.kick, H.side);
     if (H.ease) { const k = THREE.MathUtils.smoothstep(H.ease.t, 0, 0.4); H.mesh.position.lerp(H.ease.p, 1 - k); H.mesh.quaternion.slerp(H.ease.q, 1 - k); if (k >= 1) H.ease = null; }
-    if (H.other) saws.place(H);
+    if (H.met && H.two) H.mesh.quaternion.copy(H.two); else if (H.other) saws.place(H);   // (against the floor both hands give way with it: keepOut)
+  }
+  // the weapon in this hand stops on what it runs into (solid.js): your hand, as you see it, gives way with it. Your own
+  // hand and body are placed already, so nothing here pushes or pulls you (index.html stepYou)
+  const solid = createSolid(), _pq = new THREE.Quaternion(), _pp = new THREE.Vector3();
+  function keepOut(h, dt) {
+    const H = hands[handSide(h)];
+    if (H?.h !== h || !W.has(H.kind) || H.kind === 'fruit') return;
+    H.two = null;
+    if (H.other) { H.met = false; placeInHand(H); (H.two = new THREE.Quaternion()).copy(H.mesh.quaternion); }   // (as both hands really hold it this frame, before it gives way)
+    H.mesh.updateMatrix();
+    const on = X.flesh?.onBlade(H), slices = on ? [...W.shape(H.kind), on] : W.shape(H.kind);   // (and the body stuck on it, once it is all the way on)
+    const lift = X.flesh?.liftOf(H), raised = !!lift && lift.lengthSq() > 1e-8;
+    if (raised) { const m = h.grip.matrixWorld.elements; m[12] += lift.x; m[13] += lift.y; m[14] += lift.z; }
+    const r = solid.clearOf(h.grip, slices, H.mesh.matrix, X.colliders());
+    if (!r) { H.met = false; if (raised) put(h, _pp.setFromMatrixPosition(h.grip.matrixWorld), null); return; }
+    const now = performance.now() / 1000;
+    if (!H.met && now - (H.metT ?? 0) > 0.18) {   // how hard it came down: the hand's speed into it
+      const v = Math.max(0, -h.vel.dot(r.n)) + 0.6 * (H.prev?.sp ?? 0), k = Math.min(1, v / 4);
+      if (v > 0.35) {
+        const steel = SPEC[H.kind].melee && !SPEC[H.kind].club;
+        sound(steel ? 'clang' : 'thunk', r.at, 0.12 + 0.5 * k, 0.9 + 0.25 * Math.random(), 1.8); G.pulse(h, 0.25 + 0.6 * k, 30 + 40 * k);
+        if (steel && v > 1.6) W.spray(r.at, r.n, 0xffe0a0, 6);
+        H.clangT = now;
+      }
+    }
+    H.met = true; H.metT = now; (H.metN ??= new THREE.Vector3()).copy(r.n); (H.metAt ??= new THREE.Vector3()).copy(r.at);
+    put(h, r.p, r.q);
+  }
+  function put(h, p, q) {   // the hand you see goes here (world)
+    const up = h.grip.parent;
+    up.worldToLocal(h.grip.position.copy(p));
+    if (q) h.grip.quaternion.copy(up.getWorldQuaternion(_pq).invert().multiply(q));
+    h.grip.matrix.compose(h.grip.position, h.grip.quaternion, h.grip.scale);
+    h.grip.matrixWorldNeedsUpdate = true;
+    h.grip.updateMatrixWorld(true);
   }
   function takeAway(S) {   // out of your hand and gone
     const H = hands[S];
@@ -502,7 +538,8 @@ export function createArms(G, W, sound, X) {
       if (live) for (const nr of X.foes()) {
         const b = strike(shapesOf(nr), nr);
         if (!b || !clear(_eye, b.at)) continue;
-        const dmg = Math.round(base * (b.part === 'head' ? 1.4 : b.part === 'body' ? 1 : 0.75)), dir = _sw.clone().normalize();
+        const arm = b.part === 'L' || b.part === 'R', dir = _sw.clone().normalize();
+        const dmg = Math.round(sp.boss && X.big(nr) ? sp.boss : sp.limb && arm ? sp.limb : base * (b.part === 'head' ? 1.4 : arm ? 0.75 : 1));
         const c = sp.club ? undefined : [arr(_v.copy(b.at).sub(headOf(nr))), fine(b.edge), fine(b.into), Math.round(k * 100)];   // (for the gash: where from their head, how the blade lay, which way in, how hard)
         bleed(b.at, dir, dmg, scar(nr, H.kind, b.at, dir, c, true));
         mark(H.h, b.part === 'head');
@@ -517,11 +554,19 @@ export function createArms(G, W, sound, X) {
     H.prev.a.copy(_ba); H.prev.b.copy(_bb); H.prev.rel.copy(_rel);
   }
   // Where the blade runs into a wall, floor or prop it scores it, from where it went in to where it came out (look/marks.js)
-  const _sc = new THREE.Vector3();
+  // (your own stops on it, keepOut: then where it lies against it, from the point back)
+  const _sc = new THREE.Vector3(), _sf = new THREE.Vector3(), _sd = new THREE.Vector3();
   function score(H, fast) {
-    const len = _sc.subVectors(_bb, _ba).length(), d = _sc.divideScalar(len), t = fast ? rayWorld(_ba, d, len) : len, M = H.score;
-    if (t < len && _hitN.lengthSq() > 0) {
-      const at = _v.copy(_ba).addScaledVector(d, t);
+    const len = _sc.subVectors(_bb, _ba).length(), d = _sc.divideScalar(len), M = H.score;
+    let t = fast ? rayWorld(_ba, d, len) : len, on = t < len && _hitN.lengthSq() > 0;
+    _sf.copy(_ba).addScaledVector(d, t);
+    if (!on && fast && H.met) for (let i = 0; i < 4 && !on; i++) {
+      const from = _v.lerpVectors(_bb, _ba, i / 5), far = 0.035;
+      t = rayWorld(from, _sd.copy(H.metN).negate(), far); on = t < far && _hitN.lengthSq() > 0;
+      if (on) _sf.copy(from).addScaledVector(_sd, t);
+    }
+    if (on) {
+      const at = _sf;
       if (M && M.n.equals(_hitN) && M.a.distanceTo(at) < 0.9) { M.b.copy(at); return; }
       if (M) scored(H, M);
       H.score = { a: at.clone(), b: at.clone(), n: _hitN.clone(), way: _sw.clone() };
@@ -541,6 +586,7 @@ export function createArms(G, W, sound, X) {
     else if (KINDS[d.w] === 'fist') G.punchFx(at, dir, Math.min(1, d.n / 24), d.p === 'head');
     else { bleed(at, dir, d.n, scar(d.v, KINDS[d.w], at, dir, d.c, false)); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else { if (sp.saw) sound('grind', at, 1, 0.8, 3); G.playSound('slice', at, sp.saw ? 0.6 : 1); if (d.n > 40) G.playSound('crunch', at, 0.5, 1.1, 0.02); } }
     X.takeHit(d.v, from, d.n, d.p, KINDS[d.w], dir, d);
+    if (sp.limb && d.v === myNr() && (d.p === 'L' || d.p === 'R')) X.loseArm?.(d.p);   // (still alive: the arm it hit comes off)
   }
 
   function stepHands(dt) {
@@ -622,13 +668,13 @@ export function createArms(G, W, sound, X) {
     else return air.onMessage(d, from);
     return true;
   }
-  function clearAll() { emptyHands(); clearItems(); air.clear(); saws.hush(); saws.hush(); for (const nr of [...theirs.keys()]) forget(nr); }
+  function clearAll() { emptyHands(); clearItems(); air.clear(); saws.hush(); for (const nr of [...theirs.keys()]) forget(nr); }
 
   const GRIPS = { fruit: { index: 0.45, big: 0.5, thumb: 0.4, wide: true }, melee: { index: 0.9, big: 0.95, thumb: 0.9 }, molotov: { index: 0.88, big: 0.92, thumb: 0.85 }, grenade: { index: 0.6, big: 0.68, thumb: 0.6 }, disc: { index: 0.9, big: 0.95, thumb: 0.9 }, gun: { index: 0.38, big: 0.9, thumb: 0.85 } };
   const saws = createSaws(G, { hands, X, W, sound, SPEC: SPEC.jawsaw, SND: X.SND, shapesOf, segSeg, rayWorld, hitN: _hitN, clear, bleed, scar, headOf, mark, handSide, code: (kind) => KINDS.indexOf(kind) });
   const air = createFlight(G, W, X, sound, { items, removeItem, rayWorld, wallSide: _hitN, rayApes, segSeg, shapesOf, clear, bleed, scar, mark, arr });
   return {
-    air, saws, hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
+    air, saws, hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, keepOut, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
     rayWorld, clear, shapesOf, segSeg, rayApes, fire, mark, bleed, code, list, setList, clearAll, handSide,
     handGrip: (h) => { if (saws.helps(h)) return GRIPS.melee; const H = hands[h.source ? handSide(h) : 'L']; return H?.h === h ? GRIPS[H.kind] ?? (SPEC[H.kind].melee ? GRIPS.melee : GRIPS.gun) : null; },
     torchHand: () => (hands.R && !hands.L ? G.hands.find((h) => h.handedness === 'left') ?? null : null),

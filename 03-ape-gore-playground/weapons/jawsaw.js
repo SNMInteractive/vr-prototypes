@@ -6,6 +6,7 @@
 // the vertex shader bends it round the bar and moves it along (jPhase), so a running saw is three draws like a still one.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { shapeOf } from './solid.js';
 import { NOISE } from '../look/textures.js';
 
 export const SAW = {
@@ -101,7 +102,11 @@ export function createJawsaws(G) {
     if (kit) fill(g); else waiting.add(g);
     return g;
   }
-  return { make, ready };
+  // its shape, for what it runs into (solid.js): the body, and the bar with its teeth
+  const bar = new THREE.BoxGeometry(0.02, SAW.high * 1.8, SAW.a[2] - SAW.b[2] + SAW.high).translate(0, (SAW.a[1] + SAW.b[1]) / 2, (SAW.a[2] + SAW.b[2] - SAW.high) / 2);
+  let full = null, part = null;
+  const shape = () => (kit ? full ??= shapeOf([kit.body, bar]) : part ??= shapeOf([bar]));
+  return { make, ready, shape };
 }
 
 // ---------- its sounds: a rough two-stroke out of tones (Shady: no windy, hissing sounds) ----------
@@ -263,10 +268,11 @@ export function createSaws(G, A) {
     });
     // the nose or the teeth on a wall: sparks
     _w.subVectors(_b, _a); const len = _w.length(); _w.divideScalar(len);
-    const t = A.rayWorld(_a, _w, len + 0.04);
-    if (t < len + 0.04) {
+    const t = A.rayWorld(_a, _w, len + SAW.high + 0.04), nose = t < len + SAW.high + 0.04;   // (it stops with its teeth on the wall: arms.js keepOut)
+    const flat = !nose && H.met && _v2.subVectors(H.metAt, _a).dot(_w) > 0.05;                 // (or lies along it)
+    if (nose || flat) {
       load = Math.max(load, 0.5);
-      if (now - (H.sparkT ?? 0) > 0.07) { H.sparkT = now; _v.copy(_a).addScaledVector(_w, t); W.spray(_v, _v2.copy(A.hitN).addScaledVector(_u, 0.8).normalize(), 0xffc060, 4, 3.6); if (Math.random() < 0.5) sound('grind', _v, 0.35, 1.7, 2); }
+      if (now - (H.sparkT ?? 0) > 0.07) { H.sparkT = now; if (nose) _v.copy(_a).addScaledVector(_w, t); else _v.copy(H.metAt); W.spray(_v, _v2.copy(nose ? A.hitN : H.metN).addScaledVector(_u, 0.8).normalize(), 0xffc060, 4, 3.6); if (Math.random() < 0.5) sound('grind', _v, 0.35, 1.7, 2); }
     }
     return load;
   }
