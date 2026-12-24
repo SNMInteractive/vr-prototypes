@@ -672,10 +672,10 @@ async function limpChecks(browser) {
     };
     ai.state = 'walk'; ai.t = 0; ai.alert = 0;
     const walk = run(60, false);
-    // the chase in the open, round in a circle: nothing in the way for a while
-    const walls = g.map.colliders.splice(0); ai.pos.set(0, 0, -8); ai.vel.set(0, 0, 0); ai.jump = null; ai.m.teleport();
-    const chase = run(40, true);
-    g.map.colliders.push(...walls); cam.position.copy(was);
+    // the chase in the open, round in a circle: nothing in the way for a while, and no walls in its map of the ground
+    const walls = g.map.colliders.splice(0), nav = g.map.nav, { toward } = nav; nav.toward = (p, x, z, _dt, out) => out.set(x - p.x, 0, z - p.z); ai.pos.set(0, 0, -8); ai.vel.set(0, 0, 0); ai.jump = null; ai.m.teleport();
+    const chase = run(120, true);   // (long enough that a few hard turns do not decide it)
+    nav.toward = toward; g.map.colliders.push(...walls); cam.position.copy(was);
     return { walk, chase };
   });
   ok(got.walk.speed > 0.5 && got.walk.headMax - got.walk.headMin > 0.2 && got.walk.headMin > 0.4 && got.walk.miss < 0.06 && !got.walk.bad, `Bonegrin limps about: it gets somewhere, its body heaves, its head stays off the ground, its hands stay where they are planted (${JSON.stringify(got.walk)})`);
