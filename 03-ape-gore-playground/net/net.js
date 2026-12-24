@@ -425,7 +425,8 @@ export async function startNet(G) {
       const oq = o / 3 * 4;
       msg.wq[oq] = q4(_q.x); msg.wq[oq + 1] = q4(_q.y); msg.wq[oq + 2] = q4(_q.z); msg.wq[oq + 3] = q4(_q.w);
     }
-    if (G.flashlight?.on) { msg.f = 1; G.flashDir(_s); msg.fd = [c100(_s.x), c100(_s.y), c100(_s.z)]; }
+    if (G.flashlight?.on) { msg.f = G.flashlight.hand?.handedness === 'left' ? 2 : 1;   // (2: in the left hand, the right one holds something)
+      G.flashDir(_s); msg.fd = [c100(_s.x), c100(_s.y), c100(_s.z)]; }
     for (const h of G.hands) {   // which side: as updateApe picks it
       const c = h.apeHand.curl, o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
       msg.c[o] = c100(c.index); msg.c[o + 1] = c100(c.big); msg.c[o + 2] = c100(c.thumb);
