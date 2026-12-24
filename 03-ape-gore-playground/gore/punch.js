@@ -29,6 +29,7 @@ const clamp = THREE.MathUtils.clamp;
 export function createPunch(D) {
   const _f = new THREE.Vector3(), _eye = new THREE.Vector3(), _rel = new THREE.Vector3(), _d = new THREE.Vector3(), _o = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(), _v = new THREE.Vector3(), _x = new THREE.Vector3();
   const seg = new THREE.Line3(), core = new THREE.Line3();
+  let jumps = 0;               // D.jumps() of the last step
   const fists = new Map();     // hand -> { p, rel, sp, hits: key -> s it was last in them }
   let now = 0;
   const r2 = (v) => [v.x, v.y, v.z].map((c) => Math.round(c * 1000) / 1000);
@@ -115,6 +116,7 @@ export function createPunch(D) {
     now += dt;
     const place = D.place();
     if (!place?.on()) { fists.clear(); return; }
+    if (jumps !== D.jumps()) { jumps = D.jumps(); fists.clear(); }   // a snap turn, a new spot: your fists didn't swing
     D.camera.getWorldPosition(_eye);
     for (const h of D.hands) {
       if (!h.source || !h.squeeze || D.busy(h)) { fists.delete(h); continue; }
