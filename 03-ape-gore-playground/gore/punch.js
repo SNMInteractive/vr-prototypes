@@ -68,6 +68,7 @@ export function createPunch(D) {
   // ---------- what you see and hear, wherever it came from ----------
   function fx(at, dir, k, head) {
     D.playSound('punch', at, 0.7 + 0.8 * k, 1.12 - 0.22 * k);
+    D.spatter.punched(at, dir, k);
     if (k > 0.75) D.playSound('crunch', at, 0.35 + 0.3 * (k - 0.75), 1.25);
     if (k > 0.3) D.playSound('squish', at, 0.2 + 0.3 * k, 0.9, 0.02);
     if (!head || k < 0.3) return;

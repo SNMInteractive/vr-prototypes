@@ -53,7 +53,37 @@ export function patch(geos, at, n, way, r, out, seed, c) {
   return { pos, uv, col, idx, nor, hole: true };
 }
 
+// The patch of a cut (Shady, Dec 23: "realistic layering"): the same trick for a blade's gash. How deep it went decides
+// what shows in it: skin and fat, then muscle, then bone.
+// line: [{ s (m along it from the middle), p, n }] on the skin, less c; len, wide: how long, half how wide (m); deep: 0..1;
+// where: what lies under the skin there, GASH.belly ... ; b: across it, for every point
+export const GASH = { belly: 0, chest: 1, limb: 2, head: 3 };
+const ACROSS = [-2.5, -1.45, -0.8, 0, 0.8, 1.45, 2.5];
+export function slash(geos, line, len, wide, deep, where, seed, c) {
+  const pos = [], nor = [], uv = [], col = [], idx = [], m = ACROSS.length, t = _x, b = _y;
+  line.forEach((L, i) => {
+    const A = line[Math.max(0, i - 1)], B = line[Math.min(line.length - 1, i + 1)];
+    _e.copy(A.n).add(L.n).add(B.n).normalize();
+    t.subVectors(B.p, A.p).normalize(); b.crossVectors(_e, t).normalize();
+    const N = _f.copy(_e);
+    for (const k of ACROSS) {
+      _a.copy(L.p).add(c).addScaledVector(b, k * wide);
+      let best = 0.02, px = _a.x, py = _a.y, pz = _a.z, nx = N.x, ny = N.y, nz = N.z;
+      for (const g of geos) { const d = Math.abs(closest(g, _a, _o, _n)); if (d < best && _n.dot(N) > 0.2) { best = d; px = _o.x; py = _o.y; pz = _o.z; nx = _n.x; ny = _n.y; nz = _n.z; } }
+      const lip = Math.abs(Math.abs(k) - 1.45) < 0.1 ? 0.0011 * Math.max(0, 1 - (L.s / len * 2) ** 2) : 0, up = LIFT + lip;   // (the skin beside it stands up a little)
+      // (halfway between that triangle and the line's own normal: no facets in the shine)
+      nor.push(nx + N.x, ny + N.y, nz + N.z);
+      pos.push(px + nx * up - c.x, py + ny * up - c.y, pz + nz * up - c.z);
+      uv.push(L.s / len * 2.16, k); col.push(where + 0.05 + 0.9 * seed, 2 + 0.98 * deep, Math.round(len * 200) + Math.min(0.98, wide * 20));
+    }
+    if (i) for (let j = 0; j < m - 1; j++) { const q = (i - 1) * m + j, r = i * m + j; idx.push(q, r, q + 1, q + 1, r, r + 1); }
+  });
+  for (let i = 0; i < nor.length; i += 3) { const l = Math.hypot(nor[i], nor[i + 1], nor[i + 2]) || 1; for (let k = 0; k < 3; k++) nor[i + k] /= l; }
+  return { pos, uv, col, idx, nor: Float32Array.from(nor), hole: true };
+}
+
 // uv: from the hole's middle, 1 = the edge of its mouth; color: (seed, 1 coming out, mouth in 5 cm)
+// a cut: uv.x along it (1 = its end), uv.y across (1 = its half width); color: (where + seed, 2 + how deep, half width in 5 cm + its length in 5 mm)
 export function holeMaterial() {
   const mat = new THREE.MeshLambertMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   mat.onBeforeCompile = (sh) => {
@@ -73,9 +103,70 @@ float hNoise( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 
 float hEdge( vec2 d, float s, float o ) {
   float n = hNoise( d * 2.6 + s * 41.0 ) - 0.5, m = hNoise( d * 6.5 + s * 73.0 ) - 0.5;
   return 1.0 + mix( n * 0.16 + m * 0.10, n * 0.75 + m * 0.5, o );
-}`)
+}
+// half the width of a cut at u along it (in its half widths)
+float gWide( float u, float s ) { return pow( max( 1.0 - u * u, 0.0 ), 0.62 ) * ( 0.8 + 0.3 * hNoise( vec2( u * 4.0, s * 37.0 ) ) ); }
+// ... z mm deep, when it is d mm deep: it narrows down to a crease, or (b: 1) to a flat bed of bone
+float gIn( float z, float d, float b ) { return 1.0 - pow( clamp( z / d, 0.0, 1.0 ), mix( 0.75, 1.25, b ) ); }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-{
+if ( vK.y > 1.5 ) {   // ---------- a cut ----------
+  float s = fract( vK.x ), where = floor( vK.x ), deep = ( vK.y - 2.0 ) / 0.98, W = fract( vK.z ) * 50.0, u = vH.x, v = vH.y, per = 2.16 / ( floor( vK.z ) * 5.0 );   // (W: mm; per: u for a mm)
+  vec3 P1 = dFdx( - vViewPosition ), P2 = dFdy( - vViewPosition ), C1 = cross( P2, normal ), C2 = cross( normal, P1 );
+  vec2 u1 = dFdx( vH ), u2 = dFdy( vH );
+  float det = dot( P1, C1 );
+  det = abs( det ) < 1e-12 ? 1e-12 : det;
+  vec3 T = ( C1 * u1.x + C2 * u2.x ) / det, B = ( C1 * u1.y + C2 * u2.y ) / det;
+  vec3 Bn = B / max( length( B ), 1e-6 ), Tn = normalize( cross( Bn, normal ) );   // (from one triangle to the next only the smooth normal turns)
+  Bn = normalize( cross( normal, Tn ) ); if ( dot( Tn, T ) < 0.0 ) Tn = - Tn;
+  float along = u / per;                               // mm along it
+  float w = gWide( u, s ) + 0.0001, rag = ( hNoise( vec2( along * 0.35, sign( v ) * 3.0 + s * 19.0 ) ) - 0.5 ) * 0.1;
+  float e = ( abs( v ) - w - rag * step( 0.05, w ) ) * W, ae = clamp( fwidth( v ) * W, 0.05, 3.0 );   // mm outside its edge
+  float end = max( abs( u ) - 1.0, 0.0 ) / per;
+  if ( end > 0.0 ) e = max( e, end );
+  float g1 = hNoise( vec2( along * 0.16, v * W * 0.16 ) + s * 17.0 ), g2 = hNoise( vec2( along * 0.6, v * W * 0.6 ) + s * 29.0 );
+  // the skin beside it: a pale swollen lip, scraped red, then blood soaked in
+  vec3 col = mix( vec3( 0.36, 0.09, 0.07 ), vec3( 0.13, 0.006, 0.008 ), smoothstep( 0.3, 1.8, e + g2 * 1.2 - 0.4 ) );
+  float a = 1.0 - smoothstep( 1.2, W * 0.75 + 1.4, e + ( g1 - 0.5 ) * W * 0.8 + ( g2 - 0.5 ) * 1.6 );
+  float wet = 0.45 + 0.4 * g1;
+  vec3 N = normalize( normal - Bn * sign( v ) * 0.5 * smoothstep( 2.4, 0.4, e ) + ( Bn * ( g2 - 0.5 ) + Tn * ( g1 - 0.5 ) ) * 0.5 );
+  float in1 = 1.0 - smoothstep( - ae, ae * 0.4, e );
+  if ( in1 > 0.0 ) {
+    // what lies under the skin here, mm down: where the fat ends, where bone is
+    float fat = where < 0.5 ? 7.5 : where < 1.5 ? 4.8 : where < 2.5 ? 3.6 : 2.2, bone = where < 0.5 ? 90.0 : where < 1.5 ? 16.5 : where < 2.5 ? 15.0 : 6.0;
+    fat *= 0.8 + 0.4 * hNoise( vec2( along * 0.07, s * 11.0 ) );
+    float goes = mix( 4.5, where < 0.5 ? 30.0 : 24.0, deep ) * ( 0.35 + 0.65 * min( w, 1.0 ) );
+    if ( where > 0.5 && where < 1.5 ) bone += 40.0 * smoothstep( 0.3, 0.5, abs( fract( along / 38.0 + s ) - 0.5 ) * 2.0 );   // (between two ribs it goes on)
+    float hard = smoothstep( bone - 1.0, bone + 1.0, goes ), d = min( goes, bone );
+    // where your line of sight meets a side of it
+    vec3 V = normalize( - vViewPosition );
+    float dz = max( - dot( V, normal ), 0.05 );
+    vec2 dv = vec2( dot( V, Tn ), dot( V, Bn ) ) / dz;                                // mm along and across for a mm down
+    float z = 0.0, st = d / 12.0;
+    for ( int i = 0; i < 12; i ++ ) { float zz = z + st; if ( abs( v * W + dv.y * zz ) > gWide( u + dv.x * zz * per, s ) * W * gIn( zz, d, hard ) ) break; z = zz; }
+    for ( int i = 0; i < 5; i ++ ) { st *= 0.5; float zz = z + st; if ( zz < d && abs( v * W + dv.y * zz ) < gWide( u + dv.x * zz * per, s ) * W * gIn( zz, d, hard ) ) z = zz; }
+    float x = along + dv.x * z, y = v * W + dv.y * z, side = sign( y );
+    float f1 = hNoise( vec2( x * 0.22, z * 0.3 + side * 9.0 ) + s * 61.0 ), f2 = hNoise( vec2( x * 0.85, z * 0.95 + side * 5.0 ) + s * 31.0 ), grain = hNoise( vec2( x * 0.12 + z * 0.1, z * 2.6 + side * 7.0 ) + s * 13.0 );
+    float zz = z + ( f1 - 0.5 ) * 1.6 + ( f2 - 0.5 ) * 0.6;
+    float az = clamp( fwidth( zz ), 0.1, 1.2 ) * 0.7;
+    vec3 wall = mix( vec3( 0.62, 0.34, 0.27 ), vec3( 0.5, 0.17, 0.12 ), f2 );          // the skin cut through
+    float lobe = smoothstep( 0.1, 0.55, abs( f2 - 0.5 ) * 2.0 + 0.25 * f1 );           // fat: yellow lumps in a net of red
+    wall = mix( wall, mix( vec3( 0.42, 0.1, 0.035 ), vec3( 0.78, 0.44, 0.11 ), lobe ), smoothstep( 1.3 - az, 1.3 + az, zz ) );
+    wall = mix( wall, vec3( 0.62, 0.44, 0.38 ), smoothstep( fat - 0.5 - az, fat - 0.5 + az, zz ) );   // the white sheath
+    wall = mix( wall, mix( vec3( 0.1, 0.002, 0.004 ), vec3( 0.36, 0.022, 0.02 ), smoothstep( 0.25, 0.8, grain ) ), smoothstep( fat + 0.2 - az, fat + 0.2 + az, zz ) );   // muscle
+    float bed = hard * smoothstep( bone - 1.3, bone - 0.6, z + ( f2 - 0.5 ) * 0.8 );
+    wall = mix( wall, mix( vec3( 0.42, 0.22, 0.12 ), vec3( 0.7, 0.55, 0.36 ), 0.2 + 0.8 * f1 ), bed );
+    // blood: down the sides in runs, and gathered in the bottom
+    float low = smoothstep( d * 0.7, d * 0.98, z + ( f1 - 0.5 ) * 3.0 ) * ( 1.0 - 0.55 * bed ), run = smoothstep( 0.58, 0.74, hNoise( vec2( x * 0.45, side * 5.0 + s * 71.0 ) ) + 0.14 * f2 );
+    wall = mix( wall, wall * vec3( 0.5, 0.06, 0.05 ) + vec3( 0.035, 0.0, 0.001 ), max( low, run * 0.85 ) * 0.72 + 0.26 );
+    wall *= mix( 1.0, 0.42, smoothstep( 0.0, 22.0, z ) );                              // less light down there
+    vec3 Nw = normalize( normal * mix( 0.9, 2.0, max( bed, low ) ) - Bn * side + ( Bn * ( f2 - 0.5 ) + Tn * ( f1 - 0.5 ) ) * 0.55 );
+    col = mix( col, wall, in1 ); N = normalize( mix( N, Nw, in1 ) );
+    wet = mix( wet, 0.3 + 0.55 * max( low, run ), in1 ); a = max( a, in1 );
+  }
+  if ( a < 0.01 ) discard;
+  normal = N; hWet = wet;
+  diffuseColor = vec4( col, a );
+} else {
   float o = step( 0.5, vK.y ), s = vK.x, l = length( vH );
   vec2 dir = vH / max( l, 1e-4 );
   float R = hEdge( dir, s, o ), q = l / R, aq = clamp( fwidth( q ), 0.02, 0.6 );
