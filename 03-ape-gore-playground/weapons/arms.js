@@ -8,19 +8,21 @@
 //   myNr(), players(), foes() (players your weapons can hit), label(nr), big(nr) (Bonegrin's size), lost(nr, S)
 //   (that arm is gone), safe(nr) (can't be hit), dummies() (straw dummies: { shapes, hit(dmg) })
 //   flesh: the bodies on the map (flesh.js), or null; fire: the molotovs' fires (fire.js)
-//   send(message), say(...), takeHit(victim, from, damage, part, kind, direction), use(H) (a thing with a use of its own)
+//   SND: the sounds by name, send(message), say(...), takeHit(victim, from, damage, part, kind, direction), use(H) (a thing with a use of its own)
 //
 // Online: your own game decides what your weapons hit and tells everyone (messages 'sh', 'hit', 'bm'); things
 // lying about are 'take'n and dropped ('dw') the same for all.
 import * as THREE from 'three';
 import { KINDS, SPEC, stands } from './models.js';
 import { createFlight } from './flight.js';
+import { createSaws, SAW } from './jawsaw.js';
 import { GRAB } from '../baboon/hunt.js';
+import { GASH } from '../gore/holes.js';
 import { BABOON_EYE_HEIGHT } from '../baboon/monster.js';
 
 const HEADSHOT = 2, REACH = 0.32;
 // what a hand holds, with your pose (net.js 'aw'): the left hand's kind + 64 x the right's, then these
-export const AW = { dead: 4096, safe: 8192, burn: 16384, bone: 32768, onL: 65536, onR: 131072 };   // bone: Bonegrin (the playground's fruit); on: the flamethrower in that hand is pouring
+export const AW = { dead: 4096, safe: 8192, burn: 16384, bone: 32768, onL: 65536, onR: 131072 };   // bone: Bonegrin (the playground's fruit); on: the flamethrower in that hand is pouring, the Jawsaw's chain runs
 export const heldKind = (aw, S) => KINDS[S === 'L' ? aw & 63 : (aw >> 6) & 63] ?? '';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -146,11 +148,13 @@ export function createArms(G, W, sound, X) {
     const S = handSide(h), mesh = W.make(kind), H = { kind, ammo, mesh, src, id, S, h, at: performance.now(), wait: 0, fired: true, tilt: 0.55, side: 0, kick: 0, swung: 0, clangT: 0, hits: new Map(), prev: null };
     if (SPEC[kind].gun) {
       Object.assign(H, W.rayTilt(h));
-      H.plate = W.makePlate();
-      H.plate.position.set(0, ...(SPEC[kind].plate ?? [0.137, 0]));   // standing on the back of the gun, clear of your hand
-      H.plate.rotation.x = -0.25;
-      H.plate.userData.draw(ammo);
-      mesh.add(H.plate);
+      if (!SPEC[kind].saw) {
+        H.plate = W.makePlate();
+        H.plate.position.set(0, ...(SPEC[kind].plate ?? [0.137, 0]));   // standing on the back of the gun, clear of your hand
+        H.plate.rotation.x = -0.25;
+        H.plate.userData.draw(ammo);
+        mesh.add(H.plate);
+      }
     }
     h.grip.add(mesh);
     hands[S] = H;
@@ -166,6 +170,7 @@ export function createArms(G, W, sound, X) {
     W.gripPos(H.kind, H.mesh.position);
     W.gripQuat(H.kind, H.mesh.quaternion, H.tilt + H.kick, H.side);
     if (H.ease) { const k = THREE.MathUtils.smoothstep(H.ease.t, 0, 0.4); H.mesh.position.lerp(H.ease.p, 1 - k); H.mesh.quaternion.slerp(H.ease.q, 1 - k); if (k >= 1) H.ease = null; }
+    if (H.other) saws.place(H);
   }
   function takeAway(S) {   // out of your hand and gone
     const H = hands[S];
@@ -201,7 +206,7 @@ export function createArms(G, W, sound, X) {
 
   // a grip closes: true if it took something (or already holds something)
   function onGrab(h) {
-    if (hands[handSide(h)]) return true;
+    if (hands[handSide(h)] || saws.onGrab(h)) return true;
     let best = null, bestD = REACH;
     if (X.open()) {
       X.pads().forEach((p, i) => { if (p.t <= 0) { const d = padAt(p, _v).distanceTo(h.pos); if (d < bestD) { bestD = d; best = { pad: p, i }; } } });
@@ -230,6 +235,7 @@ export function createArms(G, W, sound, X) {
   }
   function onRelease(h, teleporting = false) {
     const S = handSide(h);
+    if (saws.onRelease(h)) return true;
     if (hands[S]?.h !== h) return false;
     if (!teleporting) drop(S, h.vel);
     return true;
@@ -334,7 +340,8 @@ export function createArms(G, W, sound, X) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * sp.spread;
       _pd.copy(d).addScaledVector(_rt, Math.cos(a) * r).addScaledVector(_up, Math.sin(a) * r).normalize();
       let t = rayWorld(o, _pd, sp.reach);
-      const wall = t < sp.reach;
+      const wall = t < sp.reach && _hitN.lengthSq() > 0;
+      const to = t;
       _end.copy(o).addScaledVector(_pd, t);
       if (mine) for (const it of items.values()) if (it.kind === 'molotov' && !it.broke && segSeg(o, _end, it.p, _v.copy(it.p).setY(it.p.y + 0.12)) < 0.07) { it.broke = new THREE.Vector3(0, 1, 0); it.live = it.rest = true; }   // (a bottle lying there: shot, it goes up)
       const ape = mine ? rayApes(o, _pd, t) : null, body = mine ? ape?.nr : hitOf(o, _pd, t, struck);   // (the same pellets, so the same holes on every screen)
@@ -353,6 +360,8 @@ export function createArms(G, W, sound, X) {
         _end.copy(o).addScaledVector(_pd, t);
       }
       if (i < 5) W.tracer(o, _end);
+      // its hole in the wall: a bullet goes on through an ape into it, shot stays in
+      if (wall && (kind !== 'shotgun' || !(ape || body != null || (!mine && X.flesh?.ray(o, _pd, to))))) G.marks.bullet(_v.copy(o).addScaledVector(_pd, to), _pd, X.flesh?.GUN[kind]?.hole ?? 0.008);
       if (wall && !ape && i % 2 === 0) W.spray(_end, _hitN, 0xffc070, 4);
     }
     for (const nr of left) pierce(nr, kind, o, d, false);   // (they stood a little elsewhere on this screen)
@@ -421,6 +430,22 @@ export function createArms(G, W, sound, X) {
     if (kind !== 'shotgun') W.shell(_v.copy(o).addScaledVector(d, kind === 'rifle' ? -0.62 : -0.22), _v2.crossVectors(d, UP).normalize());
     sound(kind, o, kind === 'shotgun' ? 1.8 : kind === 'rifle' ? 2 : kind === 'smg' ? 1 : 1.3, 1, kind === 'shotgun' || kind === 'rifle' ? 6 : 4.5);
   }
+  // What a blade, a bolt or a broken bone leaves in the skin of a living player (gore/holes.js), for whoever sees it.
+  // c: how a blade lay (stepBlade). -> true: it paints its own blood round it
+  const fine = (v) => [v.x, v.y, v.z].map((x) => Math.round(x * 1000) / 1000), _hp = new THREE.Vector3(), LOW = -0.42;   // m below the eyes: the belly
+  function headOf(nr) { const p = nr === myNr() ? null : G.NET.remote?.(nr); return p ? _hp.copy(p.head.position).add(p.group.position) : G.camera.getWorldPosition(_hp); }
+  function scar(nr, kind, at, d, c, mine) {
+    const sp = SPEC[kind], g = X.flesh?.GUN[kind], key = nr === myNr() ? 'me' : nr;
+    if (X.big(nr) || X.safe(nr) || sp?.club) return false;
+    if (c || sp?.flies?.cuts) {
+      const head = headOf(nr), off = c ? new THREE.Vector3().fromArray(c[0]) : at.clone().sub(head), y = off.y, out = Math.hypot(off.x, off.z);
+      const where = y > -GRAB.body.top + 0.03 && out < 0.2 ? GASH.head : out > GRAB.body.r + 0.05 ? GASH.limb : y > LOW ? GASH.chest : GASH.belly;
+      return G.holes.cut(key, { at: off.add(head), way: d.clone(), edge: c ? new THREE.Vector3().fromArray(c[1]) : new THREE.Vector3().crossVectors(d, UP).normalize(), into: c ? new THREE.Vector3().fromArray(c[2]) : d.clone(), k: c ? c[3] / 100 : 0.8, where, blunt: !!sp.blunt, mine });
+    }
+    if (kind !== 'bone' && !(sp?.flies && g)) return false;
+    G.holes.shot(key, _v.copy(at).addScaledVector(d, -0.3), d, g?.hole ?? 0.015, 0, mine);
+    return true;
+  }
   function bleed(at, d, dmg, shot = false) {
     G.emitBlood(at, _v2.copy(d).setY(d.y + 0.3).normalize(), Math.min(26, 5 + dmg * 0.25), 2.2, 1.1);
     if (!shot) G.spatter.hit(at, d, 0.013 + dmg / 4500, Math.min(1, dmg / 60));
@@ -461,7 +486,7 @@ export function createArms(G, W, sound, X) {
         let best = null;
         for (let i = 1; i <= 4; i++) {
           _ca.lerpVectors(H.prev.a, _ba, i / 4); _cb.lerpVectors(H.prev.b, _bb, i / 4);
-          for (const s of shapes) { const d = segSeg(_ca, _cb, s.a, s.b) - s.r - (sp.club?.r ?? 0); if (d < 0.02 && (!best || (s.part === 'head' && best.part !== 'head'))) best = { part: s.part, at: _c1.clone() }; }
+          for (const s of shapes) { const d = segSeg(_ca, _cb, s.a, s.b) - s.r - (sp.club?.r ?? 0); if (d < 0.02 && (!best || (s.part === 'head' && best.part !== 'head'))) best = { part: s.part, at: _c1.clone(), into: _c2.clone().sub(_c1).normalize(), edge: _cb.clone().sub(_ca).normalize() }; }
           if (best) break;
         }
         const cooling = best && now - (H.hits.get(key) ?? -9) < sp.cool;
@@ -475,16 +500,35 @@ export function createArms(G, W, sound, X) {
         const b = strike(shapesOf(nr), nr);
         if (!b || !clear(_eye, b.at)) continue;
         const dmg = Math.round(base * (b.part === 'head' ? 1.4 : b.part === 'body' ? 1 : 0.75)), dir = _sw.clone().normalize();
-        bleed(b.at, dir, dmg);
+        const c = sp.club ? undefined : [arr(_v.copy(b.at).sub(headOf(nr))), fine(b.edge), fine(b.into), Math.round(k * 100)];   // (for the gash: where from their head, how the blade lay, which way in, how hard)
+        bleed(b.at, dir, dmg, scar(nr, H.kind, b.at, dir, c, true));
         mark(H.h, b.part === 'head');
-        send({ k: 'hit', v: nr, n: dmg, p: b.part, w: KINDS.indexOf(H.kind), d: arr(dir), a: arr(b.at) });
+        send({ k: 'hit', v: nr, n: dmg, p: b.part, w: KINDS.indexOf(H.kind), d: arr(dir), a: arr(b.at), c });
       }
       if (now - H.clangT > 0.35 && !clear(H.prev.b, _bb)) {   // the tip ran into a wall
         H.clangT = now;
         W.spray(H.prev.b, _hitN, 0xffe0a0, 7); sound('clang', _bb, 0.55, 1, 2); G.pulse(H.h, 0.7, 40);
       }
     }
+    if (!sp.club) score(H, speed > sp.speed[0] * 0.7 && !H.flesh?.in);
     H.prev.a.copy(_ba); H.prev.b.copy(_bb); H.prev.rel.copy(_rel);
+  }
+  // Where the blade runs into a wall, floor or prop it scores it, from where it went in to where it came out (look/marks.js)
+  const _sc = new THREE.Vector3();
+  function score(H, fast) {
+    const len = _sc.subVectors(_bb, _ba).length(), d = _sc.divideScalar(len), t = fast ? rayWorld(_ba, d, len) : len, M = H.score;
+    if (t < len && _hitN.lengthSq() > 0) {
+      const at = _v.copy(_ba).addScaledVector(d, t);
+      if (M && M.n.equals(_hitN) && M.a.distanceTo(at) < 0.9) { M.b.copy(at); return; }
+      if (M) scored(H, M);
+      H.score = { a: at.clone(), b: at.clone(), n: _hitN.clone(), way: _sw.clone() };
+    } else if (M) scored(H, M);
+  }
+  function scored(H, M) {
+    H.score = null;
+    if (M.a.distanceTo(M.b) < 0.04) M.b.copy(M.a).addScaledVector(M.way.addScaledVector(M.n, -M.way.dot(M.n)).normalize(), 0.04);   // (just a nick)
+    G.marks.slash(M.a, M.b, M.n);
+    send({ k: 'mk', a: arr(M.a), b: arr(M.b), n: arr(M.n) });
   }
   function onMelee(d, from) {   // (a hit from a blade, or a broken bone: gore/duel.js)
     const dir = new THREE.Vector3().fromArray(d.d), at = new THREE.Vector3().fromArray(d.a);
@@ -492,12 +536,13 @@ export function createArms(G, W, sound, X) {
     if (!sp) return;
     if (sp.jet) { if (d.v === myNr()) X.fire.catchMe(from); }
     else if (KINDS[d.w] === 'fist') G.punchFx(at, dir, Math.min(1, d.n / 24), d.p === 'head');
-    else { bleed(at, dir, d.n); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else { G.playSound('slice', at, 1); if (d.n > 40) G.playSound('crunch', at, 0.5, 1.1, 0.02); } }
+    else { bleed(at, dir, d.n, scar(d.v, KINDS[d.w], at, dir, d.c, false)); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else { if (sp.saw) sound('grind', at, 1, 0.8, 3); G.playSound('slice', at, sp.saw ? 0.6 : 1); if (d.n > 40) G.playSound('crunch', at, 0.5, 1.1, 0.02); } }
     X.takeHit(d.v, from, d.n, d.p, KINDS[d.w], dir, d);
   }
 
   function stepHands(dt) {
     air.begin(dt);
+    saws.hush();
     for (const S of ['L', 'R']) {
       const H = hands[S];
       if (!H) continue;
@@ -509,6 +554,7 @@ export function createArms(G, W, sound, X) {
       if (H.ease) { H.ease.t += dt; placeInHand(H); }
       if (SPEC[H.kind].melee) { stepBlade(H, dt); continue; }
       if (H.kind === 'molotov') { X.fire.flame(rag(H.mesh), 0.11, S === 'L' ? 1 : 2); continue; }
+      if (SPEC[H.kind].saw) { saws.step(H, dt); continue; }
       if (!SPEC[H.kind].gun) continue;                     // (a grenade, a saw disc: only thrown)
       const v = H.h.source.gamepad?.buttons?.[0]?.value ?? 0;
       if (SPEC[H.kind].jet) { H.on = v > 0.5 && H.ammo > 0 && X.live(); if (H.on) air.pour(H, dt); else if (v > 0.55 && !H.fired && H.ammo <= 0) { H.fired = true; fire(H); } if (v < 0.35) H.fired = false; continue; }
@@ -519,7 +565,7 @@ export function createArms(G, W, sound, X) {
 
   // ---------- the others' weapons, in their hands as they are this frame ----------
   const theirs = new Map();   // nr -> { L, R }: { kind, mesh }
-  const _gp = new THREE.Vector3();
+  const _gp = new THREE.Vector3(), _go = new THREE.Vector3();
   function forget(nr) { const t = theirs.get(nr); t?.L?.mesh.removeFromParent(); t?.R?.mesh.removeFromParent(); theirs.delete(nr); }
   // whatever is held close to a fresh wound has blood on it, everyone's. It dries off again (s: DRY)
   const DRY = 150, _wa = new THREE.Vector3(), _wb = new THREE.Vector3(), _wl = new THREE.Line3();
@@ -529,7 +575,7 @@ export function createArms(G, W, sound, X) {
     if (g?.x > 0) g.x = Math.max(0, g.x - dt / DRY);
     if (!fresh?.length) return;
     H.mesh.updateWorldMatrix(true, false);
-    _wl.set(_wa.setFromMatrixPosition(H.mesh.matrixWorld), _wb.set(0, SPEC[H.kind].blade?.[1] ?? 0.15, 0).applyMatrix4(H.mesh.matrixWorld));
+    _wl.set(_wa.setFromMatrixPosition(H.mesh.matrixWorld), (SPEC[H.kind].saw ? _wb.fromArray(SAW.b) : _wb.set(0, SPEC[H.kind].blade?.[1] ?? 0.15, 0)).applyMatrix4(H.mesh.matrixWorld));
     for (const w of fresh) { const d = _wl.closestPointToPoint(w.at, true, _v).distanceTo(w.at); if (d < 0.4) W.stain(H.mesh, w.k * (1 - d / 0.4)); }
   }
   function stepTheirs(none = null, dt = 0) {   // none(nr): that ape shows no weapons now
@@ -549,6 +595,7 @@ export function createArms(G, W, sound, X) {
         m.position.copy(W.gripPos(kind, _gp)).applyQuaternion(p.handQ[S]).add(p.hands[S]).add(p.group.position);
         m.quaternion.copy(p.handQ[S]).multiply(W.gripQuat(kind, _gq));
         bloody(t[S], dt);
+        if (SPEC[kind].saw) { const O = S === 'L' ? 'R' : 'L'; saws.theirs(t[S], `${nr}${S}`, heldKind(p.aw | 0, O) || !p.hands[O] ? null : _go.copy(p.hands[O]).add(p.group.position), !!(p.aw & (S === 'L' ? AW.onL : AW.onR)), dt); }
         if (SPEC[kind].jet && (p.aw & (S === 'L' ? AW.onL : AW.onR))) { air.jet(m, nr); t[S].noise = (t[S].noise ?? 0) - dt; if (t[S].noise <= 0) { t[S].noise = 0.27; sound('jet', m.position, 0.9, 1, 3); } }
         if (kind === 'molotov') X.fire.flame(rag(m), 0.11, nr * 2 + (S === 'L' ? 0 : 1));
       }
@@ -567,18 +614,20 @@ export function createArms(G, W, sound, X) {
     else if (d.k === 'dw') { if (W.has(KINDS[d.w])) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; if (d.b) { it.in = d.b; it.wait = 1.5; X.flesh?.lodged(d.b, it.mesh); } if (it.kind === 'molotov') thrown(it); if (d.f) sendOff(it, false); } }
     else if (d.k === 'sh') onShot(d, from);
     else if (d.k === 'hit') onMelee(d, from);
+    else if (d.k === 'mk') G.marks.slash(new THREE.Vector3().fromArray(d.a), new THREE.Vector3().fromArray(d.b), new THREE.Vector3().fromArray(d.n));
     else if (d.k === 'bm') { removeItem(d.i); X.fire.burst(new THREE.Vector3().fromArray(d.p), new THREE.Vector3().fromArray(d.n), d.s, from); }
     else return air.onMessage(d, from);
     return true;
   }
-  function clearAll() { emptyHands(); clearItems(); air.clear(); for (const nr of [...theirs.keys()]) forget(nr); }
+  function clearAll() { emptyHands(); clearItems(); air.clear(); saws.hush(); saws.hush(); for (const nr of [...theirs.keys()]) forget(nr); }
 
   const GRIPS = { fruit: { index: 0.45, big: 0.5, thumb: 0.4, wide: true }, melee: { index: 0.9, big: 0.95, thumb: 0.9 }, molotov: { index: 0.88, big: 0.92, thumb: 0.85 }, grenade: { index: 0.6, big: 0.68, thumb: 0.6 }, disc: { index: 0.9, big: 0.95, thumb: 0.9 }, gun: { index: 0.38, big: 0.9, thumb: 0.85 } };
-  const air = createFlight(G, W, X, sound, { items, removeItem, rayWorld, wallSide: _hitN, rayApes, segSeg, shapesOf, clear, bleed, mark, arr });
+  const saws = createSaws(G, { hands, X, W, sound, SPEC: SPEC.jawsaw, SND: X.SND, shapesOf, segSeg, rayWorld, hitN: _hitN, clear, bleed, scar, headOf, mark, handSide, code: (kind) => KINDS.indexOf(kind) });
+  const air = createFlight(G, W, X, sound, { items, removeItem, rayWorld, wallSide: _hitN, rayApes, segSeg, shapesOf, clear, bleed, scar, mark, arr });
   return {
-    air, hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
+    air, saws, hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
     rayWorld, clear, shapesOf, segSeg, rayApes, fire, mark, bleed, code, list, setList, clearAll, handSide,
-    handGrip: (h) => { const H = hands[h.source ? handSide(h) : 'L']; return H?.h === h ? GRIPS[H.kind] ?? (SPEC[H.kind].melee ? GRIPS.melee : GRIPS.gun) : null; },
+    handGrip: (h) => { if (saws.helps(h)) return GRIPS.melee; const H = hands[h.source ? handSide(h) : 'L']; return H?.h === h ? GRIPS[H.kind] ?? (SPEC[H.kind].melee ? GRIPS.melee : GRIPS.gun) : null; },
     torchHand: () => (hands.R && !hands.L ? G.hands.find((h) => h.handedness === 'left') ?? null : null),
   };
 }

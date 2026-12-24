@@ -99,14 +99,24 @@ export function createBuilder(parent, name, surface) {
     }
     return best;
   }
-  // every static piece into one mesh per material
-  function finish() {
-    for (const [mat, geos] of bins) {
-      const m = new THREE.Mesh(mergeGeometries(geos), mat);
-      m.matrixAutoUpdate = false;
-      m.renderOrder = mat === shadeMat ? 1 : mat.userData.late ?? 0;
-      group.add(m);
-      for (const g of geos) g.dispose();
+  // every static piece into one mesh per material (chunk: on a map too wide to see across, a mesh for every
+  // square of so many metres, so what is behind you or past the fog costs nothing; little things stay in one)
+  function finish(chunk = 0) {
+    for (const [mat, all] of bins) {
+      const squares = new Map(), split = chunk && all.reduce((n, g) => n + g.attributes.position.count, 0) > 9000;
+      for (const g of all) {
+        let k = 0;
+        if (split) { g.computeBoundingBox(); g.boundingBox.getCenter(_p); k = `${Math.floor(_p.x / chunk + 0.5)},${Math.floor(_p.z / chunk + 0.5)}`; }
+        if (!squares.has(k)) squares.set(k, []);
+        squares.get(k).push(g);
+      }
+      for (const geos of squares.values()) {
+        const m = new THREE.Mesh(mergeGeometries(geos), mat);
+        m.matrixAutoUpdate = false;
+        m.renderOrder = mat === shadeMat ? 1 : mat.userData.late ?? 0;
+        group.add(m);
+        for (const g of geos) g.dispose();
+      }
     }
     bins.clear();
   }

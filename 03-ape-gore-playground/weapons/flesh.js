@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { inside } from '../gore/slice.js';
 import { SPEC } from './models.js';
-import { patch, MOUTH } from '../gore/holes.js';
+import { patch, slash, GASH, MOUTH } from '../gore/holes.js';
 
 export const CUT = {
   // x a weapon's sever speed it takes, by how much meat is in the way (m2 of cut): a finger, a hand, an arm, a body
@@ -157,7 +157,7 @@ export function createFlesh(D) {
   }
 
   // ---------- the wounds you see ----------
-  const _t = new THREE.Vector3(), _b = new THREE.Vector3(), _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
+  const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
   function addShape(tp, pos, uv, col, idx) {   // one more wound in the part's wound mesh
     const list = (tp.shapes ??= []);
     const nor = new Float32Array(pos.length);
@@ -172,7 +172,6 @@ export function createFlesh(D) {
     if (list.length > MAX_WOUNDS) list.shift();
     tp.redraw = true;
   }
-  const RED = [1, 0.86, 0.84];
   // a bullet's hole (gore/holes.js). way: how it flew, in the part's frame; out: where one came out
   function addHole(T, tp, hole, n, way, wide, out, seed) {
     const c = tp.kit.center, geos = [tp, ...joined(T, tp)].flatMap((q) => (q.skins ?? []).map((m) => m.geometry));
@@ -182,14 +181,19 @@ export function createFlesh(D) {
     tp.redraw = true;
     D.spatter.hurt(tp, [hole], out ? 0.019 : 0.0115, out ? 0.7 : 0.45);
   }
-  // a cut along the skin: from the middle, u: which way it runs, len, wide (m). It goes on over the middle of a body
-  const ACROSS = [[-1.5, 0.0001, 0.36], [-1, 0.0042, 1.15], [-0.5, 0.0021, 0.55], [0, 0.0011, 0.16], [0.5, 0.0021, 0.55], [1, 0.0042, 1.15], [1.5, 0.0001, 0.36]];
-  function addGash(T, tp, hole, n, u, len, wide, seed) {
+  // A cut along the skin (gore/holes.js slash): from the middle, u: which way it runs, len, wide (m), deep 0..1: how much
+  // of what lies under the skin it lays open. It goes on over the middle of a body
+  function under(q, hole) {   // what is there under the skin
+    if (q.kind === 'head' || q.kind === 'skull') return GASH.head;
+    if (q.kind !== 'torso' && q.kind !== 'belly') return GASH.limb;
+    return hole.y + q.kit.center.y > 0.24 ? GASH.chest : GASH.belly;
+  }
+  function addGash(T, tp, hole, n, u, len, wide, deep, seed) {
     const twin = (tp.kind === 'torso' || tp.kind === 'head') && T?.ape.joints.some((j) => j.kind === 'mid' && j.intact && (j.a === tp || j.b === tp)) ? T.pieces.find((q) => q.kind === tp.kind && q !== tp) : null;
     const steps = Math.max(4, Math.round(len / 0.014)), pts = [];
     for (const q of [tp, twin]) {
       if (!q) continue;
-      const shift = _v2.subVectors(tp.kit.center, q.kit.center), line = [], R = ROUND[q.kind] ?? 0.05, c0 = hole.clone().add(shift);
+      const shift = _v2.subVectors(tp.kit.center, q.kit.center), line = [], c0 = hole.clone().add(shift);
       const dir = n.clone().negate();
       for (let i = 0; i <= steps; i++) {
         const s = (i / steps - 0.5) * len;
@@ -202,42 +206,14 @@ export function createFlesh(D) {
       // over the middle of the body: up to the very seam, where the other half's piece begins
       const sm = Math.abs(u.x) > 0.2 ? -(c0.x + q.kit.center.x) / u.x : NaN, end = Math.abs(line[0].s - sm) < Math.abs(line.at(-1).s - sm) ? line[0] : line.at(-1);
       if (twin && Math.abs(end.s - sm) < 0.03) { const e = { s: sm, p: end.p.clone().addScaledVector(u, sm - end.s), n: end.n.clone() }; if (end === line[0]) line.unshift(e); else line.push(e); }
-      const pos = [], uv = [], col = [], idx = [];
-      line.forEach((L, i) => {
-        const A = line[Math.max(0, i - 1)], B = line[Math.min(line.length - 1, i + 1)], N = _n.copy(A.n).add(L.n).add(B.n).normalize();
-        _t.subVectors(B.p, A.p).normalize(); _b.crossVectors(N, _t).normalize();
-        const w = wide * Math.max(0.05, Math.max(0, Math.sin(Math.PI * (L.s / len + 0.5))) ** 0.7) * (0.8 + 0.4 * Math.abs(Math.sin(L.s * 120 + seed * 9)));
-        for (const [x, h, c] of ACROSS) { const y = x * w; _p.copy(L.p).addScaledVector(_b, y).addScaledVector(N, h * Math.min(1.4, w / 0.007) + 0.0008 - y * y / (2 * R)); pos.push(_p.x, _p.y, _p.z); uv.push(L.s * 2 + seed, y * 2); col.push(c * RED[0], c * RED[1], c * RED[2]); }
-        if (i) for (let j = 0; j < 6; j++) { const a = (i - 1) * 7 + j, b = i * 7 + j; idx.push(a, b, a + 1, a + 1, b, b + 1); }
-      });
-      addShape(q, pos, uv, col, idx);
-      stain(q, line.map((L) => L.p), wide + 0.02);
+      const list = (q.shapes ??= []), near_ = [q, ...joined(T, q)].flatMap((x) => (x.skins ?? []).map((m) => m.geometry));
+      list.push(slash(near_, line, len, wide, deep, under(q, c0), seed, q.kit.center));
+      if (list.length > MAX_WOUNDS) list.shift();
+      q.redraw = true;
+      D.spatter.hurt(q, line.map((L) => L.p), wide * 0.6 + 0.012, Math.min(1, 0.3 + line.length * 0.05));
       if (q === tp) for (const L of line) pts.push(L.p);
     }
     return pts.length ? pts : [hole.clone()];
-  }
-  // blood soaked into the fur round some points (in the part's frame)
-  function stain(tp, pts, r) {
-    const c = tp.kit.center;
-    D.spatter.hurt(tp, pts, r * 0.62, Math.min(1, 0.3 + pts.length * 0.08));
-    for (const mesh of tp.node.children) {
-      const g = mesh.geometry;
-      if (!mesh.isSkinnedMesh || !g.attributes.color) continue;
-      own(mesh);
-      const pos = mesh.geometry.attributes.position, col = mesh.geometry.attributes.color, base = mesh.material.color, tint = [D.BLOOD_STAIN.r / base.r, D.BLOOD_STAIN.g / base.g, D.BLOOD_STAIN.b / base.b].map((x) => Math.min(1, x));
-      let any = false;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i) - c.x, y = pos.getY(i) - c.y, z = pos.getZ(i) - c.z;
-        let d = 1;
-        for (const p of pts) { const q = Math.hypot(x - p.x, y - p.y, z - p.z); if (q < d) d = q; }
-        if (d > r * 1.35) continue;
-        const k = (1 - smooth(d, r * 0.35, r * (0.95 + 0.4 * Math.abs(Math.sin(i * 12.9))))) * 0.94;
-        if (k <= 0) continue;
-        for (let a = 0; a < 3; a++) col.array[i * 3 + a] = Math.min(col.array[i * 3 + a], 1 + (tint[a] - 1) * k);
-        any = true;
-      }
-      if (any) col.needsUpdate = true;
-    }
   }
   function own(mesh) {   // its own copy of the shape, to colour (the parts of all dummies share theirs)
     if (mesh.geometry.userData.shared) { mesh.geometry = mesh.geometry.clone(); mesh.geometry.userData = { ...mesh.geometry.userData, shared: false }; }
@@ -273,7 +249,7 @@ export function createFlesh(D) {
       else { D.emitBlood(at, out, 9 + 12 * k, 1.5, 0.8); D.playSound('stab', at, 0.6 + 0.5 * k, 1.35); }
       return;
     }
-    const pts = addGash(T, tp, hole, n, u, len, wide, seed), drops = what === 2 ? 26 + 40 * k : 26;
+    const pts = addGash(T, tp, hole, n, u, len, wide, what === 2 ? k : 0.9, seed), drops = what === 2 ? 26 + 40 * k : 26;
     bleeds(T, tp, pts, n, what === 2 ? 0.35 + 0.45 * k : 0.4, 1);
     for (let i = 0; i < 4; i++) {   // a sheet of drops off the whole length of the cut, thrown the way the blade went
       const p = tp.node.localToWorld(_q.copy(pts[Math.min(pts.length - 1, Math.floor((i + 0.5) / 4 * pts.length))]));
@@ -286,6 +262,12 @@ export function createFlesh(D) {
   function hole(T, tp, at, n, way, wide, out) {
     draw(T, note(out ? 1 : 0, tp, at, n, way, 0, wide), _v2.copy(way).transformDirection(tp.node.matrixWorld).clone(), 0.15);
   }
+  // ... and a gash they had; u: which way it runs, in the part's frame
+  function gash(T, tp, at, n, u, len, wide, k) {
+    bleeds(T, tp, addGash(T, tp, at, n, u, len, wide, k, Math.abs(Math.sin(at.x * 971 + at.y * 613))), n, 0.25, 0.6);
+  }
+  // does finish() cut the body there anew, or the last stab go in again (gore/duel.js woundIt)?
+  const remakes = (kind) => kind === 'bone' || (!GUN[kind] && !!((SPEC[kind]?.melee && !SPEC[kind].club) || SPEC[kind]?.flies?.cuts));
   function wound(T, list, axis, k) {   // you did it: here, and for the others
     for (const e of list) draw(T, e, axis, k);
     D.tell({ k: 'h', d: T.ape.id, l: list, a: mm(axis), v: Math.round(k * 100) });
@@ -400,6 +382,62 @@ export function createFlesh(D) {
     if (k > 0.55 && !T.ape.gutsOut) D.wounds.stabbed(T, tp, mid, skin, 1, null);   // (a full swing goes a hand deep)
     if (!T.ape.dead) { const spot = D.wounds.reached(tp, mid, _p.copy(mid).addScaledVector(skin, -deep)); if (spot === 'throat' || (spot === 'brain' && k > 0.7)) kill(T, tp, mid, skin, spot, H.h); }
     return false;
+  }
+  // ---------- the Jawsaw's chain, running (jawsaw.js) ----------
+  // It doesn't need a swing: held in a part it grinds on until it is through, the thicker the longer, in the plane of
+  // its bar. a, b: the bar's middle line, up: toward its teeth, N: across the bar, push: how your hand moves it (all
+  // world). dt: s of cutting done this frame. Returns how hard it works (0..1)
+  const GRIND = { base: 0.08, area: 30, most: 1.15, rest: 0.24, spray: 0.07, gash: 0.3 };   // s to get through anything, more s for each m2 of cut, at most, s until it bites into what it just cut, s between sprays and between gashes
+  function saw(H, sp, a, b, up, across, push, dt) {
+    const S = (H.sawing ??= new Map()), t = now(), len = a.distanceTo(b), ax = b.clone().sub(a).divideScalar(len);
+    let load = 0;
+    for (const [tp, s] of S) if (t - s.last > 0.35 && !(s.rest > t)) S.delete(tp);
+    for (const T of bodies()) {
+      if (T.obj.position.distanceToSquared(_v.lerpVectors(a, b, 0.5)) > 1.3) continue;
+      for (const tp of T.pieces.slice()) {
+        let h = null;
+        for (const e of [0, 0.8, -0.8]) { toLocal(tp, _A.copy(a).addScaledVector(up, e * sp.high), ax); if ((h = through(tp.kit, _o, _d, len))) break; }
+        if (!h) continue;
+        const s = S.get(tp) ?? { t: 0, need: 0, last: t, rest: 0, fx: 0, gash: 0, look: 0 };
+        S.set(tp, s);
+        s.last = t;
+        if (T.drive) T.bladeAt = D.react.now;   // (it can't walk off with that in it)
+        if (s.rest > t) continue;
+        load = 1;
+        s.t += dt;
+        const t0 = h.in === Infinity ? 0 : h.in, t1 = h.out > t0 ? h.out : len, skin = (h.in === Infinity ? h.nOut : h.n).clone(), hole = _o.clone().addScaledVector(_d, h.in === Infinity ? h.out : h.in);
+        const at = _o.clone().addScaledVector(_d, (t0 + t1) / 2).add(tp.kit.center), N = across.clone().transformDirection(_m), a1 = _d.clone(), go = push.clone().addScaledVector(up, -0.4).normalize(), world = tp.node.localToWorld(hole.clone());
+        if (t > s.look) { s.look = t + 0.2; const c = D.cutting.section(tp, lineOp(T, tp, at, N, a1, -1, 1, go, 0)); s.need = c ? Math.min(GRIND.most, GRIND.base + GRIND.area * c.area) : 0.4; }
+        if (t > s.fx) {   // meat thrown back off the teeth, up and toward you
+          s.fx = t + GRIND.spray;
+          D.emitBlood(world, _v.copy(ax).multiplyScalar(-0.7).addScaledVector(up, 0.8).add(_v2.set(rnd(-0.3, 0.3), rnd(0, 0.4), rnd(-0.3, 0.3))).normalize(), 13, 3.1, 0.55);
+          if (Math.random() < 0.22) D.spawnGib(world, _v.copy(ax).multiplyScalar(rnd(-2.4, -0.6)).addScaledVector(up, rnd(0.8, 2.4)));
+          if (Math.random() < 0.55) D.playSound(Math.random() < 0.3 ? 'crunch' : 'squish', world, 0.5, 0.7 + Math.random() * 0.5);
+          fresh.push({ at: world.clone(), k: 0.35 });
+        }
+        if (t > s.gash) {
+          s.gash = t + GRIND.gash;
+          const u = N.clone().cross(skin).normalize(), small = ROUND[tp.kind] < 0.1;
+          if (u.lengthSq() > 0.5) wound(T, [note(2, tp, hole, skin, u, small ? 0.05 : 0.13, small ? 0.008 : 0.013)], go, 0.6);
+          D.wounds.stabbed(T, tp, hole, skin, 0.7, go);
+          if ((T.pinned || T.drive) && !T.ape.dead) T.spasm = Math.max(T.spasm ?? 0, 0.5);
+        }
+        const L = T.pinned ? null : T.rag?.linkByPiece.get(tp);
+        if (L) { T.sleeping = false; L.v.multiplyScalar(Math.exp(-dt * 7)).add(_v.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(9 * dt)); D.NET.ownBody?.(T); }
+        if (s.t < s.need) continue;
+        // through
+        const j = whereCut(T, tp, at, N, 9), v = go.clone().multiplyScalar(0.9).add(_v.set(0, 0.5, 0));
+        if (j) sever(T, j, go, 2.6, H.h);
+        const R = j ? null : through2(T, tp, at, N, a1, -1, 1, 9, v);
+        if (!j && !R) { s.t = s.need * 0.6; continue; }
+        const rest = (q) => S.set(q, { ...s, t: 0, last: t, rest: t + GRIND.rest, look: 0, gash: 0 });
+        for (const q of j ? [j.a, j.b] : R.done.flatMap((r) => [r.p, ...r.made])) rest(q);
+        D.pulse(H.h, 1, 200);
+        D.playSound('crunch', world, 1, 0.8);
+        break;   // (that body came apart: its parts are other bodies now)
+      }
+    }
+    return load;
   }
   function kill(T, tp, hole, n, spot, h) {
     if (T.ape.dead) return;
@@ -835,5 +873,5 @@ export function createFlesh(D) {
     if (jobs.length) jobs.shift()();                       // (an explosion's work, spread over a few frames)
     burning = Math.max(0, burning - dt);
   }
-  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
+  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, gash, remakes, bleeds, near, shot, blade, saw, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
 }

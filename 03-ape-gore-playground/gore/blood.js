@@ -7,12 +7,14 @@
 // On things: the shapes of assets/gore/blood.webp (tools/gore/make_blood.py), one draw for them all. A pool spreads
 // along its own outline and grows as long as blood runs into it, runs creep down the walls, and it all dries slowly.
 import * as THREE from 'three';
+import { LIMITS } from './limits.js';
 
-const MAXP = 3000, MAXD = 600, MAXM = 28;
-const POOL = 0, SPLAT = 4, SMEAR = 6, SLANT = 8, RUN = 12;   // cells of the picture
+const MAXP = LIMITS.drops, MAXD = LIMITS.stains, MAXM = LIMITS.puffs;
+const POOL = 0, SPLAT = 4, SMEAR = 6, SLANT = 8, RUN = 12, PRINT = 16;   // cells of the picture (4 across, 5 down)
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = THREE.MathUtils.clamp;
-const POOL_MAX = 0.42;       // m, how far one pool can spread
+const POOL_MAX = 0.6;        // m, how far one pool can spread
+const WET_MAX = 40, FEET_MAX = 14;   // places on walls that are getting wet; long runs that drip at their foot
 
 // D: scene, hit(p, normal) -> how deep in a wall or floor (hit.last: which box), gravity(), low() reduced gore?,
 // hand(p, size) -> true if it landed on your hand, walls() -> do the boxes of this map look like what they are,
@@ -24,8 +26,11 @@ export function createBlood(D) {
   // ---------- drops ----------
   const pPos = new Float32Array(MAXP * 3).fill(-100), pVel = new Float32Array(MAXP * 3), pLife = new Float32Array(MAXP), pSize = new Float32Array(MAXP);
   const pSheet = new Uint8Array(MAXP), pSpan = new Float32Array(MAXP);   // a sheet: 1 + its cell of the burst picture, how long it lasts
+  const pHeavy = new Uint8Array(MAXP);         // a heavy drip: it splashes where it lands
   const pOut = new Uint8Array(MAXP);           // has it been out in the air yet (it starts inside a wound)
   let pNext = 0;
+  const flying = new Uint16Array(MAXP), inAir = new Uint8Array(MAXP);   // the slots in use: only these cost anything
+  let nFly = 0;
   const geo = new THREE.InstancedBufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
@@ -191,9 +196,10 @@ void main() {
   const scale = () => (D.low() ? 0.45 : 1);
   function put(pos, x, y, z, size) {
     const i = pNext, k = i * 3; pNext = (pNext + 1) % MAXP;
+    if (!inAir[i]) { inAir[i] = 1; flying[nFly++] = i; }
     pPos[k] = pos.x; pPos[k + 1] = pos.y; pPos[k + 2] = pos.z;
     pVel[k] = x; pVel[k + 1] = y; pVel[k + 2] = z;
-    pLife[i] = rnd(6, 10); pSize[i] = size; pSheet[i] = 0; pOut[i] = 0;
+    pLife[i] = rnd(6, 10); pSize[i] = size; pSheet[i] = 0; pOut[i] = 0; pHeavy[i] = 0;
     return i;
   }
   const _e = new THREE.Vector3();
@@ -227,6 +233,9 @@ void main() {
     }
   }
 
+  // one slow, heavy drop that has gathered somewhere and falls
+  function drip(pos, size = rnd(0.0052, 0.0078), vy = 0) { const i = put(pos, rnd(-0.02, 0.02), vy - 0.05, rnd(-0.02, 0.02), size * (D.low() ? 0.8 : 1)); pHeavy[i] = 1; pOut[i] = 1; return i; }
+
   // ---------- on floors and walls ----------
   const time = { value: 0 };
   const flat = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);   // its picture: +x right, -z up
@@ -247,23 +256,24 @@ attribute vec4 iD; varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varyin
 uniform sampler2D bPic; uniform float bTime;
 varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat varying vec4 vBd;`)
       .replace('#include <map_fragment>', `
-  vec2 bC = ( vec2( mod( vBd.x, 4.0 ), 3.0 - floor( vBd.x / 4.0 ) ) + vBuv ) / 4.0;
+  vec2 bC = ( vec2( mod( vBd.x, 4.0 ), 4.0 - floor( vBd.x / 4.0 ) ) + vBuv ) / vec2( 4.0, 5.0 );
   float bF = texture2D( bPic, bC ).r;
   float bAge = bTime - vBd.y, bG = clamp( bAge / max( vBd.z, 0.01 ), 0.0, 1.0 );
   bG = 1.0 - ( 1.0 - bG ) * ( 1.0 - bG );
-  float bLevel = mix( 0.96, 0.3, bG ), bW = max( fwidth( bF ), 0.006 );
+  float bPr = step( 15.5, vBd.x );                                              // (a hand print: the less blood was on the hand, the less of it shows)
+  float bLevel = mix( 0.96, mix( 0.3, 0.74 - 0.44 * vBd.w, bPr ), bG ), bW = max( fwidth( bF ), 0.006 );
   float bA = smoothstep( bLevel - bW, bLevel + bW, bF );
   if ( bA < 0.01 ) discard;
   float bH = clamp( ( bF - bLevel ) / 0.7, 0.0, 1.0 ) * vBd.w;                 // how thick it lies
-  const float bE = 1.6 / 1024.0;
-  vec2 bDf = vec2( texture2D( bPic, bC + vec2( bE, 0.0 ) ).r, texture2D( bPic, bC + vec2( 0.0, bE ) ).r ) - bF;
-  vec2 bSlope = bDf / bE / 8.0 * exp( - bH * 9.0 ) * 9.0 * 0.0013 / max( vBsize, vec2( 0.01 ) );   // round at the edge, flat in the middle
+  const vec2 bE = vec2( 1.6 / 1024.0, 1.6 / 1280.0 );
+  vec2 bDf = vec2( texture2D( bPic, bC + vec2( bE.x, 0.0 ) ).r, texture2D( bPic, bC + vec2( 0.0, bE.y ) ).r ) - bF;
+  vec2 bSlope = bDf / 0.0125 * exp( - bH * 9.0 ) * 9.0 * 0.0013 / max( vBsize, vec2( 0.01 ) );   // round at the edge, flat in the middle
   float bDry = smoothstep( 15.0, 90.0, bAge ) * ( 1.0 - 0.75 * smoothstep( 0.1, 0.5, bH ) );
   diffuseColor.rgb = mix( vec3( 0.1, 0.0015, 0.004 ), vec3( 0.03, 0.0, 0.002 ), smoothstep( 0.0, 0.3, bH ) );
   diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.055, 0.007, 0.005 ), bDry * 0.8 );
   diffuseColor.a = bA * mix( 0.86, 0.985, smoothstep( 0.0, 0.12, bH ) );`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.1, 0.6, bDry );')
-      .replace('#include <normal_fragment_maps>', 'normal = normalize( normal - ( vBx * bSlope.x - vBz * bSlope.y ) * ( 1.0 - bDry * 0.7 ) );\n  vec2 bM = ( vBuv - 0.5 ) * vBsize * 2.0; normal = normalize( normal + ( vBx * sin( bM.x * 31.0 + bM.y * 17.0 + vBd.y ) + vBz * sin( bM.y * 37.0 - bM.x * 13.0 ) ) * 0.02 * smoothstep( 0.05, 0.3, bH ) );   // (not quite level: the shine breaks up)');
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( mix( 0.1, 0.3, bPr ), 0.6, bDry );')
+      .replace('#include <normal_fragment_maps>', 'normal = normalize( normal - ( vBx * bSlope.x - vBz * bSlope.y ) * ( 1.0 - bDry * 0.7 ) * ( 1.0 - 0.8 * bPr ) );\n  vec2 bM = ( vBuv - 0.5 ) * vBsize * 2.0; normal = normalize( normal + ( vBx * sin( bM.x * 31.0 + bM.y * 17.0 + vBd.y ) + vBz * sin( bM.y * 37.0 - bM.x * 13.0 ) ) * 0.02 * smoothstep( 0.05, 0.3, bH ) );   // (not quite level: the shine breaks up)');
   };
   const lit = decalMat.onBeforeCompile;   // (the room mirrored in it, but as red as it is; seen flat across the floor it shines more, so a pool far off still looks wet)
   decalMat.onBeforeCompile = (sh) => { lit(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  float bGr = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) ); bGr *= bGr * ( 1.0 - bDry );\n  reflectedLight.indirectSpecular *= mix( vec3( 0.5, 0.13, 0.12 ), vec3( 2.6, 1.5, 1.4 ), bGr ) * ( 0.35 + 0.65 * smoothstep( 0.0, 0.25, bH ) );'); };
@@ -300,18 +310,19 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
     if (r < 0.05) return lay(SPLAT + (Math.random() * 2 | 0), x, y, z, r * 1.7, r * 1.7, a, 0.05, 0.6);
     return lay(POOL + (Math.random() * 4 | 0), x, y, z, r * 1.12, r * rnd(0.85, 1.15), a, opts.grow ?? 0.3);
   }
-  // blood runs into a pool that is there already, or starts one
-  function pour(x, y, z, amount, clear = 1) {
+  // blood runs into a pool that is there already, or starts one (sure: a steady stream always does)
+  function pour(x, y, z, amount, clear = 1, sure = false) {
     for (const [i, o] of pools) {
       if (Math.abs(o.p.y - y) > 0.03) continue;
       const d = Math.hypot(o.p.x - x, o.p.z - z);
       if (d > o.s * 0.85 + 0.035) continue;
       if (o.to < Math.min(o.max, POOL_MAX * scale())) o.to += amount * 0.011 / (0.12 + o.to * 9);
+      if (time.value - o.wet > 6) { o.wet = time.value; iD.setY(i, time.value - iD.getZ(i)); iD.addUpdateRange(i * 4, 4); iD.needsUpdate = true; }   // (fresh blood in it: it doesn't dry yet)
       return i;
     }
-    if (Math.random() > 0.3) { const r = rnd(0.008, 0.026) * scale(); if (r < clear) addDecal(x, y, z, r); return -1; }
+    if (!sure && Math.random() > 0.3) { const r = rnd(0.008, 0.026) * scale(); if (r < clear) addDecal(x, y, z, r); return -1; }
     const s = rnd(0.05, 0.1) * scale(), i = addDecal(x, y, z, s, { grow: rnd(1.2, 2.6) });
-    pools.set(i, { p: new THREE.Vector3(x, y + lift(), z), q: new THREE.Quaternion().setFromAxisAngle(UP, Math.random() * 6.28), s, to: s, max: clear, k: rnd(0.85, 1.15) });
+    pools.set(i, { p: new THREE.Vector3(x, y + lift(), z), q: new THREE.Quaternion().setFromAxisAngle(UP, Math.random() * 6.28), s, to: s, max: clear, wet: time.value, k: rnd(0.85, 1.15) });
     if (pools.size > 60) pools.delete(pools.keys().next().value);
     return i;
   }
@@ -328,12 +339,46 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
     const i = place(cell, _m, running ? rnd(5, 14) : 0.05, 0.75, 0);
     return i;
   }
+  // the more lands in one place on a wall, the longer the runs that go down from there; they drip on at the foot
+  const wet = new Map(), feet = [];
+  function soak(c, p, n, s) {
+    const key = `${Math.round(p.x * 9)},${Math.round(p.y * 9)},${Math.round(p.z * 9)}`, k = (wet.get(key) ?? 0) + (s / 0.0028) ** 2;
+    if (k < 9) { wet.set(key, k); if (wet.size > WET_MAX) wet.delete(wet.keys().next().value); return; }
+    wet.delete(key);
+    const size = rnd(0.24, 0.46) * scale(), foot = p.y - size * 1.4;
+    if (c?.min && c.min.y > foot && c.min.y > 0.1) return;   // (the box ends before that)
+    if (room(c, p, n) < 0.12) return;
+    const i = wall(p, n, size, true);
+    decalSpan(i, rnd(6, 11) * (0.6 + size));
+    feet.push({ x: p.x + n.x * 0.012, y: Math.max(foot, (c?.min?.y ?? 0) + 0.04), z: p.z + n.z * 0.012, t: iD.getZ(i) * 0.75, n: 3 + (Math.random() * 5 | 0) });
+    if (feet.length > FEET_MAX) feet.shift();
+  }
+  function decalSpan(i, s) { iD.setZ(i, s); iD.addUpdateRange(i * 4, 4); iD.needsUpdate = true; }
+  function stepFeet(dt) {
+    for (let i = feet.length - 1; i >= 0; i--) {
+      const f = feet[i];
+      if ((f.t -= dt) > 0) continue;
+      drip(_e.set(f.x, f.y, f.z), rnd(0.004, 0.006));
+      f.t = rnd(0.7, 1.6) * (1 + 3 / f.n);
+      if (--f.n <= 0) feet.splice(i, 1);
+    }
+  }
+  // a bloody hand was set down here. n: out of the surface, ahead: where its fingers point, right: is it the right hand,
+  // k 0..1: how much blood is on it
+  function print(p, n, ahead, right, size, k) {
+    _z.copy(ahead).addScaledVector(n, -ahead.dot(n));
+    if (_z.lengthSq() < 1e-6) return -1;
+    _z.normalize().negate(); _x.crossVectors(n, _z).normalize();
+    _m.makeBasis(_x, n, _z).scale(_s.set(size, 1, size));
+    _m.setPosition(_p.copy(p).addScaledVector(n, lift()));
+    return place(PRINT + (right ? 2 : 0) + (Math.random() * 2 | 0), _m, 0.05, clamp(k, 0.05, 1), 0);
+  }
   // a bleeding body dragged over the floor
   function smear(x, y, z, dx, dz, wide) {
     lay(SMEAR + (Math.random() * 2 | 0), x, y, z, wide * rnd(1.1, 1.5), wide * rnd(0.7, 1), Math.atan2(-dz, dx), 0.05, 0.8);
   }
-  function clearDecals() { used = next = 0; decals.count = 0; decalR.fill(0); pools.clear(); }
-  function clear() { pLife.fill(0); pPos.fill(-100); geo.instanceCount = 0; mAge.fill(1); clearDecals(); }
+  function clearDecals() { used = next = 0; decals.count = 0; decalR.fill(0); pools.clear(); wet.clear(); feet.length = 0; }
+  function clear() { pLife.fill(0); inAir.fill(0); nFly = 0; pPos.fill(-100); geo.instanceCount = 0; mAge.fill(1); clearDecals(); }
 
   const _b = new THREE.Vector3(), _v = new THREE.Vector3();
   // how far from the middle of the face it hit to its edge (m): nothing hangs over the end of a box
@@ -347,6 +392,13 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
     const k = i * 3, s = pSize[i], hs = Math.hypot(pVel[k], pVel[k + 2]), roll = Math.random();
     _b.addScaledVector(_n, depth);
     const edge = room(D.hit.last, _b, _n), gs = scale();
+    if (_n.y > 0.5 && pHeavy[i]) {                         // a heavy drip: a round spot or into the pool, and a little crown of beads
+      if (edge > 0.05) pour(_b.x, _b.y, _b.z, 3.2, edge, roll < 0.6);
+      else if (edge > s * 3) addDecal(_b.x, _b.y, _b.z, s * 3);
+      const v = Math.min(1, -pVel[k + 1] / 3);
+      if (v > 0.35) for (let j = 2 + (Math.random() * 4 | 0); j > 0; j--) { const a = rnd(0, 6.28), q = rnd(0.25, 0.6) * v; put(_p.copy(_b).addScaledVector(_n, 0.004), Math.cos(a) * q, rnd(0.5, 1.1) * v, Math.sin(a) * q, rnd(0.0009, 0.0019)); }
+      return;
+    }
     if (_n.y > 0.5) {
       if (s < 0.0015 && roll > 0.5) { if (roll < 0.12 && edge > 0.01) addDecal(_b.x, _b.y, _b.z, rnd(0.004, 0.009)); return; }
       if (roll < 0.3) { if (edge > 0.05) pour(_b.x, _b.y, _b.z, Math.min(5, (s / 0.0028) ** 2), edge); return; }
@@ -356,6 +408,7 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
       if (hs > 1.1) lay(SLANT + (Math.random() * 4 | 0), _b.x, _b.y, _b.z, Math.min(r * (1.6 + hs * 0.5), edge) * gs, r * 1.5 * gs, Math.atan2(-pVel[k + 2], pVel[k]), 0.05, 0.6);
       else lay(SPLAT + (Math.random() * 2 | 0), _b.x, _b.y, _b.z, r * 1.9 * gs, r * 1.9 * gs, Math.random() * 6.28, 0.05, 0.6);
     } else if (Math.abs(_n.y) < 0.5 && D.walls() && s > 0.0009 && roll < 0.5) {
+      if (s > 0.002) soak(D.hit.last, _b, _n, s);
       const run = s > 0.0026 && roll < 0.2, size = (run ? rnd(0.1, 0.24) : Math.min(0.05, s * rnd(4, 9))) * gs;
       if (edge > size * (run ? 0.45 : 1) && _b.y > (run ? size * 1.4 : 0.02)) wall(_b, _n, size, run, _v.set(pVel[k], pVel[k + 1], pVel[k + 2]));
     }
@@ -365,9 +418,8 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
     time.value += dt;
     const g = D.gravity() * dt, low = D.low() ? 0.8 : 1;
     let live = 0, looks = low < 1 ? 60 : 260;
-    for (let i = 0; i < MAXP; i++) {
-      if (pLife[i] <= 0) continue;
-      const k = i * 3, sheet = pSheet[i], fall = sheet ? g * 0.35 : g, drag = Math.max(0, 1 - (sheet ? 3 : 0.12 + 0.0011 / pSize[i]) * dt);   // small ones are held up by the air
+    for (let f = nFly - 1; f >= 0; f--) {   // (from the end: a splash adds new ones behind the ones still to come)
+      const i = flying[f], k = i * 3, sheet = pSheet[i], fall = sheet ? g * 0.35 : g, drag = Math.max(0, 1 - (sheet ? 3 : 0.12 + 0.0011 / pSize[i]) * dt);   // small ones are held up by the air
       pVel[k] *= drag; pVel[k + 1] = pVel[k + 1] * drag - fall; pVel[k + 2] *= drag;
       pPos[k] += pVel[k] * dt; pPos[k + 1] += pVel[k + 1] * dt; pPos[k + 2] += pVel[k + 2] * dt;
       pLife[i] -= dt;
@@ -380,7 +432,7 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
         if (t === 0) pOut[i] = 1; else if (t === 2) gone = true;
       }
       if (!gone && !sheet) { const depth = D.hit(_b, _n); if (depth) { land(i, depth); gone = true; } }
-      if (gone) { pLife[i] = 0; pPos[k + 1] = -100; continue; }
+      if (gone) { pLife[i] = 0; pPos[k + 1] = -100; inAir[i] = 0; flying[f] = flying[--nFly]; continue; }
       const o = live * 4, age = sheet ? 1 - pLife[i] / pSpan[i] : 0;
       iPos.array[o] = pPos[k]; iPos.array[o + 1] = pPos[k + 1]; iPos.array[o + 2] = pPos[k + 2]; iPos.array[o + 3] = pSize[i] * low * (sheet ? 0.3 + 0.75 * age ** 0.6 : 1);
       iVel.array[o] = pVel[k]; iVel.array[o + 1] = pVel[k + 1]; iVel.array[o + 2] = pVel[k + 2]; iVel.array[o + 3] = sheet ? sheet + Math.min(0.99, age) : (i * 0.618034) % 1;
@@ -388,7 +440,7 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
     }
     geo.instanceCount = live;
     drops.visible = live > 0;
-    stepMist(dt);
+    stepMist(dt); stepFeet(dt);
     if (live) for (const at of [iPos, iVel]) { at.clearUpdateRanges(); at.addUpdateRange(0, live * 4); at.needsUpdate = true; }
     // pools creep outward
     if ((still = (still + 1) % 3) === 0) for (const [i, o] of pools) {
@@ -398,5 +450,5 @@ varying vec2 vBuv; varying vec3 vBx; varying vec3 vBz; varying vec2 vBsize; flat
       decalR[i] = o.s * 0.8;
     }
   }
-  return { emit, jet, step, addDecal, pour, wall, smear, clear, clearDecals, decalP, decalR, MAXD, pools, root, get live() { return geo.instanceCount; } };
+  return { emit, jet, drip, print, step, addDecal, pour, wall, smear, clear, clearDecals, decalP, decalR, MAXD, pools, root, get live() { return geo.instanceCount; } };
 }

@@ -16,7 +16,7 @@ const STEP = 1 / 90, UP = new THREE.Vector3(0, 1, 0), HEADSHOT = 1.6;
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep;
 
 // A: what arms.js lends: items, removeItem, rayWorld, wallSide (the side of the wall rayWorld met), rayApes, segSeg,
-// shapesOf, clear, bleed, mark, arr
+// shapesOf, clear, bleed, scar, mark, arr
 export function createFlight(G, W, X, sound, A) {
   const { items, removeItem, rayWorld, rayApes, segSeg, shapesOf, clear, arr } = A;
   const _d = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3(), _e = new THREE.Vector3(), _v = new THREE.Vector3(), _rq = new THREE.Quaternion();
@@ -68,6 +68,10 @@ export function createFlight(G, W, X, sound, A) {
     const f = SPEC[it.kind].flies;
     it.fly = false;
     if (SPEC[it.kind].boom) { it.p.addScaledVector(d, Math.max(0, t - 0.08)); it.rest = true; if (mine(it)) boom(it); else it.gone = true; return; }
+    // what it leaves there, seen once it is pulled out (look/marks.js); this runs on every screen
+    const met = _p.copy(it.p).addScaledVector(d, t);
+    if (it.kind === 'disc') { _v.crossVectors(d, UP).normalize().multiplyScalar(0.08); G.marks.slash(_q.copy(met).add(_v), _e.copy(met).sub(_v), side); }
+    else G.marks.bullet(met, d, it.kind === 'bolt' ? 0.007 : 0.012);
     it.p.addScaledVector(d, t + f.wall - f.tip);
     it.rest = true; it.live = false; it.t = 0;
     const at = _p.copy(it.p).addScaledVector(d, f.tip - f.wall);
@@ -98,7 +102,7 @@ export function createFlight(G, W, X, sound, A) {
     }
     const dmg = Math.round(f.hit * (ape.part === 'head' ? HEADSHOT : ape.part === 'body' ? 1 : 0.7));
     if (ape.dummy) { ape.dummy.hit(dmg); W.spray(at, _v.copy(d).negate(), 0xc8a452, 10); }
-    else { A.bleed(at, d, dmg); X.send({ k: 'hit', v: ape.nr, n: dmg, p: ape.part, w: KINDS.indexOf(it.kind), d: arr(d), a: arr(at) }); }
+    else { A.bleed(at, d, dmg, A.scar(ape.nr, it.kind, at, d, null, true)); X.send({ k: 'hit', v: ape.nr, n: dmg, p: ape.part, w: KINDS.indexOf(it.kind), d: arr(d), a: arr(at) }); }
     sound('mark', G.camera.getWorldPosition(_v), 0.7, ape.part === 'head' ? 1.45 : 1, 2);
     if (f.cuts) return false;
     it.fly = it.live = false; it.t = 0;
