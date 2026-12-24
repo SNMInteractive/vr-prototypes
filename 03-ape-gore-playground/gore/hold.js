@@ -94,6 +94,10 @@ float wN( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.
     for (const [name, l] of near) webs(S, name, l, near, wall);
     // the nearest to the opening first
     S.webs.sort((a, b) => !!a.torn - !!b.torn || Math.random() - 0.5).splice(PER_PART);
+    // too many in all: the bodies opened first lose theirs
+    let n = S.webs.length;
+    for (const o of parts.values()) if (o !== S) n += o.webs.length;
+    for (const o of parts.values()) { if (n <= MAX_WEBS) break; if (o !== S) { n -= o.webs.length; o.webs.length = 0; } }
   }
   function webs(S, name, l, near, wall) {
     let made = 0;
@@ -151,7 +155,7 @@ float wN( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.
     S.still = 0;
   }
   const giveOf = (name) => of(HOLD.give, name);
-  function add(p) { const S = make(p); if (S) { parts.set(p, S); while (count() > MAX_WEBS) { const o = [...parts.values()].find((x) => x.webs.length && x !== S); if (!o) break; o.webs.length = 0; } } return S; }
+  function add(p) { const S = make(p); if (S) parts.set(p, S); return S; }
   const count = () => { let n = 0; for (const S of parts.values()) n += S.webs.length; return n; };
 
   // ---------- every frame ----------

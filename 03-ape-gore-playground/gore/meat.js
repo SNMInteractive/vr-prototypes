@@ -193,6 +193,7 @@ const COLOUR = `
   if ( goreLow < 0.5 ) gBlood = max( gBlood, smoothstep( 0.25, 0.85, gUp ) * smoothstep( 0.34, 0.6, 0.75 * vGk.y + 0.5 * ( 1.0 - vGk.z ) + 0.55 * ( 0.62 - gHeight ) + ( gOrgan ? 0.16 : 0.1 ) ) * ( gT > 6.5 ? 0.4 : 0.95 ) );
   gCol = mix( gCol, gCol * vec3( 0.36, 0.05, 0.05 ) + vec3( 0.03, 0.0003, 0.0008 ), gBlood * ( 0.8 + 0.2 * gHeight ) );
   gFilm = mix( gFilm * ( 1.0 + 2.2 * gGloss ), 1.15, gBlood );
+  if ( gT > 6.5 ) { gFilm *= 0.4; gFlat = max( gFlat, 0.7 ); }   // (what a blade laid open is smooth: no glitter in the light)
   gFlat = max( gFlat, gBlood * 0.75 );
   float gOpen = 1.0 - clamp( vGk.y, 0.0, 1.0 );
   gCol *= mix( vec3( 0.13, 0.055, 0.06 ), vec3( 1.0 ), gOpen * gOpen );

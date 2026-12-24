@@ -156,11 +156,19 @@ async function goreChecks(A, B) {
   ok(await until(B, () => window.__proto.bodies.filter((x) => x.ape?.id === 1).length === 2 && !window.__proto.tearing.tears.length), 'then it comes apart on B\'s screen too');
   ok(await until(B, () => window.__proto.guts.spills.length === 2), 'and the intestines pour out of both halves');
   // A takes the heart out and squeezes it on the beat
-  const took = await A.evaluate(() => { const P = window.__proto, p = P.bodies.find((x) => x.ape?.id === 1 && x.pieces.some((q) => q.name === 'torso_L')).pieces.find((q) => q.name === 'torso_L'), h = P.hands[1];
+  const took = await A.evaluate(async () => { const P = window.__proto, p = P.bodies.find((x) => x.ape?.id === 1 && x.pieces.some((q) => q.name === 'torso_L')).pieces.find((q) => q.name === 'torso_L'), h = P.hands[1];
     window.__net.G.scene.attach(h.grip); h.source = { handedness: 'right', gamepad: { buttons: [{ value: 0 }], axes: [0, 0, 0, 0] } }; h.grip.matrixAutoUpdate = true;
+    for (let n = 0, still = 0, was = null; n < 400 && still < 5; n++) { await new Promise((r) => requestAnimationFrame(r)); const at = p.node.getWorldPosition(h.pos.clone()); still = was && at.distanceTo(was) < 0.002 ? still + 1 : 0; was = at; }   // (the half has come to rest)
     const m = p.midFace.organs.find((q) => q.userData.organ === 'heart'); m.updateWorldMatrix(true, false); m.geometry.boundingBox.getCenter(h.grip.position).applyMatrix4(m.matrixWorld); h.grip.updateMatrixWorld(true);
-    P.grab(h); const name = h.held?.organ?.name; h.grip.position.y = 1.2; h.grip.updateMatrixWorld(true); return name; });
-  ok(took === 'heart@torso_L', 'A\'s hand takes the heart out of the half');
+    // (its skins hold it: the hand has to pull it out, a little every frame)
+    h.pos.copy(h.grip.position);
+    P.grab(h); const first = [h.eye?.organ, !!h.held], from = p.node.worldToLocal(h.grip.position.clone()), out = from.clone(), S = [...P.hold.parts.values()].find((x) => x.p === p), webs = S?.webs.filter((w) => w.a === 'heart' || w.b === 'heart') ?? [];
+    let way = 0;
+    while (!h.held && way < 0.3) { way += 0.006; p.node.localToWorld(h.grip.position.copy(from)).addScaledVector(out.copy(p.openCaps[0].n).transformDirection(p.node.matrixWorld), way); h.grip.updateMatrixWorld(true); await new Promise((r) => requestAnimationFrame(r)); }
+    await new Promise((r) => requestAnimationFrame(r));
+    const name = h.held?.organ?.name, snapped = webs.filter((w) => w.torn).length; h.grip.position.y = 1.2; h.grip.updateMatrixWorld(true); return { name, first, way, webs: webs.length, snapped }; });
+  ok(took.name === 'heart@torso_L', `A's hand takes the heart out of the half ${JSON.stringify(took)}`);
+  ok(took.first[0] === 'heart' && !took.first[1] && took.way > 0.08 && took.snapped === took.webs, 'the thin skins hold it first: they stretch, and snap as it comes out');
   ok(await until(B, () => window.__proto.organs.loose.some((o) => o.organ.name === 'heart@torso_L' && o.netHeld)), 'B sees the heart in A\'s hand');
   const life = await A.evaluate(() => new Promise((done) => { const P = window.__proto, H = P.organs.hearts.find((x) => x.b), h = P.hands[1]; H.life = 0.3; let n = 0; const t = setInterval(() => { if (H.ph < 0.12 && H.life > 0) { P.organs.pressed(H, h); if (++n === 3) { clearInterval(t); done([H.life, H.streak]); } } }, 4); }));
   ok(life[0] > 0.6 && life[1] === 3, `three squeezes on the beat keep it alive (${life[0].toFixed(2)})`);
@@ -1186,7 +1194,7 @@ async function feelChecks(browser) {
     out.arm = tear('hand_L', 'torso_L', 0, 0.4);
     out.half = tear('torso_L', 'torso_R', 1, 0.5);
     const open = P.bodies.find((x) => x.ape?.id === 1 && x.pieces.some((q) => q.name === 'torso_L')), m = open.pieces.find((q) => q.name === 'torso_L').midFace.organs.find((q) => q.userData.organ === 'heart');
-    out.heart = heard(() => { m.updateWorldMatrix(true, false); put(h2, m.geometry.boundingBox.getCenter(new V()).applyMatrix4(m.matrixWorld)); P.grab(h2); }); out.held = h2.held?.organ?.kind ?? null;
+    out.heart = heard(() => { m.updateWorldMatrix(true, false); put(h2, m.geometry.boundingBox.getCenter(new V()).applyMatrix4(m.matrixWorld)); P.grab(h2); const o = h2.grip.position.clone(); for (let i = 1; i < 40 && !h2.held; i++) { put(h2, o.clone().add(new V(0, 0.006 * i, 0))); P.organs.step(dt); } }); out.held = h2.held?.organ?.kind ?? null;
     quiet();
     const H = P.organs.hearts.find((x) => x.b); H.life = 1; H.ph = 0.98; const n0 = felt[1].length;
     for (let i = 0; i < 26; i++) { ms += 1000 / 72; P.organs.step(dt); P.feel.step(); } out.beat = bumps(felt[1].slice(n0));
