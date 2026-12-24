@@ -921,6 +921,35 @@ const _turnQ = new THREE.Quaternion();
 const _head = new THREE.Vector3();
 let snapArmed = true;
 
+// The rig jumps to a new place in one frame (a snap turn, a respawn, a teleport). Your hands come along, but that is no
+// movement of your arms: it must not count as a throw, a punch, a cut or a stab, nor sweep through what lies between.
+// What you hold comes along as it is. Whatever remembers where a hand (or its blade) was last frame watches HOOKS.jumps.
+const _jumpM = new THREE.Matrix4(), _jumpP = new THREE.Vector3(), _jumpQ = new THREE.Quaternion(), _jumpS = new THREE.Vector3();
+function jumpRig(move) {
+  rig.updateMatrix();
+  _jumpM.copy(rig.matrix).invert();
+  move();
+  rig.updateMatrix();
+  _jumpM.premultiply(rig.matrix).decompose(_jumpP, _jumpQ, _jumpS);
+  HOOKS.jumps++;
+  for (const h of hands) {
+    h.lastW = null; h.tracked = false;
+    h.vel.applyQuaternion(_jumpQ);
+    for (const v of h.velHist) v.applyQuaternion(_jumpQ);
+  }
+  for (const b of bodies) {
+    if (!b.rag || b.pinned || b.netHeld || !(b.spit ? b.spit.L : hands.includes(b.primary))) continue;
+    for (const L of b.rag.links) {
+      L.x.applyMatrix4(_jumpM); L.q.premultiply(_jumpQ);
+      L.v.applyQuaternion(_jumpQ); L.w.applyQuaternion(_jumpQ);
+    }
+    b.hang?.q.premultiply(_jumpQ);
+    b.lift?.applyQuaternion(_jumpQ);
+    for (const p of b.pieces ?? []) for (const bl of p.blades ?? []) { bl.prevOk = false; bl.duel = null; }   // (stepStabs, gore/duel.js)
+    ragToNodes(b);
+  }
+}
+
 function stepSnapTurn() {
   const hand = hands.find((h) => h.handedness === SNAP_STICK);
   const axes = hand?.source?.gamepad?.axes;
@@ -934,9 +963,10 @@ function stepSnapTurn() {
   // Rotate the rig about the vertical line through the head, so the head stays put.
   rigToWorld(camera.position, _head);
   _turnQ.setFromAxisAngle(UP, THREE.MathUtils.degToRad(x > 0 ? -SNAP_ANGLE : SNAP_ANGLE));
-  rig.quaternion.premultiply(_turnQ);
-  rig.position.sub(_head).applyQuaternion(_turnQ).add(_head);
-  for (const h of hands) h.lastW = null;   // the hands jumped round with you: no sweep through what lies between
+  jumpRig(() => {
+    rig.quaternion.premultiply(_turnQ);
+    rig.position.sub(_head).applyQuaternion(_turnQ).add(_head);
+  });
   pulse(hand, 0.3, 30);
 }
 
@@ -1068,9 +1098,7 @@ const meanMove = (out) => { out.set(0, 0, 0); for (const v of moveHistory) out.a
 
 function respawn() {
   wallRun.stop();
-  for (const h of hands) h.lastW = null;
-  rig.position.copy(spawnPoint);
-  rig.quaternion.setFromAxisAngle(UP, spawnYaw);
+  jumpRig(() => { rig.position.copy(spawnPoint); rig.quaternion.setFromAxisAngle(UP, spawnYaw); });
   velocity.set(0, 0, 0);
   grounded = false;
   moveHistory.length = 0;
@@ -1938,7 +1966,7 @@ function attachHand(b, h) {
 
 // Hooks the baboon game (baboon/game.js) fills in: who may rip things, a grab that catches a player and
 // its release, and whether the baboon is carrying you (then it moves you, see stepLocomotion).
-const HOOKS = { stabbing: null, canRip: () => true, onGrab: null, onRelease: null, carried: false, stun: 0, handGrip: null, torchHand: null, noRespawn: null };   // handGrip(hand): finger curls round a held thing; torchHand(): the hand the torch goes to
+const HOOKS = { stabbing: null, canRip: () => true, onGrab: null, onRelease: null, carried: false, jumps: 0, stun: 0, handGrip: null, torchHand: null, noRespawn: null };   // handGrip(hand): finger curls round a held thing; torchHand(): the hand the torch goes to; jumps: how often the rig has jumped (jumpRig)
 // Arms the baboon tore off you: that hand can't push, grab or be seen (posePlayerArm folds the arm away).
 const LOST_ARMS = { L: false, R: false };
 const sideOf = (h) => ((h.source ? h.handedness === 'left' : h.i === 0) ? 'L' : 'R');
@@ -2030,7 +2058,7 @@ const LAUNCH = { minDepth: 0.03, base: 1, perM: 10, max: 3.5, spin: 3 };
 const _ln = new THREE.Vector3(), _lp = new THREE.Vector3(), _lc = new THREE.Vector3();
 function launchIfBuried(b) {
   let depth = 0;
-  const test = (p) => { const d = pointInCollider(p, _lc); if (d > depth) { depth = d; _ln.copy(_lc); } };
+  const test = (p) => { const d = bodyInCollider(p, _lc); if (d > depth) { depth = d; _ln.copy(_lc); } };
   if (b.rag) { for (const L of b.rag.links) for (const sp of L.samples) test(_lp.copy(sp).applyQuaternion(L.q).add(L.x)); }
   else { b.obj.updateMatrixWorld(); for (const sp of b.samples) test(_lp.copy(sp).applyMatrix4(b.obj.matrixWorld)); }
   if (depth < LAUNCH.minDepth) return 0;
@@ -2136,6 +2164,16 @@ function pointInCollider(p, out) {
   }
   return best;
 }
+// The same for a body. The playground's outer walls also stop it above their top and behind them: a part thrown over one
+// fell out of the world and was gone.
+const EDGE = 11.7;   // m from the middle to the walls' inside
+function bodyInCollider(p, out) {
+  let d = pointInCollider(p, out);
+  if (colliders !== playgroundColliders) return d;
+  if (Math.abs(p.x) - EDGE > d) { d = Math.abs(p.x) - EDGE; out.set(-Math.sign(p.x), 0, 0); }
+  if (Math.abs(p.z) - EDGE > d) { d = Math.abs(p.z) - EDGE; out.set(0, 0, -Math.sign(p.z)); }
+  return d;
+}
 const _cn = new THREE.Vector3(), _cp = new THREE.Vector3();
 const _c = new THREE.Vector3(), _r = new THREE.Vector3(), _t = new THREE.Vector3(), _ax = new THREE.Vector3(), _dqp = new THREE.Quaternion();
 
@@ -2168,7 +2206,7 @@ function stepBody(b, dt) {
     let deepest = 0;
     for (const sp of b.samples) {
       _v.copy(sp).applyMatrix4(b.obj.matrixWorld);
-      const d = pointInCollider(_v, _c);
+      const d = bodyInCollider(_v, _c);
       if (d > deepest) { deepest = d; _cn.copy(_c); _cp.copy(_v); }
     }
     if (!deepest) break;
@@ -3376,7 +3414,7 @@ function stepRagdoll(b, dt) {
       for (const sp of L.samples) {
         _rb.copy(sp).applyQuaternion(L.q);
         _rh.copy(L.x).add(_rb);
-        let depth = pointInCollider(_rh, _cn);
+        let depth = bodyInCollider(_rh, _cn);
         if (!depth) continue;
         touched = true;
         // a part deep in something moves out at once, without the speed that pushing it out in one substep
@@ -5985,10 +6023,12 @@ function setPlayerLook({ visible = true, ghost = false } = {}) {
   for (const m of ghostMats) { m.transparent = ghost; m.opacity = ghost ? 0.3 : 1; m.depthWrite = !ghost; }
 }
 function teleport(pos, yaw) {
-  for (const h of hands) { release(h, true); h.anchor = null; h.lastW = null; }   // (a tool in your hand, like the scanner, comes along)
-  rig.quaternion.setFromAxisAngle(UP, yaw);
-  _tp.copy(camera.position).multiplyScalar(playerBody.scale.x).applyQuaternion(rig.quaternion);
-  rig.position.set(pos.x - _tp.x, pos.y, pos.z - _tp.z);
+  for (const h of hands) { release(h, true); h.anchor = null; }   // (a tool in your hand, like the scanner, comes along)
+  jumpRig(() => {
+    rig.quaternion.setFromAxisAngle(UP, yaw);
+    _tp.copy(camera.position).multiplyScalar(playerBody.scale.x).applyQuaternion(rig.quaternion);
+    rig.position.set(pos.x - _tp.x, pos.y, pos.z - _tp.z);
+  });
   velocity.set(0, 0, 0);
   grounded = false;
   moveHistory.length = 0;
@@ -6015,7 +6055,7 @@ const G = {
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } }, COSMETICS, dressApe,
 };
 const duel = createDuel(G, { STAB, bladeWorld, bloody: wounds.bloody, skinAt, stabWound, wounds, send: sendGore });   // stabbing other players (gore/duel.js)
-const punching = createPunch({ hands, camera, flesh, wounds, dying, spatter, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, wetFist, send: sendGore, place: () => mapGame()?.punch ?? null,
+const punching = createPunch({ hands, camera, flesh, wounds, dying, spatter, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, wetFist, send: sendGore, place: () => mapGame()?.punch ?? null, jumps: () => HOOKS.jumps,
   busy: (h) => !!(h.held || h.eye || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)
 let baboonGame = null, baboonLoading = null, armory = null, armoryLoading = null, arenaGame = null, arenaLoading = null, rouletteGame = null, rouletteLoading = null, mapBusy = false;
 function loadBaboon() {
