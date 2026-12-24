@@ -470,10 +470,11 @@ export function createHunt(G, kit, X) {
   const gripHeld = () => G.hands.some((h) => h.source && h.squeeze && !G.LOST_ARMS[handSide(h)]);
   const _mA = new THREE.Vector3(), _mB = new THREE.Vector3(), _mH = new THREE.Vector3(), _mPrev = new THREE.Vector3(), _mVel = new THREE.Vector3();
   const _seg = new THREE.Line3();
-  let mouthHead = null, mouthPrevOk = false;   // a head you bit off: { b, t }
+  let mouthHead = null, mouthPrevOk = false, mouthJumps = 0;   // a head you bit off: { b, t }
   function myBite() { for (const [nr, H] of holds) if (H.by === myNr() && H.parts.M) return nr; return 0; }
   function stepBite(dt) {
     mouthOf(myNr(), _mB);
+    if (mouthJumps !== G.HOOKS.jumps) { mouthJumps = G.HOOKS.jumps; mouthPrevOk = false; }   // (a snap turn or a new spot: your head didn't swing)
     if (mouthPrevOk && dt > 0) _mVel.subVectors(_mB, _mPrev).divideScalar(dt); else _mVel.set(0, 0, 0);
     _mPrev.copy(_mB); mouthPrevOk = true;
     const grip = gripHeld();
@@ -675,11 +676,20 @@ export function createHunt(G, kit, X) {
       const h = myHand(d.side);
       if (h) { G.release(h); h.anchor = null; }
       for (const o of G.hands) G.pulse(o, 1, 250);
-      X.hurt();
+      X.hurt(d.cut);
       if (!holds.has(d.v)) dropMe(null);
       const both = G.LOST_ARMS.L && G.LOST_ARMS.R;
-      say(both ? 'BOTH YOUR ARMS ARE GONE' : 'YOUR ARM GOT TORN OFF', both ? 'YOU CAN\'T MOVE' : 'YOU CAN STILL MOVE WITH ONE HAND', 3.5);
+      say(both ? 'BOTH YOUR ARMS ARE GONE' : d.cut ? 'YOUR ARM GOT CUT OFF' : 'YOUR ARM GOT TORN OFF', both ? 'YOU CAN\'T MOVE' : 'YOU CAN STILL MOVE WITH ONE HAND', 3.5);
     } else say(`${label(d.v)} LOST AN ARM`, '', 2, '#ff8060');
+  }
+  // a blade took your arm off (weapons/arms.js: the bloodglass sword): yours to say, everyone sees it fall
+  function loseArm(S) {
+    const nr = myNr(), h = myHand(S);
+    if (iAmBaboon || !h || lost.get(nr)?.[S]) return;
+    G.camera.getWorldPosition(_rh);
+    const d = { k: 'limb', cut: 1, v: nr, side: S, hs: '', id: nextId(), x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(headYaw(G.camera.getWorldQuaternion(_rq))), at: [r2(h.pos.x), r2(h.pos.y), r2(h.pos.z)] };
+    G.NET.sendGame?.(d);
+    applyLimb(d);
   }
   function applyKill(d, from) {
     holds.delete(d.v);
@@ -758,7 +768,7 @@ export function createHunt(G, kit, X) {
   function hideRemotes() { for (const m of remoteMonsters.values()) m.dispose(); remoteMonsters.clear(); }
   return {
     makeMonster, prepare, drip, become: becomeBaboon, stepMine, stepRemotes, hideRemotes, stepStumps, onGrab, onRelease, onMessage, carryMe, placeHeld, dropAll, dropMe, noLonger,
-    clearLost, makeCorpse, slay, pickPart, stepPull, stepBite, mouthOf, holds, lost, stumps, remoteMonsters, handSide, segDist, headYaw, GRAB,
+    clearLost, loseArm, makeCorpse, slay, pickPart, stepPull, stepBite, mouthOf, holds, lost, stumps, remoteMonsters, handSide, segDist, headYaw, GRAB,
     get on() { return iAmBaboon; }, get monster() { return myMonster; }, get mouthHead() { return mouthHead; },
   };
 }
