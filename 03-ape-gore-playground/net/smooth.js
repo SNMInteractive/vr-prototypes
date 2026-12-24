@@ -13,6 +13,7 @@
 
 export const EXTRAP = 0.12;          // s: how long a player keeps moving the way they were going with no news
 const MIN_DELAY = 0.035, MAX_DELAY = 0.45;
+const STALE = 0.5, STALE_FOR = 1.5;  // s late, for this long: the sender's clock stood still (their headset slept), start over
 const CREEP = 0.004;                 // s per s: the clock offset may rise this fast (route got slower, clock drift)
 
 export class Timeline {
@@ -23,6 +24,7 @@ export class Timeline {
     this.delay = 0.12;   // current playback delay behind the fastest-packet timeline (s)
     this.lastSender = null;
     this.lastLocal = 0;
+    this.behind = null;  // while every packet is more than STALE late: { since, off: the least late of them }
   }
   // a packet sent at sender time ts (s) arrived at local time now (s)
   observe(ts, now) {
@@ -32,6 +34,14 @@ export class Timeline {
       this.off = Math.min(o, this.off + CREEP * Math.max(0, now - this.lastLocal));
       const late = o - this.off;
       this.jit = Math.max(late, this.jit - 0.03 * (now - this.lastLocal));   // forgets an old spike in a few seconds
+      // A sender whose clock stopped for a while (performance.now() stands still while a headset sleeps) is late by
+      // that much from then on, not for a moment: at CREEP it would take minutes to catch up, jittering all the way
+      if (late < STALE) this.behind = null;
+      else {
+        this.behind ??= { since: now, off: o };
+        this.behind.off = Math.min(this.behind.off, o);
+        if (now - this.behind.since > STALE_FOR) { this.off = this.behind.off; this.jit = o - this.off; this.behind = null; }
+      }
     }
     if (this.lastSender !== null) {
       const g = ts - this.lastSender;

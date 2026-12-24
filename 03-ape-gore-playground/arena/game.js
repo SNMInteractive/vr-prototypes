@@ -170,6 +170,7 @@ export async function createArenaGame(G) {
     const tear = kind === 'bone' ? 'stab' : SPEC[kind]?.burns ? 'burnt' : part === 'head' || part === 'L' || part === 'R' ? part : 'body', id = 500000 + myNr() * 1000 + (corpseN++ % 1000), p = arr(head);
     const lostArm = hunt.lost.get(myNr())?.[tear];
     hunt.makeCorpse(id, head, yaw, G.myColor, lostArm ? 'body' : tear, myNr(), st, kind ?? 'bled');
+    G.NET.ownApe?.(id);
     pruneCorpses();
     send({ k: 'died', by, w: KINDS.indexOf(kind ?? ''), p: lostArm ? 'body' : tear, id, a: p, y: yaw, ...(st ? { st: { a: st.a, d: st.d, p: st.p, s: st.s, w: st.w } } : {}) });
     if (isMaster()) score(by, myNr());

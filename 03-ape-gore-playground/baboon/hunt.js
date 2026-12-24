@@ -459,6 +459,7 @@ export function createHunt(G, kit, X) {
     holds.delete(nr);
     hL.holdingApe = hR.holdingApe = null;
     const { part, pA, partB, pB } = makeCorpse(id, _rh, yaw, coatOf(nr), kind === 'body' ? 'cloth' : kind, nr);
+    G.NET.ownApe?.(id);
     // each hand keeps the half nearest it
     if (part && partB && part !== partB) {
       const swap = hL.pos.distanceTo(pA.node.getWorldPosition(_v)) + hR.pos.distanceTo(pB.node.getWorldPosition(_v2)) > hL.pos.distanceTo(pB.node.getWorldPosition(_v)) + hR.pos.distanceTo(pA.node.getWorldPosition(_v2));
@@ -597,6 +598,7 @@ export function createHunt(G, kit, X) {
     holds.delete(nr);
     for (const o of G.hands) if (o.holdingApe?.nr === nr) o.holdingApe = null;
     const { part, pA, partB, pB } = makeCorpse(id, _rh, yaw, coatOf(nr), 'head', nr);
+    G.NET.ownApe?.(id);
     if (partB && partB !== part) {   // the hand keeps the body: the part of it nearest the hand
       const near = partB.pieces.reduce((a, q) => (q.node.getWorldPosition(_v).distanceToSquared(h.pos) < a[1] ? [q, _v.distanceToSquared(h.pos)] : a), [pB, Infinity])[0];
       h.piece = near; G.attachHand(partB, h);
@@ -619,6 +621,7 @@ export function createHunt(G, kit, X) {
     holds.delete(nr);
     for (const o of G.hands) if (o.holdingApe?.nr === nr) o.holdingApe = null;
     makeCorpse(id, _rh, yaw, coatOf(nr), tear, nr);
+    G.NET.ownApe?.(id);
     clearLost(nr);
     G.NET.sendGame?.({ k: 'kill', v: nr, id, tear, how, x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw) });
     X.onKilled(nr, myNr());
