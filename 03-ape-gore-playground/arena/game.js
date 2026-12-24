@@ -99,7 +99,7 @@ export async function createArenaGame(G) {
   const fire = createFire(G, { mapFires: () => (area === lobby ? NO_FIRES : area.fires ?? NO_FIRES), root, W, SND, sound, colliders: () => area.colliders, players, flesh: G.flesh, dummies: () => (area === lobby ? lobby.dummies : []),
     untouchable, canBurn: () => fighting() && !me.dead && !(me.safeT > 0), hurt: (dmg, by) => burn(dmg, by) });
   const arms = createArms(G, W, sound, {
-    root, colliders: () => area.colliders, pads: () => area.pads, place: () => areas.indexOf(area), padWait: T.pad, lie: T.lie,
+    root, SND, colliders: () => area.colliders, pads: () => area.pads, place: () => areas.indexOf(area), padWait: T.pad, lie: T.lie,
     open: () => game.ph !== 'end', live: () => game.ph !== 'end', myNr, players, foes, label, say, send,
     big: (nr) => nr === game.bg, lost: (nr, S) => !!hunt.lost.get(nr)?.[S], safe: untouchable, dummies: () => (area === lobby ? lobby.dummies : []),
     flesh: G.flesh, fire, takeHit: weaponHit, use: (H) => { if (H.kind !== 'fruit') return false; stepFruitInHand(H); return true; },
