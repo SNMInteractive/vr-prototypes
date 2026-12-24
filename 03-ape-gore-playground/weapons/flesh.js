@@ -262,6 +262,12 @@ export function createFlesh(D) {
   function hole(T, tp, at, n, way, wide, out) {
     draw(T, note(out ? 1 : 0, tp, at, n, way, 0, wide), _v2.copy(way).transformDirection(tp.node.matrixWorld).clone(), 0.15);
   }
+  // ... and a gash they had; u: which way it runs, in the part's frame
+  function gash(T, tp, at, n, u, len, wide, k) {
+    bleeds(T, tp, addGash(T, tp, at, n, u, len, wide, k, Math.abs(Math.sin(at.x * 971 + at.y * 613))), n, 0.25, 0.6);
+  }
+  // does finish() cut the body there anew, or the last stab go in again (gore/duel.js woundIt)?
+  const remakes = (kind) => kind === 'bone' || (!GUN[kind] && !!((SPEC[kind]?.melee && !SPEC[kind].club) || SPEC[kind]?.flies?.cuts));
   function wound(T, list, axis, k) {   // you did it: here, and for the others
     for (const e of list) draw(T, e, axis, k);
     D.tell({ k: 'h', d: T.ape.id, l: list, a: mm(axis), v: Math.round(k * 100) });
@@ -809,5 +815,5 @@ export function createFlesh(D) {
     if (jobs.length) jobs.shift()();                       // (an explosion's work, spread over a few frames)
     burning = Math.max(0, burning - dt);
   }
-  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
+  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, gash, remakes, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
 }

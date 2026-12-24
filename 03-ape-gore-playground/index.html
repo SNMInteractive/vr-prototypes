@@ -56,7 +56,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
 import { createWallet } from './wallet.js';
 import { buildLobby, uvWorld } from './lobby/lobby.js';
-import { createSurface, watchFrameRate } from './look/surface.js';
+import { createSurface, watchFrameRate, FX } from './look/surface.js';
 import { TEX } from './look/textures.js';
 import { createAir, createBeams } from './look/fx.js';
 import { createBatches, HIDDEN } from './gore/batch.js';
@@ -64,6 +64,7 @@ import { meat, paint, loadMeat, loadOrgans, reduceGore, MEAT, CUT, slices } from
 import { faceShapes, stabHole, round } from './gore/face.js';
 import { createGibs } from './gore/gibs.js';
 import { createBlood } from './gore/blood.js';
+import { LIMITS, createLoose, createBoxFinder } from './gore/limits.js';
 import { createSkins } from './gore/skins.js';
 import { createSpatter, CLEAN, SPAN } from './gore/spatter.js';
 import { createDying } from './gore/dying.js';
@@ -2036,7 +2037,7 @@ function release(h, teleporting = false) {
     const L = b.heldLink;
     b.heldLink = null;
     if (L) { L.v.copy(h.vel).multiplyScalar(THROW_MULT); L.w.copy(h.ang); }
-    b.sleeping = false;
+    b.sleeping = false; b.thrownAt = stabs.time;
     launchIfBuried(b);
     return;
   }
@@ -2135,27 +2136,11 @@ function rip(b, hA, hB) {
 }
 
 // ---------- Physics ----------
-// The boxes over and under a spot, in the list's order: a torn body asks this for each of its points, several times a
-// frame, and a wide map has over a thousand boxes. Kept as a grid of 2 m squares, made again when the list changes.
-const NO_BOXES = [], BOX_CELL = 2;
-let boxGrid = null, boxGridOf = null, boxGridN = 0;
-function collidersAt(x, z) {
-  if (boxGridOf !== colliders || boxGridN !== colliders.length) {
-    boxGrid = new Map(); boxGridOf = colliders; boxGridN = colliders.length;
-    for (const c of colliders) {
-      for (let k = Math.floor(c.min.z / BOX_CELL); k <= Math.floor(c.max.z / BOX_CELL); k++) for (let i = Math.floor(c.min.x / BOX_CELL); i <= Math.floor(c.max.x / BOX_CELL); i++) {
-        const q = k * 4096 + i, l = boxGrid.get(q);
-        if (l) l.push(c); else boxGrid.set(q, [c]);
-      }
-    }
-  }
-  return boxGrid.get(Math.floor(z / BOX_CELL) * 4096 + Math.floor(x / BOX_CELL)) ?? NO_BOXES;
-}
 // If point p is inside a collider, return the shallowest way out of the deepest box it is in.
-const _pn = new THREE.Vector3();
+const _pn = new THREE.Vector3(), boxes = createBoxFinder();
 function pointInCollider(p, out) {
   let best = 0;
-  for (const c of collidersAt(p.x, p.z)) {
+  for (const c of boxes.near(colliders, p.x, p.z)) {
     if (isGround(c)) {   // the ground pushes straight up, however deep (even from under it)
       if (!overGround(c, p) || p.y >= c.max.y) continue;
       const d = c.max.y - p.y;
@@ -3006,7 +2991,7 @@ function spawnApe(x, y, z, id = 0, opts = {}) {
 // how much of its bounding box each part fills (mass): the big round cartoon head much less than the rest,
 // so a body held up by one hand hangs head up, below the shoulder
 const RAG_FILL = { head: 0.3, skull: 0.3 };
-const RAG = { sub: 8, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, maxPop: 2, maxTurn: 6, maxSpin: 22, maxSpeed: 9, maxShove: 1.5, recoil: [1, 7], hang: [16, 9], holdK: 4000, holdDamp: 12, density: 450 };
+const RAG = { sub: 8, thrift: 3 /* (beyond the limit of gore/limits.js) */, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, maxPop: 2, maxTurn: 6, maxSpin: 22, maxSpeed: 9, maxShove: 1.5, recoil: [1, 7], hang: [16, 9], holdK: 4000, holdDamp: 12, density: 450 };
 // What stops a dummy from jumping when it is ripped (Shady, Dec 23: "when you try to rip them they some times can
 // glitch"): a stretched joint goes back at recoil[0] m/s + recoil[1] m/s per m of gap (it closed in one frame, so the
 // arms shot across at 100+ m/s when something tore); a joint bent past its limit turns back at maxTurn rad/s; an arm
@@ -3362,7 +3347,7 @@ function stepRagdoll(b, dt) {
   }
   const sec = spit && b.primary ? b.primary : b.secondary, soft = sec && sec.ragLink && sec.ragLink !== held && R.links.includes(sec.ragLink) ? sec : null;
   if (b.spasm > 0) wounds.shudder(b, dt);
-  const N = RAG.sub, h = dt / N, g = P.gravity;
+  const N = b.thrift ? RAG.thrift : RAG.sub, h = dt / N, g = P.gravity;
   let impact = 0, touched = false;
   for (let s = 0; s < N; s++) {
     for (const L of R.links) {
@@ -3513,7 +3498,8 @@ function stepRagdoll(b, dt) {
   // one that only creeps and trembles (wedged on a step, a limb folded under it) is brought to rest
   R.slow = lies && R.links.every((L) => L.v.lengthSq() < 0.06 && L.w.lengthSq() < 4) ? R.slow + dt : 0;
   R.settle = R.slow > 1.2 ? Math.max(0.7, 1 - (R.slow - 1.2) * 0.08) : 1;
-  if (R.still > 0.5 || R.slow > 3.5) { for (const L of R.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); } b.sleeping = true; R.still = R.slow = 0; }
+  if (b.thrift && lies) R.settle = Math.min(R.settle, 0.93);   // (one too many: it comes to rest where it lies)
+  if (R.still > (b.thrift ? 0.15 : 0.5) || R.slow > (b.thrift ? 1 : 3.5)) { for (const L of R.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); } b.sleeping = true; R.still = R.slow = 0; }
   ragToNodes(b);
   if (R.root.x.y < -10) removeBody(b);
 }
@@ -4058,6 +4044,7 @@ const STAB = {
   cool: 0.25,    // s before that part can stab again
 };
 const stabs = [];   // bones stuck in a body while a hand here holds them
+stabs.rest = 0;     // s, when a part nobody threw may look for something to go into again
 stabs.time = 0;     // s, counted by stepStabs (cooldowns)
 const stabRaycaster = new THREE.Raycaster();
 stabRaycaster.layers.enable(HIDDEN);
@@ -4077,12 +4064,14 @@ function stabRay(W, a, b) {
   stabRaycaster.near = 0;
   stabRaycaster.far = len + 0.004;
   let best = null;
+  stabRay.looked = false;
   for (const T of bodies) {
     if (T === W || !T.pieces || T.netHeld || T.obj.position.distanceToSquared(b) > 2.5) continue;
     for (const tp of T.pieces) {
       _stabP.copy(b);
       tp.node.worldToLocal(_stabP);
       if (tp.kit.box.distanceToPoint(_stabP) > 0.02) continue;   // the tip has to be at least near the part
+      stabRay.looked = true;
       for (const h of stabRaycaster.intersectObject(tp.node, true)) {
         if (h.object.userData.noStab || !h.face) continue;
         _stabN.copy(h.face.normal).transformDirection(h.object.matrixWorld);
@@ -4247,6 +4236,12 @@ function stepStabs(dt) {
   // new stabs: a bone moving fast, point first, into a body
   for (const W of bodies) {
     if (!W.pieces || !W.rag) continue;
+    if (!W.primary && (W.sleeping || W.pinned)) {   // it isn't going anywhere
+      if (!W.bladesOff) { W.bladesOff = true; for (const p of W.pieces) if (p.blades) for (const bl of p.blades) bl.prevOk = false; }
+      continue;
+    }
+    W.bladesOff = false;
+    const sure = W.primary || stabs.time - (W.thrownAt ?? -9) < 3;   // in a hand or thrown: it looks every frame; the others take turns (a look is slow)
     const free = !W.primary && !W.netHeld && !W.pinned && !W.sleeping && !W.lodge;
     const can = (W.primary || free) && !stabs.some((S) => S.W === W) && !W.lodge && stabs.time >= (W.stabCool ?? 0);
     for (const p of W.pieces) {
@@ -4255,12 +4250,15 @@ function stepStabs(dt) {
         bladeWorld(p, bl, _stabT, _stabA);
         if (can && bl.prevOk) {
           _stabD.subVectors(_stabT, bl.prev);
-          const speed = _stabD.length() / dt;
-          if (speed > STAB.speed && speed < 25 && _stabD.dot(_stabA) > STAB.cone * _stabD.length()) {
+          const speed = _stabD.length() / (dt + (bl.gap ?? 0));
+          if (speed > STAB.speed && speed < 25 && _stabD.dot(_stabA) > STAB.cone * _stabD.length() && (sure || stabs.time >= stabs.rest || (bl.gap ?? 0) > 0.1)) {
             const hit = stabRay(W, _stabP.copy(bl.prev).addScaledVector(_stabA, -0.01), _stabT);
+            if (!sure && !hit && stabRay.looked) stabs.rest = stabs.time + LIMITS.rest;
             if (hit) { startStab(W, p, bl, hit, speed, _stabA.clone()); bladeWorld(p, bl, _stabT, _stabA); }
           }
         }
+        if (can && bl.prevOk && !sure && stabs.time < stabs.rest && (bl.gap ?? 0) < 0.1) { bl.gap = (bl.gap ?? 0) + dt; continue; }   // not its turn: next time it looks along all of the way it went since
+        bl.gap = 0;
         bl.prev.copy(_stabT);
         bl.prevOk = true;
       }
@@ -4413,8 +4411,9 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB?.kind === 'torso' && pA.kind === 'torso' && tearing.auto(b, 0.34)) return;   // (it tears by itself)
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return blood.live; } };
 window.__proto.marks = marks;
+Object.assign(window.__proto, { boxes, LIMITS });
 window.__proto.prints = prints;
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
@@ -6170,9 +6169,12 @@ function frameError(e, what) {
 }
 function run(steps, dt) { for (const step of steps) { try { step(dt); } catch (e) { frameError(e, step.name); } } }
 
+const loose = createLoose({ bodies, eye: (v) => camera.getWorldPosition(v), slow: () => !FX.value });   // how many torn parts are worked out in full (gore/limits.js)
+window.__proto.loose = loose;
 const lodged = [];   // parts stuck in another body (stepStabs: lodge) move after everything else has, so they don't lag
 const STEPS = [
   function you(dt) { if (renderer.xr.isPresenting) stepYou(dt); else stepPreview(dt); },
+  function limitsStep(dt) { boxes.step(dt); loose.step(); },
   function bodiesStep(dt) {
     lodged.length = 0;
     for (const b of bodies.slice()) {
