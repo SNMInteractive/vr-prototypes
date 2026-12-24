@@ -752,7 +752,6 @@ async function punchApes(browser, iwer, until) {
     await A.evaluate(async (nr) => { const s = X.w.shapesOf(nr).find((x) => x.part === 'head'); if (!s) return; const t = s.a.clone(), e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = t.clone().sub(e).setY(0).normalize(); await X.fist(t.clone().addScaledVector(d, -0.5).toArray(), t.toArray(), 90); }, nB);
     await sleep(250);
     hp.push(await B.evaluate(() => Math.round(window.__proto.duel.me.hp)));
-    gashes = Math.max(gashes, await A.evaluate((n) => (window.__proto.holes.worn.get(n)?.length ?? window.__proto.holes.worn.get(n)?.list?.length ?? 0), nB));
     await B.evaluate(() => { if (!window.__proto.duel.me.dead) return X.head(0.35, 0, 3.6, [-1, 0]); });
   }
   const body = await Promise.all([A, B].map((p) => until(p, () => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8), null, 4000)));
