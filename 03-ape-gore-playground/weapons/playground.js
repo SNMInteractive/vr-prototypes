@@ -88,7 +88,7 @@ export function createArmory(G) {
   const fire = createFire(G, { root, W, SND, sound, colliders: () => G.colliders, players, flesh: G.flesh, dummies: () => [], untouchable,
     canBurn: () => active() && !me.dead && !(me.safe > 0), hurt: (n, by) => duel.takeHit({ n, p: 'body', s: 0, w: 'molotov', a: arr(G.camera.getWorldPosition(_v)), d: [0, 0, 0] }, by) });
   const arms = createArms(G, W, sound, {
-    root, colliders: () => G.colliders, pads: () => pads, place: () => 0, padWait: PAD, lie: LIE, open: () => !me.dead, live: () => !me.dead,
+    root, SND, colliders: () => G.colliders, pads: () => pads, place: () => 0, padWait: PAD, lie: LIE, open: () => !me.dead, live: () => !me.dead,
     myNr, players, foes: () => players().filter((nr) => nr !== myNr()), label, big: (nr) => isBone(nr), lost: (nr, S) => !!hunt?.lost.get(nr)?.[S], safe: untouchable, dummies: () => [],
     flesh: G.flesh, fire, say: duel.say, send, use: (H) => { if (H.kind !== 'fruit') return false; stepFruit(H); return true; },
     loseArm: (S) => { if (!me.dead && !(me.safe > 0)) hunt?.loseArm(S); },

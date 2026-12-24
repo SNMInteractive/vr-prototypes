@@ -160,6 +160,11 @@ export function buildArenaLobby(parent, maps) {
   const rackSign = place(sign([{ text: 'TRY THEM OUT', size: 62, color: '#ffd77a' }, { text: 'GRIP: HOLD   TRIGGER: SHOOT', size: 34 }], 2.7, 0.6), R.x1 - 0.03, 2.1, 3.95, FACE.west);
   const pads = [['sword', 2.3], ['katana', 2.9], ['axe', 3.5], ['dagger', 4.05], ['pistol', 4.55], ['shotgun', 5.1], ['molotov', 5.62], ['bloodglass', 1.7]].map(([kind, z]) => ({ kind, pos: new THREE.Vector3(R.x1 - 0.3, 0.56, z), wait: 4, still: true }));
 
+  // the Jawsaw on a shelf of its own beside them
+  box2(R.x1 - 0.42, 0, 0.55, R.x1 - 0.06, 0.34, 1.75, M.wood);
+  shade(R.x1 - 0.24, 1.15, 0.4, 1.2);
+  pads.push({ kind: 'jawsaw', pos: new THREE.Vector3(R.x1 - 0.24, 0.42, 1.52), wait: 4, still: true });
+
   // and a second one across the hall, on the west wall, for the later ones (weapons/racks.js; Shady, Dec 23)
   const more = { ...RACKS[1], x: R.x0 + 0.02, z: -0.44 };
   rackBoxes(more, (x0, y0, z0, x1, y1, z1, iron, solid) => box2(x0, y0, z0, x1, y1, z1, iron ? M.iron : M.wood, solid));
