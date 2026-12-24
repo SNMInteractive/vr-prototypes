@@ -21,7 +21,8 @@
 // BLOOD_ONLY=1: hearts that slow down as they die, bruises, bloody hand prints (IWER too).
 // FEEL_ONLY=1: only the gore's sounds (all made, no hiss) and what the hands feel while tearing, plucking and squeezing.
 // MAIN_ONLY=1: without the rips, weapons, monsters and Arena at the end (they have their own switches: run them side by side).
-// MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
+// MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons and the watch.
+// WATCH_ONLY=1: only the watch's buttons (IWER too).
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
 // ROULETTE_ONLY=1: only the Russian roulette den (IWER too).
 // LIMITS_ONLY=1: only how much gore may move at once (gore/limits.js): slots used again, torn parts coming to rest.
@@ -1308,6 +1309,64 @@ async function rouletteChecks(browser) {
   leave(O); await O.close();
 }
 
+// ---------- the watch on your right wrist, with the left index finger: it grows, every button, sloppy pokes ----------
+async function watchChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
+  const A = await openClient(browser, 'A', '?map=lobby', fs.readFileSync(process.env.IWER_JS, 'utf8'));
+  await enterVR(A);
+  const r = await A.evaluate(async () => {
+    const P = window.__proto, G = window.__net.G, V = X.V, O = G.lobby.spawn, out = {}, tip = V([0, 0, 0]);
+    await X.head(O.x, 0, O.z, [0, -1]);
+    const eye = G.camera.getWorldPosition(V([0, 0, 0]));   // (you are an ape: low)
+    const face = P.watch.children[1], left = G.hands.find((q) => q.handedness === 'left'), rest = () => X.hand('left', [eye.x - 0.3, eye.y - 0.2, eye.z - 0.1], [0.6, -0.5, -0.6]);
+    // the right arm across your chest, the back of the hand turned up to your eyes
+    const right = G.hands.find((q) => q.handedness === 'right'), at = [eye.x - 0.1, eye.y - 0.26, eye.z - 0.34], Q = G.camera.quaternion.constructor, M = G.camera.matrixWorld.constructor;
+    await X.hand('right', at, [-1, 0, 0]);
+    const body = P.playerBody.getWorldQuaternion(new Q()), turn = window.__xr.controllers.right.quaternion, grip = right.grip.getWorldQuaternion(new Q());
+    const want = new Q().setFromRotationMatrix(new M().makeBasis(V([0, 0.8, 0.6]), V([1, 0, 0]), V([0, 0.6, -0.8])));
+    const q = body.clone().invert().multiply(want).multiply(grip.invert()).multiply(body).multiply(new Q(turn.x, turn.y, turn.z, turn.w));
+    turn.set(q.x, q.y, q.z, q.w); await X.frames(2); await X.hand('right', at);
+    // the fingertip to x, y on the face, z m in front of it
+    const to = async (x, y, z) => {
+      for (let i = 0; i < 3; i++) {
+        face.updateWorldMatrix(true, false); const t = face.localToWorld(V([x, y, z]));
+        G.indexTip(left, tip); const g = left.grip.getWorldPosition(V([0, 0, 0]));
+        await X.hand('left', [g.x + t.x - tip.x, g.y + t.y - tip.y, g.z + t.z - tip.z]);
+      }
+    };
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms)), now = () => JSON.stringify(G.settings), m = 0.07 / 256;
+    // one poke: dx, dy: how far off the button's middle (in halves of the button); true: this button and no other
+    const poke = async (b, dx, dy, deep) => {
+      const x = b.at.x + dx * b.w * m / 2, y = b.at.y + dy * b.h * m / 2, was = { ...G.settings };
+      await to(x, y, 0.07); await wait(150); await X.frames(2); await to(x, y, 0.05);
+      const early = now() !== JSON.stringify(was);
+      await to(x, y, deep); const did = Object.keys(was).filter((k) => was[k] !== G.settings[k]);
+      await to(x, y, 0.05);
+      const good = !early && did.length === 1 && did[0] === b.key;
+      if (!good) (out.bad ??= []).push(`${b.key} ${dx} ${dy}: ${early ? 'too early' : did.join('+') || 'nothing'}`);
+      return good;
+    };
+    const mid = () => { G.settings.volume = 0.5; G.settings.brightness = 1; G.settings.height = 0.7; document.getElementById('goreLow').dispatchEvent(new Event('change')); };   // (that applies them: a height still to come would move you in the middle of a poke)
+    await rest(); await wait(200); out.small = face.scale.x;
+    out.middle = []; out.sloppy = [];
+    for (const b of P.watchButtons) { mid(); out.middle.push(await poke(b, 0, 0, 0.004)); }
+    out.big = face.scale.x; out.wide = Math.round(P.watchButtons[0].w * m * face.scale.x * 1000);
+    for (const b of P.watchButtons) for (const [dx, dy, deep] of [[-0.8, 0.8, 0.006], [0.8, -0.8, -0.03]]) { mid(); out.sloppy.push(await poke(b, dx, dy, deep)); }
+    // a finger that slides from one button onto the next presses only the first
+    const [a, , c] = P.watchButtons; mid(); await to(a.at.x, a.at.y, 0.05); await to(a.at.x, a.at.y, 0);
+    const light = G.settings.brightness; await to(c.at.x, c.at.y, 0); out.slide = G.settings.brightness === light;
+    await to(c.at.x, c.at.y, 0.05);
+    await rest(); await wait(300); await X.frames(3); out.after = face.scale.x;
+    return out;
+  });
+  console.log('  watch', JSON.stringify(r));
+  ok(r.small === 1 && r.big > 1.5 && r.after === 1 && r.wide >= 25, `the watch grows for a finger and shrinks again (its buttons are ${r.wide} mm wide)`);
+  ok(r.middle.every(Boolean), `every button of the watch works with the other hand's fingertip (${r.middle.filter(Boolean).length} of ${r.middle.length})`);
+  ok(r.sloppy.every(Boolean), `and when you hit its corner, or push too deep (${r.sloppy.filter(Boolean).length} of ${r.sloppy.length})`);
+  ok(r.slide, 'a finger sliding over the watch presses one button, not all');
+  leave(A); await A.close();
+}
+
 // ---------- the lobby in a pretend headset: every button and paint tin with the tip of the finger you see ----------
 async function lobbyChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
@@ -1347,23 +1406,9 @@ async function lobbyChecks(browser) {
       await go(grave); W.earn(200); await go(grave); await go(bone);
       out.alive = L.beasts.stands.filter((s) => s.live?.root.visible).length;
     }
-    // the watch on your right wrist, with the left index finger; then the flashlight on A, and a snap turn
+    // the flashlight on A, and a snap turn
     const O = L.spawn;
     await X.head(O.x, 0, O.z, [0, -1]);
-    await X.hand('right', [O.x + 0.1, 0.75, O.z - 0.4], [-0.9, 0.1, -0.4]);
-    const face = P.watch.children[1], tip = V([0, 0, 0]), left = G.hands.find((q) => q.handedness === 'left');
-    await X.hand('left', [O.x - 0.2, 0.85, O.z - 0.35], [0.8, -0.3, -0.5]);
-    out.watch = [];
-    for (const b of P.watchButtons) {
-      const before = JSON.stringify(G.settings);
-      for (const z of [0.06, 0.004]) for (let i = 0; i < 2; i++) {
-        face.updateWorldMatrix(true, false); const t = face.localToWorld(V([b.at.x, b.at.y, z]));
-        G.indexTip(left, tip); const g = left.grip.getWorldPosition(V([0, 0, 0]));
-        await X.hand('left', [g.x + t.x - tip.x, g.y + t.y - tip.y, g.z + t.z - tip.z]);
-      }
-      out.watch.push(JSON.stringify(G.settings) !== before);
-      await X.hand('left', [O.x - 0.2, 0.85, O.z - 0.35]);
-    }
     await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0); out.torch = [G.flashlight.on];
     await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0); out.torch.push(G.flashlight.on);
     const yaw = () => G.rig.rotation.y, y0 = yaw();
@@ -1372,7 +1417,6 @@ async function lobbyChecks(browser) {
     return out;
   });
   console.log('  lobby', JSON.stringify(r));
-  ok(r.watch.every(Boolean), `every button of the watch works with the other hand's fingertip (${r.watch.filter(Boolean).length} of ${r.watch.length})`);
   ok(r.torch[0] === true && r.torch[1] === false && r.turn > 10, `A turns the flashlight on and off, the stick turns you (${r.turn} degrees)`);
   ok(r.radio.every(Boolean), 'the boombox: next, pause and play with a fingertip');
   ok(r.dye === r.tins, `every paint tin dyes your coat when a finger dips in it (${r.dye} of ${r.tins})`);
@@ -1571,7 +1615,8 @@ async function limitChecks(browser) {
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
-  if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
+  if (process.env.WATCH_ONLY) { await watchChecks(browser); await browser.close(); return; }
+  if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await watchChecks(browser); await browser.close(); return; }
   if (process.env.FIRES_ONLY) { await mapFireChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
   if (process.env.FEEL_ONLY) { await feelChecks(browser); await browser.close(); return; }
