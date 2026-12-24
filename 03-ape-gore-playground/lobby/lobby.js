@@ -480,7 +480,7 @@ export function buildLobby(G) {
     { label: 'PLAYGROUND', sub: 'RIP DUMMIES APART', color: 0x30c060, map: 'playground' },
     { label: 'BONEGRIN', sub: 'THE DARK MAP. 2-20 APES', color: 0xd02020, map: 'baboon' },
     { label: 'ARENA', sub: 'FREE FOR ALL. 2-20 APES', color: 0xe08a20, map: 'arena' },
-    ...(G.rouletteOn ? [{ label: 'ROULETTE', sub: 'ONE LOADED CHAMBER. 1-6 APES', color: 0x9a5ad0, map: 'roulette' }] : []),   // (off for now: index.html ROULETTE_ON)
+    { label: 'ROULETTE', sub: 'ONE GUN, ONE TABLE. 1-6 APES', color: 0x9a5ad0, map: 'roulette' },
   ];
   const pickX = MODE.x0 + 3.6, pickZ = -14;
   const picker = G.makeModePicker?.(group, new THREE.Vector3(pickX, 0, pickZ), FACE.east, MODES, (map) => G.setMap(map), colliders);

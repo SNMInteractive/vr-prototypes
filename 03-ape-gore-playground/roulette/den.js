@@ -3,10 +3,12 @@
 // places (arena/build.js): boxes you can stand on, one mesh per material, no two faces in one plane.
 // +z is south, -z north; you come in at the south end, facing the table and the board behind it.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBuilder, seeded, canvas, FACE, scatterBones, clothGeo } from '../arena/build.js';
 import { createSurface } from '../look/surface.js';
 import { TEX } from '../look/textures.js';
 import { createAir } from '../look/fx.js';
+import { ITEMS, tomatoShape } from './items.js';
 
 export const TABLE = { r: 0.74, h: 0.66 };              // m
 export const STOOL = { r: 1.08, h: 0.34, sit: 0.22 };   // r: from the middle of the table; sit: where your floor is while you sit (an ape's body ends above its floor)
@@ -14,7 +16,9 @@ export const SEATS = Array.from({ length: 6 }, (_, i) => {   // the way each loo
   const a = i / 6 * Math.PI * 2;
   return { a, pos: new THREE.Vector3(Math.sin(a) * STOOL.r, STOOL.sit, Math.cos(a) * STOOL.r), yaw: a };
 });
-const R = { x0: -4.6, x1: 4.6, z0: -4.6, z1: 4.6, h: 3.4 }, T = 0.4;
+export const BUCKETS = SEATS.map(({ a }) => new THREE.Vector3(Math.sin(a + Math.PI / 6) * 1.12, 0.5, Math.cos(a + Math.PI / 6) * 1.12));   // the tomatoes: one between every two stools
+export const ROOM = { x: 4.6, z: 4.6, h: 3.4 };
+const R = { x0: -ROOM.x, x1: ROOM.x, z0: -ROOM.z, z1: ROOM.z, h: ROOM.h }, T = 0.4;
 
 export function buildDen(parent) {
   const surface = createSurface({ box: [R.x0 - 0.5, -0.5, R.z0 - 0.5, R.x1 + 0.5, R.h + 0.4, R.z1 + 0.5], cell: 0.18, foot: { color: 0x2a1c12, height: 0.3, amount: 0.7 } });
@@ -53,6 +57,15 @@ export function buildDen(parent) {
     collide(x - 0.17, 0, z - 0.17, x + 0.17, STOOL.h, z + 0.17);
     shade(x, z, 0.4, 0.4);
   }
+  // ---- the buckets of tomatoes between them ----
+  const tomato = mat(0xd83020, null, { shine: 1.4, hard: 40, bump: 0, foot: 0 });
+  for (const { x, y, z } of BUCKETS) {
+    put(new THREE.CylinderGeometry(0.125, 0.1, y - 0.03, 12), M.wood, x, (y - 0.03) / 2, z);
+    for (const [h, rr] of [[y - 0.05, 0.127], [0.09, 0.107]]) put(new THREE.TorusGeometry(rr, 0.008, 5, 16), M.iron, x, h, z, 0, Math.PI / 2);
+    put(mergeGeometries([[0, 0.012, 0], [0.062, 0, 0.02], [-0.05, 0, 0.045], [-0.035, -0.002, -0.058], [0.04, 0.001, -0.055], [0.01, 0, 0.078]].map(([a, b, c], i) => tomatoShape(a, b, c, i))), tomato, x, y, z);
+    collide(x - 0.09, 0, z - 0.09, x + 0.09, y - 0.03, z + 0.09);
+    shade(x, z, 0.24, 0.24);
+  }
   // ---- the lamp over the table ----
   put(new THREE.CylinderGeometry(0.012, 0.012, 0.75, 5), M.iron, 0, R.h - 0.65, 0);
   put(new THREE.CylinderGeometry(0.07, 0.42, 0.22, 18, 1, true), mat(0x2c4a3a, null, { shine: 1.2, hard: 30, foot: 0 }, { side: THREE.DoubleSide }), 0, 2.28, 0);
@@ -83,7 +96,7 @@ export function buildDen(parent) {
   const twin = place(new THREE.Mesh(board.geometry, board.material), 0, 1.98, R.z1 - 0.06, Math.PI);
   for (const [z0, z1] of [[R.z0, R.z0 + 0.045], [R.z1 - 0.045, R.z1]]) box2(-1.74, 1.98 - 0.84, z0, 1.74, 1.98 + 0.84, z1, M.dark, false);
   let boardKey = '';
-  // d: { title, sub, color, list: [{ name, color, out, turn, me, wins }] }
+  // d: { title, sub, color, list: [{ name, color, out, turn, me, wins, lives }] }
   function drawBoard(d) {
     const key = JSON.stringify(d);
     if (key === boardKey) return;
@@ -99,9 +112,15 @@ export function buildDen(parent) {
       x.globalAlpha = p.out ? 0.4 : 1;
       x.fillStyle = '#' + new THREE.Color(p.color).getHexString(); x.beginPath(); x.arc(cx + 30, cy, 17, 0, 7); x.fill();
       x.textAlign = 'left'; x.fillStyle = p.me ? '#ffffff' : '#f2e2b0'; x.font = 'bold 32px monospace'; x.fillText(p.name, cx + 60, cy + 2);
+      if (!p.out && p.lives) for (let k = 0; k < 2; k++) {   // two hearts: an arm and the head
+        const hx = cx + cw - 78 + k * 40, hy = cy - 2;
+        x.fillStyle = k < p.lives ? '#ff4038' : '#4a3630';
+        x.beginPath(); x.arc(hx - 7, hy - 5, 8.5, 0, 7); x.arc(hx + 7, hy - 5, 8.5, 0, 7); x.fill();
+        x.beginPath(); x.moveTo(hx - 15, hy - 1); x.lineTo(hx + 15, hy - 1); x.lineTo(hx, hy + 17); x.fill();
+      }
       if (p.out) { x.fillStyle = '#ff5030'; x.fillRect(cx + 56, cy - 1, x.measureText(p.name).width + 8, 5); }
       x.globalAlpha = 1;
-      if (p.wins) { x.textAlign = 'right'; x.fillStyle = '#ffd77a'; x.font = 'bold 24px monospace'; x.fillText(`${p.wins} WON`, cx + cw - 22, cy + 2); }
+      if (p.wins) { x.textAlign = 'right'; x.fillStyle = '#ffd77a'; x.font = 'bold 22px monospace'; x.fillText(`${p.wins} WON`, cx + cw - (p.lives && !p.out ? 104 : 22), cy + 2); }
     });
     tex.needsUpdate = true;
   }
@@ -110,8 +129,8 @@ export function buildDen(parent) {
   const dialTex = canvas(256, 256, () => {});
   const dial = place(new THREE.Mesh(new THREE.CircleGeometry(0.2, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: dialTex, toneMapped: false, transparent: true })), 0, TABLE.h + 0.008, 0);
   let dialKey = '';
-  function drawDial(clicked, on = true) {
-    const key = `${clicked}|${on}`;
+  function drawDial(clicked, on = true, bullets = 1, twice = false) {
+    const key = `${clicked}|${on}|${bullets}|${twice}`;
     if (key === dialKey) return;
     dialKey = key;
     const x = dialTex.image.getContext('2d');
@@ -122,18 +141,18 @@ export function buildDen(parent) {
       x.fillStyle = !on ? '#4a3a2c' : used ? '#0a0605' : '#e8b040'; x.beginPath(); x.arc(128 + Math.cos(a) * 78, 128 + Math.sin(a) * 78, 27, 0, 7); x.fill();
       x.strokeStyle = used ? '#5a4632' : '#fff0b0'; x.lineWidth = 4; x.stroke();
     }
-    x.fillStyle = '#f2e2b0'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = 'bold 34px monospace';
-    x.fillText(on ? `1:${6 - clicked}` : '-', 128, 130);
+    x.fillStyle = twice ? '#ff5030' : '#f2e2b0'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = 'bold 34px monospace';
+    x.fillText(on ? `${bullets}:${6 - clicked}` : '-', 128, 130);
     dialTex.needsUpdate = true;
   }
   drawDial(0, false);
-  const how = place(sign([], 2.1, 1.25), R.x1 - 0.03, 1.75, 1.0, FACE.west);
+  const how = place(sign([], 2.3, 1.75, { px: 384 }), R.x1 - 0.03, 1.95, 1.5, FACE.west);
   let howKey = null;
   function drawRules() {   // the rules, by the door
     if (howKey) return;
     howKey = true;
-    const lines = ['POINT IT AT ANY APE, TRIGGER', 'CLICK: THAT APE GETS THE GUN', 'BOOM: THAT APE IS OUT'];
-    how.redraw([{ text: 'HOW TO PLAY', size: 60, color: '#ffd77a' }, ...['SIX CHAMBERS, ONE LOADED', 'YOUR TURN: TAKE THE GUN (GRIP),', ...lines].map((text) => ({ text, size: 38 })), { text: 'THE LAST APE SITTING WINS', size: 42, color: '#ff8a50' }]);
+    how.redraw([{ text: 'HOW TO PLAY', size: 54, color: '#ffd77a' }, ...['YOUR TURN: GRAB THE GUN, POINT, TRIGGER', 'CLICK: THAT APE GETS THE GUN', 'BOOM: FIRST AN ARM, THEN THE HEAD'].map((text) => ({ text, size: 31 })),
+      { text: 'ON THE TABLE', size: 44, color: '#ffd77a' }, ...ITEMS.slice(1).map((d) => ({ text: `${d.name}: ${d.does}`, size: 30 })), { text: 'TOMATOES: THROW THEM AT ANYBODY', size: 30, color: '#ff7050' }, { text: 'THE LAST APE SITTING WINS', size: 38, color: '#ff8a50' }]);
   }
 
   B.finish();

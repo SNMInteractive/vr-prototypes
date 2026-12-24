@@ -44,7 +44,7 @@ export function createBots(G) {
   }
   function setWorldQuat(bone, q) { bone.quaternion.copy(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q)); bone.updateMatrixWorld(true); }
 
-  // this frame's poses: nr -> { hp, hq, yaw, grip: { L: { p, q }, R: { p, q } }, curl: [6], jaw }
+  // this frame's poses: nr -> { hp, hq, yaw, grip: { L: { p, q }, R: { p, q } }, curl: [6], jaw, lost: its left arm is gone }
   function step(dt, poses) {
     const ints = (p, q) => [p.x * 1000, p.y * 1000, p.z * 1000, q.x * 1e4, q.y * 1e4, q.z * 1e4, q.w * 1e4].map(Math.round), t = performance.now();
     for (const [nr, o] of poses) apes.push(nr, { t, h: ints(o.hp, o.hq), c: o.curl.map((v) => v * 100), j: (o.jaw ?? 0) * 100 });
@@ -66,6 +66,7 @@ export function createBots(G) {
         const r = rig.sides[S], [U, F, H, W] = r.bones, g = o.grip[S], s = S === 'L' ? -1 : 1;
         r.bones.forEach((b, i) => { b.position.copy(r.rest[i].p); b.quaternion.copy(r.rest[i].q); b.scale.copy(r.rest[i].s); });
         U.scale.multiplyScalar(1 / k);   // (the arms keep their size)
+        if (o.lost && S === 'L') { U.scale.setScalar(0.001); U.updateMatrixWorld(true); H.scale.setScalar(0.001); H.position.copy(H.parent.worldToLocal(U.getWorldPosition(_a))); H.updateMatrixWorld(true); continue; }
         U.updateMatrixWorld(true);
         const sh = U.getWorldPosition(new THREE.Vector3()), wr = r.pos.clone().applyQuaternion(g.q).add(g.p), dir = wr.clone().sub(sh), len = Math.min(dir.length(), (r.up + r.low) * 0.995);
         dir.normalize();

@@ -318,7 +318,7 @@ export function createRemoteApes(G) {
     G.camera.getWorldPosition(_cam);
     const lit = [];
     for (const p of players.values()) {
-      const on = p.group.visible && p.flash && !p.look.hidden;
+      const on = p.group.visible && !!p.flash && !p.look.hidden;   // (true or false: three.js draws a thing whose visible is 0)
       p.beam.visible = on;
       if (p.torch) p.torch.visible = on && !p.inside;
       if (!on) continue;

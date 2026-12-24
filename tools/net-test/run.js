@@ -135,7 +135,6 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   page.on('pageerror', (e) => console.log(`[${name}] PAGEERROR ${e.message}`));
   await page.exposeFunction('__mockSend', (raw) => onSend(page, raw));
   await page.addInitScript(MOCK);
-  if (query.includes('map=roulette')) await page.addInitScript('window.__rouletteOn = true;');   // (the mode is switched off in the game: index.html ROULETTE_ON)
   if (iwer) { await page.addInitScript(iwer); await page.addInitScript('window.__xr = new IWER.XRDevice(IWER.metaQuest3); window.__xr.installRuntime({ forceInstall: true });'); }
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -1712,8 +1711,12 @@ const ROULETTE_HELP = `Object.assign(X, (() => {
     }
     return D.aimedAcross();
   };
-  const turn = (nr, loaded) => { const g = D.game; Object.assign(g, { i: g.o.indexOf(nr), st: 'pass', el: 0, n: g.n + 1, tg: -1, r: '', from: -1 }); D.loaded = loaded; };
-  return { D, take, aim, turn, headOf, st: () => { const { ph, st, r, al, tg, c, n, w } = D.game; return { ph, st, r, al: al.slice().sort().join(), tg, c, n, w, turn: D.turnOf() }; } };
+  // (with nothing on the table but what more says)
+  const turn = (nr, loaded, more = {}) => { const g = D.game; Object.assign(g, { i: g.o.indexOf(nr), st: 'pass', el: 0, n: g.n + 1, tg: -1, vi: -1, u: -1, bp: -1, x2: 0, r: '', from: -1, it: {} }, more); D.loaded = loaded; };
+  // an item of yours, off the table with the left or right hand; then to your eye, or to the gun
+  const pick = async (slot, side = 'left') => { const p = D.slotAt(window.__net.net.myNr, slot, V([0, 0, 0])); await X.hand(side, [p.x, p.y + 0.03, p.z]); await X.press(side, 'squeeze', 1); return D.me.items[side === 'left' ? 'L' : 'R']?.kind ?? 0; };
+  const near = async (what, side = 'left') => { await new Promise((d) => setTimeout(d, 350)); const e = G.camera.getWorldPosition(V([0, 0, 0])), f = V([-e.x, 0, -e.z]).normalize(), g = D.gun.mesh.position; await X.hand(side, what === 'eye' ? [e.x + f.x * 0.1, e.y - 0.14, e.z + f.z * 0.1] : [g.x, g.y, g.z]); await X.frames(4); await X.press(side, 'squeeze', 0); };
+  return { D, take, aim, turn, pick, near, headOf, st: () => { const { ph, st, r, al, tg, c, n, w, vi, x2, lv, ev } = D.game; return { ph, st, r, al: al.slice().sort().join(), tg, c, n, w, vi, x2, lv, ev, turn: D.turnOf() }; } };
 })());`;
 async function rouletteChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the checks of the roulette den are skipped)'); return; }
@@ -1722,7 +1725,7 @@ async function rouletteChecks(browser) {
   for (const p of [A, B]) {
     await p.waitForFunction(() => window.__proto.currentMap === 'roulette' && window.__proto.roulette, null, { timeout: 120000 });
     await enterVR(p); await p.evaluate(ROULETTE_HELP);
-    await p.evaluate(() => Object.assign(X.D.T, { spin: 0.6, pass: 0.4, safe: 1, boom: 2.5, end: 4 }));
+    await p.evaluate(() => Object.assign(X.D.T, { spin: 0.6, pass: 0.4, safe: 1, boom: 2.5, bounce: 2.5, end: 4, wait: 0 }));
   }
   const until = (p, fn, arg = null, ms = 12000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
   const both = async (fn, arg = null, ms = 12000) => (await Promise.all([A, B].map((p) => until(p, fn, arg, ms)))).every(Boolean);
@@ -1754,24 +1757,84 @@ async function rouletteChecks(browser) {
   ok(await both(() => X.st().st === 'res' && X.st().r === 'safe' && X.st().tg === 1001 && X.st().c >= 1), 'the trigger: a click, on both screens');
   await O.evaluate(() => X.press('right', 'squeeze', 0));
   ok(await both(() => X.st().turn === 1001 && X.st().r === ''), 'and the ape it was pointed at gets the gun');
-  // the master shoots the other player, with the loaded chamber next
-  await M.evaluate((n) => X.turn(n, X.D.game.c), nM);
-  await until(M, (n) => X.st().st === 'turn' && X.st().turn === n, nM); await sleep(500);
-  await M.evaluate(() => X.take());
-  const at = await M.evaluate((n) => X.aim(n), nO);
+  // the master shoots the other player: the first hit takes its left arm, and it gets the gun next
+  const shoot = async (p, from, to, chamber, more = {}) => {
+    await M.evaluate(([n, c, m]) => X.turn(n, c ?? X.D.game.c, m), [from, chamber, more]);
+    await until(p, (n) => X.st().st === 'turn' && X.st().turn === n, from); await sleep(500);
+    await p.evaluate(() => X.take());
+    const at = await p.evaluate((n) => X.aim(n), to);
+    await p.evaluate(async () => { await X.press('right', 'trigger', 1); await X.press('right', 'trigger', 0); });
+    return at;
+  };
+  const letGo = (p) => p.evaluate(async () => { await X.press('right', 'squeeze', 0); await X.press('left', 'squeeze', 0); });
+  await shoot(M, nM, nO, null);
+  ok(await both((n) => X.st().r === 'boom' && X.st().vi === n && X.st().lv[n] === 1 && X.D.game.al.includes(n) && window.__proto.bodies.some((b) => b.ape?.id >= 600000), nO) && await until(O, () => window.__net.G.LOST_ARMS.L && X.D.me.seat >= 0), 'the first hit takes an arm: it lies there on both screens, and the ape still sits');
+  await letGo(M);
+  ok(await both((n) => X.st().turn === n && X.st().r === '' && X.st().c === 0 && X.D.game.rd === 1, nO), 'the drum is loaded and spun again, and whoever was hit gets the gun');
+  // what lies on the table: O has an arm left, a banana and gunpowder, then a lens and a key
+  await M.evaluate((n) => X.turn(n, 3, { it: { [n]: [2, 3, 1] } }), nO);
+  await until(O, (n) => X.st().st === 'turn' && X.st().turn === n && X.D.game.it[n]?.[0] === 2, nO); await sleep(300);
+  const ate = await O.evaluate(async () => { const k = await X.pick(0, 'right'); return k; });
+  await sleep(300);
+  const shown = await M.evaluate((n) => X.D.holds.get(n)?.R, nO);
+  await O.evaluate(() => X.near('eye', 'right'));
+  ok(ate === 2 && shown === 0 && await both((n) => X.st().lv[n] === 2 && X.D.game.it[n][0] === 0, nO) && await until(O, () => !window.__net.G.LOST_ARMS.L), 'a banana to the mouth: the arm is back, on both screens');
+  await O.evaluate(async () => { await X.take(); await X.aim(1001); await X.pick(1); });
+  await O.evaluate(() => X.near('gun'));
+  ok(await both((n) => X.st().x2 === 1 && X.D.game.it[n][1] === 0, nO), 'gunpowder to the gun: the next boom hits twice');
+  await letGo(O);
+  await M.evaluate((n) => X.turn(n, X.D.game.c, { it: { [n]: [1, 4, 0] } }), nO);
+  await until(O, (n) => X.st().st === 'turn' && X.st().turn === n && X.D.game.it[n]?.[0] === 1, nO); await sleep(300);
+  await O.evaluate(() => { const f = CanvasRenderingContext2D.prototype.fillText; window.__said = []; CanvasRenderingContext2D.prototype.fillText = function (t, ...a) { window.__said.push(t); return f.call(this, t, ...a); }; });
+  await O.evaluate(async () => { await X.pick(0); await X.near('eye'); });
+  ok(await until(O, () => window.__said.includes('LOADED')) && await until(M, (n) => X.D.game.it[n][0] === 0, nO), 'the lens to the eye shows a loaded chamber, to that ape alone');
+  const drum = await M.evaluate(() => X.D.game.n);
+  await O.evaluate(async () => { await X.pick(1); await X.near('gun'); });
+  ok(await both((n) => X.D.game.n > n && X.st().c === 0 && X.st().st === 'spin', drum) && await both((n) => X.st().st === 'turn' && X.st().turn === n, nO), 'the key loads and spins the drum again, and it is still that ape\'s turn');
+  await letGo(O);
+  // the pan: O holds it before its face, and M's bullet flies back at M
+  await M.evaluate(([n, o]) => X.turn(n, X.D.game.c, { it: { [o]: [5, 0, 0] } }), [nM, nO]);
+  await until(M, (n) => X.st().st === 'turn' && X.st().turn === n, nM); await sleep(400);
+  await M.evaluate(() => X.take()); await M.evaluate((n) => X.aim(n), nO);
+  const pan = await O.evaluate(async () => {
+    const G = window.__net.G, V = X.V, k = await X.pick(0, 'right'), e = G.camera.getWorldPosition(V([0, 0, 0])), g = X.D.gun.mesh.position, w = g.clone().sub(e).normalize();
+    // the plate is over the fist: find where the fist goes from where the plate is now
+    const c = window.__xr.controllers.right; c.quaternion.set(0, 0, 0, 1); await X.frames(3);
+    for (let i = 0; i < 3; i++) { const h = G.hands.find((x) => x.handedness === 'right').grip.getWorldPosition(V([0, 0, 0])), p = X.D.panAt(); await X.hand('right', [h.x + e.x + w.x * 0.25 - p.x, h.y + e.y + w.y * 0.25 - p.y, h.z + e.z + w.z * 0.25 - p.z]); }
+    return { k, cover: X.D.me.cover };
+  });
+  await until(M, (n) => X.D.covers.get(n), nO, 2000);
   await M.evaluate(async () => { await X.press('right', 'trigger', 1); await X.press('right', 'trigger', 0); });
+  ok(pan.k === 5 && pan.cover && await both(([m, o]) => X.st().r === 'bounce' && X.st().tg === o && X.st().vi === m && X.st().lv[m] === 1 && X.st().lv[o] === 2, [nM, nO]), `a frying pan before the face sends the bullet back at whoever fired it (${JSON.stringify(pan)})`);
+  await letGo(M); await letGo(O);
+  // a tomato out of a bucket, thrown at M
+  await until(O, () => X.st().r === '');
+  const tom = await O.evaluate(async (n) => {
+    const e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), b = X.D.buckets.slice().sort((p, q) => p.distanceTo(e) - q.distanceTo(e))[0];
+    await X.hand('right', [b.x, b.y + 0.08, b.z]); await X.press('right', 'squeeze', 1);
+    const had = X.D.me.items.R?.slot; 
+    await X.hand('right', [e.x, e.y + 0.1, e.z]);
+    const to = X.headOf(n), h = X.V([e.x, e.y + 0.1, e.z]); X.D.me.items.R.trail = [];
+    await X.press('right', 'squeeze', 0);
+    X.D.throwIt(h, X.D.tomatoes.lob(h, to, 0.5), window.__net.net.myNr);
+    return had;
+  }, nM);
+  ok(tom === 9 && await until(M, () => X.D.splats > 0) && await until(M, () => window.__net.G.camera.children.some((o) => o.visible && o.material?.color?.getHex() === 0x8a0000)), 'a tomato out of the bucket hits the other player in the face');
+  // two bullets' worth: with gunpowder one hit is enough
+  // the master shoots the other player, with the loaded chamber next
+  const at = await shoot(M, nM, nO, null, { x2: 1 });
   const boom = await both((n) => X.st().r === 'boom' && X.st().tg === n && !X.D.game.al.includes(n) && window.__proto.bodies.some((b) => b.ape?.id >= 600000), nO);
-  ok(at === nO && boom, 'a boom: the other player is out, and its body lies there on both screens');
+  ok(at === nO && boom, 'a boom with gunpowder takes both lives: the other player is out, and its body lies there on both screens');
   await M.evaluate(() => X.press('right', 'squeeze', 0));
   ok(await until(M, (n) => window.__net.remotes.players.get(n).look.hidden === true, nO, 3000), 'its ape is gone while the body falls');
   ok(await until(O, () => X.D.me.seat < 0 && !window.__net.G.HOOKS.carried) && await until(M, (n) => !window.__net.remotes.players.get(n).look.hidden, nO), 'then it is back on its feet to watch');
   ok(await both(() => X.st().st === 'spin' || X.st().c === 0), 'the drum is loaded and spun again');
   // a computer ape shoots the other one; the master doesn't pull in time: the house wins, then the next game
   await until(M, () => X.st().r === '');
-  await M.evaluate(() => { X.turn(1001, 5); X.D.game.al = [window.__net.net.myNr, 1001, 1002]; });
-  ok(await both(() => X.st().r !== '' && X.st().tg > 0, null, 20000), 'a computer ape takes its turn by itself');
-  await M.evaluate((n) => { X.D.T.turn = 1; X.turn(n, 5); }, nM);
-  ok(await both((n) => X.st().r === 'chicken' && !X.D.game.al.includes(n), nM), 'waiting too long is chickening out');
+  await M.evaluate(() => { X.turn(1001, 5, { al: [window.__net.net.myNr, 1001, 1002], it: { 1001: [1, 0, 0] } }); });
+  ok(await both(() => X.st().st === 'use' && X.D.game.u === 0) && await both(() => X.st().r !== '' && X.st().tg > 0 && X.st().ev[1] === 1001, null, 20000), 'a computer ape uses its lens and takes its turn by itself');
+  await M.evaluate((n) => { X.D.T.turn = 1; X.turn(n, 5, { lv: { [n]: 1, 1001: 2, 1002: 2 } }); }, nM);
+  ok(await both((n) => X.st().r === 'chicken' && !X.D.game.al.includes(n), nM), 'waiting too long costs a life, and the last one puts you out');
   ok(await both(() => X.st().ph === 'end' && X.st().w === -1), 'no player left at the table: the house wins');
   ok(await both(() => X.st().ph === 'start', null, 15000) && await both(() => !window.__proto.bodies.some((b) => b.ape?.id >= 600000) && X.D.bots.apes.players.size === 0), 'and the table is cleared for the next game');
   // the master leaves in the middle of a game: the other one goes on with it
@@ -1783,7 +1846,7 @@ async function rouletteChecks(browser) {
   ok(await until(O, (n) => !X.D.game.al.includes(n) && X.st().ph === 'play' && X.st().turn !== n, nM, 15000), 'when the master leaves on its turn, the game goes on without it');
   // back to the lobby: nothing of the den stays behind
   await O.evaluate(() => window.__net.G.setMap('lobby'));
-  ok(await until(O, () => window.__proto.currentMap === 'lobby' && !window.__net.G.scene.getObjectByName('Roulette').visible && !window.__net.G.HOOKS.carried && window.__proto.roulette.debug.bots.apes.players.size === 0), 'leaving for the lobby puts everything away');
+  ok(await until(O, () => window.__proto.currentMap === 'lobby' && !window.__net.G.scene.getObjectByName('Roulette').visible && !window.__net.G.HOOKS.carried && !window.__net.G.LOST_ARMS.L && window.__proto.roulette.debug.bots.apes.players.size === 0), 'leaving for the lobby puts everything away');
   leave(O); await O.close();
 }
 
