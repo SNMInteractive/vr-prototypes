@@ -18,6 +18,7 @@
 // FIRES_ONLY=1: only the Arena map's own fires, that they burn (IWER too).
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
+// BLOOD_ONLY=1: hearts that slow down as they die, bruises, bloody hand prints (IWER too).
 // FEEL_ONLY=1: only the gore's sounds (all made, no hiss) and what the hands feel while tearing, plucking and squeezing.
 // MAIN_ONLY=1: without the rips, weapons, monsters and Arena at the end (they have their own switches: run them side by side).
 // MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
@@ -124,6 +125,7 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   page.on('pageerror', (e) => console.log(`[${name}] PAGEERROR ${e.message}`));
   await page.exposeFunction('__mockSend', (raw) => onSend(page, raw));
   await page.addInitScript(MOCK);
+  if (query.includes('map=roulette')) await page.addInitScript('window.__rouletteOn = true;');   // (the mode is switched off in the game: index.html ROULETTE_ON)
   if (iwer) { await page.addInitScript(iwer); await page.addInitScript('window.__xr = new IWER.XRDevice(IWER.metaQuest3); window.__xr.installRuntime({ forceInstall: true });'); }
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -1445,6 +1447,52 @@ async function wallChecks(browser) {
   await A.close();
 }
 
+// blood that beats and dries, bruises, bloody hand prints
+async function bloodChecks(browser) {
+  const file = process.env.IWER_JS;
+  if (!file) return console.log('(no IWER_JS: the blood checks are skipped)');
+  const iwer = fs.readFileSync(file, 'utf8'), [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, undefined, iwer)));
+  await Promise.all([A, B].map(async (p) => { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); }));
+  const until = (p, fn, arg, ms = 20000) => p.waitForFunction(fn, arg, { timeout: ms, polling: 100 }).then(() => true, () => false);
+  // a fist's mark: it gets worse for some seconds, and worse again where it is hit again
+  const br = await A.evaluate(async () => {
+    const P = window.__proto, S = P.spatter, V = X.V, n = P.bodies.find((b) => b.ape?.id === 1).pieces.find((q) => q.name === 'torso_L').node, f = V([0, 0, 1]).transformDirection(n.matrixWorld), at = n.getWorldPosition(V([0, 0, 0])).addScaledVector(f, 0.17);
+    S.punched(at, f.clone().negate(), 0.5); const b = S.bruises[0], first = b?.on, k = b?.k; S.punched(at, f.clone().negate(), 0.9);
+    const n1 = S.bruises.length; await new Promise((r) => setTimeout(r, 3500));
+    return { n1, first, k, again: b?.k, on: b?.on };
+  });
+  ok(br.n1 === 1 && br.again > br.k && br.on > br.first + 0.1, `a punch leaves a bruise that comes up slowly and gets worse if hit again (${JSON.stringify(br)})`);
+  // a hand set down in a pool, then beside it, four times: each print has less blood in it, on both screens
+  await B.evaluate(() => X.head(3, 0, 8, [-1, 0]));
+  await A.evaluate(async () => {
+    await X.head(0, 0, 8, [0, -1]); const b = window.__proto.blood;
+    for (let i = 0; i < 60; i++) b.pour(0.3, 0, 7.5, 6, 1, true);
+  });
+  await B.evaluate(() => { const b = window.__proto.blood; for (let i = 0; i < 60; i++) b.pour(0.3, 0, 7.5, 6, 1, true); });
+  await sleep(2500);
+  const prints = () => { const d = window.__proto.blood.root.children.find((m) => m.isInstancedMesh), a = d.geometry.attributes.iD, l = []; for (let i = 0; i < d.count; i++) if (a.getX(i) >= 16) l.push(+a.getW(i).toFixed(2)); return l; };
+  await A.evaluate(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), G = window.__net.G;
+    const set = async (x, z) => { await X.head(x - 0.3, 0, z + 0.5, [0, -1]); await X.hand('right', [x, 0.5, z]); await wait(250); await X.hand('right', [x, 0.03, z]); await wait(700); await X.hand('right', [x, 0.5, z]); await wait(300); };
+    await set(0.3, 7.5);
+    for (let i = 0; i < 3; i++) await set(1.5 + i * 0.45, 7.3);
+  });
+  const pa = await A.evaluate(prints), pb = await B.evaluate(prints);
+  ok(pa.length >= 3 && pa[1] < pa[0] && pa[2] < pa[1], `a hand that was in a pool leaves prints, each fainter (${pa})`);
+  ok(pb.length >= 2, `B sees A's prints too (${pb})`);
+  // a heart: every beat is slower and weaker once it is dying, then it stands still, and the wounds go on dripping
+  const beat = await A.evaluate(async () => {
+    const P = window.__proto, b = P.bodies.find((q) => q.ape?.id === 2), wait = (ms) => new Promise((r) => setTimeout(r, ms)), ape = b.ape;
+    P.ripApe(b, null, null, b.pieces.find((q) => q.name === 'torso_L'), b.pieces.find((q) => q.name === 'upperarm_L')); await wait(300);
+    const rate = async (ms) => { const a = ape.beat.at; await wait(ms); return (ape.beat.at - a) / ms * 1000; }, alive = ape.dead ? null : await rate(1000);
+    if (!ape.dead) P.wounds.kill(P.bodies.find((q) => q.ape === ape && q.pieces.some((p) => p.name === 'torso_L')), X.V([0, 0, -1]));
+    await wait(4000); const dying = await rate(1000), force = ape.beat.force;
+    return { alive, dying, force, left: P.bodies.filter((q) => q.ape === ape).map((q) => +q.bleed.toFixed(1)) };
+  });
+  ok((beat.alive === null || beat.dying < beat.alive * 0.85) && beat.force < 0.75, `a dying heart beats slower and weaker (${JSON.stringify(beat)})`);
+  await A.close(); await B.close();
+}
+
 async function roomsCheck(p, room) {
   await p.evaluate(() => { const N = window.__net.G.NET; N.setMap('lobby'); N.setMap('arena'); });
   const size = (m) => rooms.get(`${m}-${room}`)?.members.size ?? 0, t0 = Date.now();
@@ -1460,6 +1508,7 @@ async function roomsCheck(p, room) {
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
   if (process.env.MORE_ONLY) { await moreChecks(browser); await browser.close(); return; }
   if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
+  if (process.env.BLOOD_ONLY) { await bloodChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }

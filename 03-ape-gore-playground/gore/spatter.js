@@ -6,16 +6,22 @@
 //
 // Players have one too (addHost): what you do to others ends up on you, and dries off over some minutes.
 //
+// The picture has four layers: red = how thick the blood lies, green = when it got there (so it darkens and dries, newer
+// blood over older), blue = bruises, which come up over some seconds and swell the skin, alpha = open wounds (no swelling
+// there: it would close over them).
+//
 // Only the few triangles round a splat are drawn into the picture, all splats of a frame at once, one ape a frame.
 import * as THREE from 'three';
 
-const SIZE = 1024, TRIS = 1500, RUNS = 26;
+const SIZE = 1024, TRIS = 1500, RUNS = 26;   // (runs down the skin at once)
 const DRY = 200;               // s until a player is clean again
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = THREE.MathUtils.clamp;
-const CLEAN = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat); CLEAN.needsUpdate = true;   // (no blood on it)
+const CLEAN = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat); CLEAN.needsUpdate = true;   // (no blood on it)
 export { CLEAN };
-export const SPLAT = 0, RUN = 1, SPRAY = 2, SOAK = 3;
+export const SPLAT = 0, RUN = 1, SPRAY = 2, SOAK = 3, BRUISE = 4;
+export const SPAN = 180;       // s, the green layer's whole range (toneMat reads how old the blood is from it)
+const BRUISES = 40;             // how many come up at once
 
 // ---------- where a skin is: its triangles, by the 4 cm cube they lie in ----------
 const CELL = 0.04, SKIRT = 0.008, grids = new WeakMap();
@@ -71,7 +77,7 @@ export function createSpatter(D) {
   geo.setAttribute('off', new THREE.InstancedBufferAttribute(new Float32Array([0, 0, 1, 1, -1, 1, 1, -1, -1, -1]), 2));
   geo.instanceCount = 5;
   const brush = new THREE.RawShaderMaterial({
-    uniforms: { wide: { value: 1.6 / SIZE } },
+    uniforms: { wide: { value: 1.6 / SIZE }, uNow: { value: 0 } },
     glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide, forceSinglePass: true,
     blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     vertexShader: `precision highp float;
@@ -80,6 +86,7 @@ out vec3 vP; flat out vec4 vA; flat out vec4 vB; flat out vec2 vK;
 void main() { vP = position; vA = sA; vB = sB; vK = sK; gl_Position = vec4( uv * 2.0 - 1.0 + off * wide, 0.0, 1.0 ); }`,
     fragmentShader: `precision highp float;
 in vec3 vP; flat in vec4 vA; flat in vec4 vB; flat in vec2 vK; out vec4 col;
+uniform float uNow;
 vec3 h3( vec3 p ) { p = fract( p * vec3( 0.1031, 0.1030, 0.0973 ) ); p += dot( p, p.yxz + 33.33 ); return fract( ( p.xxy + p.yxx ) * p.zyx ); }
 float ns( vec3 p ) { vec3 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
   return mix( mix( mix( h3( i ).x, h3( i + vec3( 1, 0, 0 ) ).x, f.x ), mix( h3( i + vec3( 0, 1, 0 ) ).x, h3( i + vec3( 1, 1, 0 ) ).x, f.x ), f.y ),
@@ -104,25 +111,31 @@ void main() {
     v = smoothstep( 1.0, 0.35, d );
   } else if ( vB.w < 2.5 ) {   // fine spray
     v = max( dots( vP, 0.0085, 0.35 + 0.65 * d ), 0.8 * dots( vP + 3.0, 0.005, 0.2 + 0.8 * d ) );
+  } else if ( vB.w > 3.5 ) {   // a bruise: blotchy, deepest where it was hit, its edge ragged
+    float n = ns( vP * 1.5 / r + vK.y * 31.0 ) * 0.6 + ns( vP * 4.0 / r + vK.y * 11.0 ) * 0.4;
+    v = smoothstep( 1.0, 0.1, d + ( n - 0.5 ) * 0.55 ) * ( 0.86 + 0.28 * n );
   } else {                     // soaked through
     float n = ns( vP * 70.0 + vK.y * 31.0 ) * 0.5 + ns( vP * vec3( 190.0, 40.0, 190.0 ) ) * 0.5;
     v = smoothstep( 1.0, 0.15, d + ( n - 0.5 ) * 0.9 );
   }
   if ( v * vK.x < 0.02 ) discard;
-  col = vec4( v * vK.x );
+  v = min( 1.0, v * vK.x );
+  col = vB.w > 3.5 ? vec4( 0.0, 0.0, v, 0.0 ) : vec4( v, smoothstep( 0.08, 0.24, v ) * uNow, 0.0, vB.w > 2.5 ? v : 0.0 );
 }` });
   const mesh = new THREE.Mesh(geo, brush), scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   mesh.frustumCulled = false; scene.add(mesh); scene.matrixWorldAutoUpdate = false;
 
-  // a little thinner everywhere
+  // a little less of some layers everywhere: a player's blood and bruises go away, and the time starts over
   const dryer = new THREE.Scene(), veil = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)), new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.ReverseSubtractEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
-    vertexShader: 'in vec3 position; void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }', fragmentShader: 'precision mediump float; out vec4 col; void main() { col = vec4( 1.02 / 255.0 ); }' }));
+    vertexShader: 'in vec3 position; void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }', uniforms: { uLess: { value: new THREE.Vector4() } }, fragmentShader: 'precision highp float; uniform vec4 uLess; out vec4 col; void main() { col = uLess; }' }));
+  const less = veil.material.uniforms.uLess.value;
   veil.frustumCulled = false; dryer.add(veil); dryer.matrixWorldAutoUpdate = false;
 
   // ---------- one picture for each bloody ape ----------
   const pics = new Map(), spare = [];          // ape -> { rt, mat, todo }
-  const picture = (size = SIZE) => new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, type: THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 2 });
+  // (a monster's is bigger and has the red layer only: old blood, no bruises)
+  const picture = (size = SIZE) => new THREE.WebGLRenderTarget(size, size, { format: size > SIZE ? THREE.RedFormat : THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 2 });
   // both brushes used once while the page loads, so their shaders are there when the first drop lands
   function warm() {
     const g = D.renderer, rt = g.getRenderTarget(), p = picture();
@@ -136,7 +149,8 @@ void main() {
     const S = ape.host ? null : D.skins().apes.get(ape);
     if (!S && !ape.host) return null;
     const rt = ape.size ? picture(ape.size) : spare.pop() ?? picture();
-    e = { rt, mat: S ? S.mesh.material.userData.bloody(rt.texture) : null, todo: [], fresh: true, dry: 0, left: DRY };
+    e = { rt, mat: S ? S.mesh.material.userData.bloody(rt.texture) : null, todo: [], fresh: true, dry: 0, left: DRY, born: now - 1 };
+    e.at = (S ? [e.mat] : ape.mats).map((m) => m.userData.bloodNow).filter(Boolean);
     pics.set(ape, e);
     if (S) S.mesh.material = e.mat; else for (const m of ape.mats) m.userData.bloodMap.value = rt.texture;
     return e;
@@ -150,6 +164,7 @@ void main() {
     if (ape.host) for (const m of ape.mats) m.userData.bloodMap.value = CLEAN; else e.mat.dispose();
     if (spare.length < 4 && !ape.size) spare.push(e.rt); else e.rt.dispose();
     for (let i = runs.length - 1; i >= 0; i--) if (runs[i].ape === ape) runs.splice(i, 1);
+    for (let i = bruises.length - 1; i >= 0; i--) if (bruises[i].p.ape === ape) bruises.splice(i, 1);
   }
   // the first skin of this part met from `from` (resting shape) going back (-z) this far
   function skin(p, from, far) {
@@ -164,9 +179,12 @@ void main() {
     e.left = DRY;
     e.todo.push({ p, a: a.clone(), b: b.clone(), r, kind, thick, seed: Math.random() });
   }
+  let now = 0;
+  const stamp = (e) => (now - e.born) / SPAN;             // (what green is painted with now)
   const old = new THREE.Color();
   function draw() {
     let e = null, dry = false;
+    for (const x of pics.values()) if (stamp(x) > 0.97) { x.born += SPAN / 2; for (const u of x.at) u.value = stamp(x); if (!x.fresh) { begin(x); less.set(0, 0.5, 0, 0); D.renderer.render(dryer, cam); end(); } return; }
     for (const [ape, x] of pics) {
       if (x.todo.length && (!e || x.todo.length > e.todo.length)) e = x;
       if (ape.host && x.dry > DRY / 160 && !e) { e = x; dry = true; }
@@ -180,17 +198,19 @@ void main() {
       n = m; e.todo.shift();
     }
     brush.uniforms.wide.value = (e.rt.width > SIZE ? 1 : 1.6) / e.rt.width;
-    const g = D.renderer, rt = g.getRenderTarget(), xr = g.xr.enabled, auto = g.autoClear;
-    g.xr.enabled = false; g.autoClear = false;
-    g.setRenderTarget(e.rt);
+    const g = D.renderer;
+    begin(e);
     if (e.fresh) { e.fresh = false; g.getClearColor(old); const a = g.getClearAlpha(); g.setClearColor(0x000000, 0); g.clear(true, false, false); g.setClearColor(old, a); }
     if (n) {
       geo.setDrawRange(0, n * 3);
       for (const k in at) { at[k].clearUpdateRanges(); at[k].addUpdateRange(0, n * 3 * at[k].itemSize); at[k].needsUpdate = true; }
     } else geo.setDrawRange(0, 0);
-    if (dry) { e.dry = 0; g.render(dryer, cam); } else g.render(scene, cam);
-    g.setRenderTarget(rt); g.xr.enabled = xr; g.autoClear = auto;
+    if (dry) { e.dry = 0; less.set(1.02 / 255, 0, 1.02 / 255, 0); g.render(dryer, cam); } else { brush.uniforms.uNow.value = stamp(e); g.render(scene, cam); }
+    end();
   }
+  const was = { rt: null, xr: false, auto: true };
+  function begin(e) { const g = D.renderer; was.rt = g.getRenderTarget(); was.xr = g.xr.enabled; was.auto = g.autoClear; g.xr.enabled = false; g.autoClear = false; g.setRenderTarget(e.rt); }
+  function end() { const g = D.renderer; g.setRenderTarget(was.rt); g.xr.enabled = was.xr; g.autoClear = was.auto; }
   const mates = (p) => { if (p.ape.host) return p.ape.skinsOf; const l = [p]; for (const j of p.ape.joints) { if (j.a === p) l.push(j.b); else if (j.b === p) l.push(j.a); } return l; };
   // the triangles whose cubes a ball reaches -> some (each once)
   const some = [];
@@ -205,7 +225,7 @@ void main() {
     }
   }
   function stroke(o, n) {
-    const reach = o.r * (o.kind === SPLAT ? 2.4 : 1.05);
+    const reach = o.r * (o.kind === SPLAT ? 2.4 : o.kind >= SOAK ? 1.35 : 1.05);
     for (const p of mates(o.p)) for (const m of p.skins ?? []) {
       const G = m.geometry, g = gridOf(G), U = G.attributes.toneUv, x = (o.a.x + o.b.x) / 2, y = (o.a.y + o.b.y) / 2, z = (o.a.z + o.b.z) / 2, far = reach + o.a.distanceTo(o.b) / 2;
       round(g, x, y, z, far);
@@ -315,6 +335,36 @@ void main() {
     mark(p, P(n >> 1), 0.045 + r, SPRAY, 0.9);
     for (let i = 0; i < 1.5 + 2.5 * k; i++) run(p, P((Math.random() * n) | 0), rnd(0.07, 0.24) * (0.6 + 0.5 * k), rnd(0.003, 0.0052));
   }
+  // ---------- bruises (Shady, Dec 23: "skin bruises and swells where punched") ----------
+  // A red mark at once, then it darkens and swells for some seconds. Hit again in the same place, it gets worse.
+  const bruises = [];          // { p, a, r, k: how bad it will be, on: how bad it is, t }
+  function bruise(p, a, k) {
+    let b = bruises.find((o) => o.p.ape === p.ape && o.a.distanceToSquared(a) < 0.0022);
+    if (b) { b.k = Math.min(1, Math.max(b.k, 0.3) + 0.45 * k); b.r = Math.min(0.075, b.r + 0.007 * k); b.t = 0; return b.k; }
+    b = { p, a: a.clone(), r: 0.034 + 0.022 * k, k: 0.32 + 0.5 * k, on: 0.2, t: 0 };
+    if (bruises.push(b) > BRUISES) bruises.shift();
+    return b.k;
+  }
+  function stepBruises(dt) {
+    for (const b of bruises) {
+      if ((b.t -= dt) > 0 || b.on >= b.k) continue;
+      b.t = 0.55; b.on = Math.min(b.k, b.on + 0.075);
+      mark(b.p, b.a, b.r * (0.75 + 0.45 * b.on), BRUISE, b.on);
+    }
+  }
+  // a fist landed at about `at` (world), going d: on a body or a player. A bad one splits the skin
+  function punched(at, d, k) {
+    for (let s = -0.1; s < 0.16; s += 0.012) {
+      if (!seek(_s.copy(at).addScaledVector(d, s)) || found.d > 0.01) continue;
+      const p = found.p, a = _bo.clone(), bad = bruise(p, a, k);
+      if (bad > 0.7 && k > 0.45) {
+        mark(p, a, rnd(0.007, 0.011), SPLAT, 0.95);
+        for (let i = 0; i < 2; i++) run(p, a, rnd(0.05, 0.14), rnd(0.0026, 0.004));
+      }
+      return p;
+    }
+    return null;
+  }
   // the same on a player who was hit at about `at` (world), from the way d
   function hit(at, d, r = 0.02, k = 0.5) {
     for (let s = -0.14; s < 0.34; s += 0.015) {
@@ -384,10 +434,12 @@ void main() {
   function removeHost(key) { const H = hosts.get(key); if (H) { drop(H); hosts.delete(key); } }
   function wash() { for (const H of hosts.values()) drop(H); }
   function step(dt) {
-    tick++;
+    tick++; now += dt;
     for (const H of hosts.values()) if (H.dress && !D.low() && H.shown() && !pics.has(H)) { const e = picOf(H), p = H.parts[0].p; for (const m of H.dress) e.todo.push({ ...m, p, seed: Math.random() }); }
+    for (const e of pics.values()) for (const u of e.at) u.value = stamp(e);
+    stepBruises(dt);
     for (const [ape, e] of pics) if (ape.host) { if (ape.dress) e.left = DRY; else e.dry += dt; if ((e.left -= dt) < 0 || !ape.shown()) drop(ape); }   // (dead or gone: a clean body comes back)
     for (let i = runs.length - 1; i >= 0; i--) if ((i + tick) % 2 === 0 && !flow(runs[i], dt * 2)) runs.splice(i, 1);
   }
-    return { touch, seek, on, found, skin, mark, run, wound, hurt, step, draw, warm, drop, matOf, hit, shower, addHost, removeHost, wash, hosts, pics, runs, get at() { return _bo; }, get facing() { return _bn; } };
+  return { touch, seek, on, found, skin, mark, run, wound, hurt, bruise, punched, bruises, step, draw, warm, drop, matOf, hit, shower, addHost, removeHost, wash, hosts, pics, runs, get at() { return _bo; }, get facing() { return _bn; } };
 }
