@@ -674,7 +674,7 @@ async function solidChecks(browser) {
   await B.evaluate(() => X.head(8, 0, 9, [-1, -1]));
   if (part('a')) {
     const bad = [];
-    let stopped = 0, moved = 0, far = 0;
+    let stopped = 0, moved = 0, far = 0, whose = '';
     for (const kind of SOLID_KINDS) {
       const r = await A.evaluate(async (kind) => {
         const t = await X.take(kind), H = X.w.hands.R, c = window.__xr.controllers.right, body = window.__proto.playerBody, out = { kind: t?.kind, deep: 0, met: 0, moved: 0 };
@@ -694,12 +694,13 @@ async function solidChecks(browser) {
       }, kind);
       if (r.kind !== kind || r.deep > 0.02) bad.push(`${kind} ${JSON.stringify(r)}`);
       stopped += r.met; moved = Math.max(moved, r.moved);
-      if (r.kind === kind) far = Math.max(far, await B.evaluate((n) => { const H = X.w.theirs.get(n)?.R; return H ? X.deep(H) : 9; }, nA));
+      if (r.kind === kind) await until(B, (n) => { const H = X.w.theirs.get(n)?.R; return H && X.deep(H) < 0.03; }, nA, 2000);   // (its place comes a moment later)
+      if (r.kind === kind) { const d = await B.evaluate((n) => { const H = X.w.theirs.get(n)?.R; return H ? X.deep(H) : 9; }, nA); if (d > far) { far = d; whose = kind; } }
       await A.evaluate(() => X.press('right', 'squeeze', 0));
     }
     ok(!bad.length && stopped >= 20, `none of the ${SOLID_KINDS.length} weapons goes into the floor when you push it down (${stopped} of ${SOLID_KINDS.length * 3} pushes met it)${bad.length ? `: ${bad.join(' ')}` : ''}`);
     ok(moved < 0.01, `and none of it moves your body (${(moved * 1000).toFixed(1)} mm)`);
-    ok(far < 0.03, `B sees them lie on the floor too (at most ${(far * 1000).toFixed(0)} mm in it)`);
+    ok(far < 0.03, `B sees them lie on the floor too (at most ${(far * 1000).toFixed(0)} mm in it${whose && `: the ${whose}`})`);
     // the bench of the rack, from above and from the front, and the wall behind it
     const props = await A.evaluate(async () => {
       const got = await X.take('sword'), H = X.w.hands.R, c = window.__xr.controllers.right, w = H.h.grip.getWorldPosition(X.V([0, 0, 0])), out = [got?.kind], body = window.__proto.playerBody;
