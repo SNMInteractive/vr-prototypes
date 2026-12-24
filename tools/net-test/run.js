@@ -18,8 +18,8 @@
 // FIRES_ONLY=1: only the Arena map's own fires, that they burn (IWER too).
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
-// FEEL_ONLY=1: only the gore's sounds (all made, no hiss) and what the hands feel while tearing, plucking and squeezing.
 // BLOOD_ONLY=1: hearts that slow down as they die, bruises, bloody hand prints (IWER too).
+// FEEL_ONLY=1: only the gore's sounds (all made, no hiss) and what the hands feel while tearing, plucking and squeezing.
 // MAIN_ONLY=1: without the rips, weapons, monsters and Arena at the end (they have their own switches: run them side by side).
 // MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
@@ -125,6 +125,7 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   page.on('pageerror', (e) => console.log(`[${name}] PAGEERROR ${e.message}`));
   await page.exposeFunction('__mockSend', (raw) => onSend(page, raw));
   await page.addInitScript(MOCK);
+  if (query.includes('map=roulette')) await page.addInitScript('window.__rouletteOn = true;');   // (the mode is switched off in the game: index.html ROULETTE_ON)
   if (iwer) { await page.addInitScript(iwer); await page.addInitScript('window.__xr = new IWER.XRDevice(IWER.metaQuest3); window.__xr.installRuntime({ forceInstall: true });'); }
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -387,6 +388,20 @@ async function weaponChecks(browser) {
   const holes = await both(() => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8 && b.ape.holed >= 4 && b.pieces.reduce((n, q) => n + (q.shapes?.filter((e) => e.hole).length ?? 0), 0) >= 4)) && await both(() => !window.__proto.holes.worn.size);
   ok(dead && shots === 4 && holes, `A shoots B: dead after ${shots} shots in the chest, its body with all those holes in it on both screens`);
   ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100, null, 7000), 'B is back a few seconds later');
+  // A swings the katana across B's chest: a gash there while B lives, in the same place on both screens; then B is shot, and its body has it
+  await A.evaluate(() => X.press('right', 'squeeze', 0));
+  await A.evaluate(() => X.take('katana'));
+  await B.evaluate(async () => { await X.head(1.6, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.3, 1.25, 0.45); window.__xr.controllers.right.position.set(0.3, 1.25, 0.45); window.__proto.duel.me.safe = 0; await X.frames(6); });
+  await A.evaluate(() => X.head(0.5, 0, 3.6, [1, 0]));
+  await sleep(700);
+  const swing = await A.evaluate(async (n) => { const s = X.w.shapesOf(n).find((q) => q.part === 'body'), t = s.a.clone().lerp(s.b, 0.35), how = X.turn('right', [1, 0, 0], [0, 0, 1]); await X.sweep('right', [t.x - 0.75, t.y, t.z - 0.55], [t.x - 0.75, t.y, t.z + 0.5], 170, [how, how]); return X.w.hands.R?.kind; }, nB);
+  const gashOf = (q, k) => q.evaluate((key) => { const P = window.__proto, l = (P.holes.worn.get(P.spatter.hosts.get(key))?.list ?? []).filter((e) => e.ends); return l.map((e) => [e.len, ...e.uv.toArray()].map((v) => Math.round(v * 1000) / 1000)); }, k);
+  await sleep(500);
+  const [gA, gB] = [await gashOf(A, nB), await gashOf(B, 'me')];
+  ok(swing === 'katana' && gA.length === 1 && gB.length === 1 && gA[0][0] > 0.07 && Math.hypot(gA[0][1] - gB[0][1], gA[0][2] - gB[0][2]) < 0.03 && await B.evaluate(() => !window.__proto.duel.me.dead), `a swing leaves a gash in B, alive, in the same place on both screens (${JSON.stringify([gA, gB])}: length, where on the skin)`);
+  await B.evaluate((n) => { const G = window.__proto.G, c = G.camera.getWorldPosition(X.V([0, 0, 0])); window.__proto.duel.takeHit({ n: 300, p: 'body', s: 0, w: 'pistol', a: [c.x, c.y - 0.3, c.z], d: [1, 0, 0] }, n); }, nA);
+  ok(await both(() => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.pieces.some((q) => q.shapes?.some((e) => e.hole && e.col[1] >= 2)))), 'and B\'s body has that gash, on both screens');
+  await until(B, () => !window.__proto.duel.me.dead, null, 7000);
   // a molotov thrown at dummy 3: fire there for both, it burns to death; B steps in it and burns too
   await A.evaluate(() => X.press('right', 'squeeze', 0));
   const bottle = await A.evaluate(() => X.take('molotov'));
