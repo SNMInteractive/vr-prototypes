@@ -270,6 +270,7 @@ export function createRemoteApes(G) {
       p.tag.position.copy(st.hp).y += 0.3;
       if (p.ape && p.ape.cos && p.ape.cos.mask !== (p.cos | 0)) p.ape.cos.set(p.cos | 0);
       if (p.ape) poseApe(p.ape, st);
+      if (p.ape && G.dryHand) for (const S of ['L', 'R']) G.dryHand(p.ape.handMeshes[S]?.userData.stain, dt);
       if (st.w) {
         p.hands = p.hands ?? { L: new THREE.Vector3(), R: new THREE.Vector3() };
         p.hands.L.fromArray(st.w, 0);

@@ -18,6 +18,7 @@ export const PUNCH = {
   r: 0.05,                     // m, the fist
   dmg: [7, 20], head: 1.5,     // health of a player, x in the head
   hurt: [0.25, 0.75],          // a dummy's (HURT.bleedOut in wounds.js kills), times the part
+  bloody: [0.03, 0.3],         // how much blood a hit leaves on the knuckles: a light one, a hard one in the face
   shove: 4,                    // m/s, the most a loose body gets
 };
 const PART = { head: 1.2, skull: 1.2, torso: 1, belly: 1, upperarm: 0.4, forearm: 0.3, hand: 0.2 };
@@ -25,7 +26,7 @@ const FIST = new THREE.Vector3(0, -0.025, 0);              // the knuckles, in t
 const clamp = THREE.MathUtils.clamp;
 
 // D: bodies, hands, camera, flesh, wounds, dying, spatter, NET, emitBlood, playSound, pulse, findPiece, bodyOfPiece,
-// busy(hand) (it holds something), place() (the map's `punch`, or null), send(message)
+// wetFist(hand, dir, k) (blood on its knuckles, k: 0..1), busy(hand) (it holds something), place() (the map's `punch`, or null), send(message)
 export function createPunch(D) {
   const _f = new THREE.Vector3(), _eye = new THREE.Vector3(), _rel = new THREE.Vector3(), _d = new THREE.Vector3(), _o = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(), _v = new THREE.Vector3(), _x = new THREE.Vector3();
   const seg = new THREE.Line3(), core = new THREE.Line3();
@@ -94,10 +95,15 @@ export function createPunch(D) {
     if (mine && !T.pinned && !T.netHeld && !T.lodge) D.NET.ownBody?.(T);
     if (head && k > 0.35) D.dying.bleedFace(T.pieces, 0.6 * k);
   }
+  // the harder it lands and the worse they already bleed (0..1), the more of it stays on your knuckles
+  function wetFist(h, d, k, head, hurt) {
+    D.wetFist(h, d, (PUNCH.bloody[0] + (PUNCH.bloody[1] - PUNCH.bloody[0]) * k) * (head ? 1 : 0.35) * (0.4 + 0.6 * Math.min(1, hurt)));
+  }
   // power: x a fist's harm (clubs: weapons/flesh.js)
   function hitBody(H, h, d, k, power = 1) {
     const { T, tp } = H, at = tp.node.localToWorld(H.hole.clone()), dir = d.clone(), ape = T.ape;
     strike(T, tp, at, dir, k, true);
+    if (power === 1) wetFist(h, d, k, tp.kind === 'head' || tp.kind === 'skull', ape.dead ? 1 : ape.hurt ?? 0);
     D.send({ k: 'f', d: ape.id, p: tp.name, a: r2(at), v: r2(dir), s: Math.round(k * 100) });
     D.pulse(h, 0.6 + 0.4 * k, 60 + 60 * k);
     if (ape.dead) return;
@@ -138,6 +144,7 @@ export function createPunch(D) {
       if (!s || !fresh(key) || !place.clear(_eye, s.at)) continue;
       const head = s.part === 'head', n = Math.round((PUNCH.dmg[0] + (PUNCH.dmg[1] - PUNCH.dmg[0]) * k) * (head ? PUNCH.head : s.part === 'body' ? 1 : 0.5));
       fx(s.at, d, k, head);
+      wetFist(h, d, k, head, 0.5);
       D.pulse(h, 0.6 + 0.4 * k, 60 + 60 * k);
       place.hit(key, { n, p: s.part, k }, s.at, d.clone(), h);
       return;
