@@ -9,7 +9,8 @@
 //
 // On a body (weapons/flesh.js) the patches are among its wounds (p.shapes, hole: true): they are cut and torn with it.
 // Living players have them too: every screen follows the pellets of a shot into the ape it hit (shot), so nothing new
-// goes over the net. They stay until the blood has dried off (gore/spatter.js) or the ape dies: then its body has them.
+// goes over the net. A blade's gash (cut) lies in the plane the blade went through, and bends round the body with the skin.
+// They stay until the blood has dried off (gore/spatter.js) or the ape dies: then its body has them.
 import * as THREE from 'three';
 import { closest } from './spatter.js';
 
@@ -234,7 +235,7 @@ if ( vK.y > 1.5 ) {   // ---------- a cut ----------
 export function createHoles(D) {
   const worn = new Map();        // player (gore/spatter.js addHost) -> { list, meshes: Map(their mesh -> ours) }
   const queue = [];              // shots still to be followed into somebody: one a frame
-  const ZERO = new THREE.Vector3(), _s = new THREE.Vector3(), _d = new THREE.Vector3(), _w = new THREE.Vector3();
+  const ZERO = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), EAST = new THREE.Vector3(1, 0, 0), _s = new THREE.Vector3(), _d = new THREE.Vector3(), _w = new THREE.Vector3();
 
   // The skins along a line, from s0 to s1 m: the first it goes in through and the last it comes out of
   const mark = () => { const f = D.spatter.found; return { s: 0, off: Math.abs(f.d), at: D.spatter.at.clone(), n: D.spatter.facing.clone(), mesh: f.p.mesh, p: f.p, tri: f.t, way: _d.clone() }; };
@@ -249,9 +250,9 @@ export function createHoles(D) {
     }
     return first && { first, last };
   }
-  function place({ H, o, d, r, exit, mine }) {
-    const c = H.ball().center, mid = _w.subVectors(c, o).dot(d);
-    let f = follow(H, o, d, Math.max(-0.12, mid - 0.75), mid + 0.75);
+  // follow, and when that misses: -> { first, last, d (the way it went) } or null
+  function meet(H, o, d, s0, s1) {
+    let f = follow(H, o, d, s0, s1);
     if (!f) {   // (what a shot can hit is a little rounder than the ape is: then the part it passed closest)
       let best = Infinity;
       const to = new THREE.Vector3();
@@ -265,7 +266,12 @@ export function createHoles(D) {
       const s = to.distanceTo(o);
       f = follow(H, o, d, Math.max(-0.12, s - 0.3), s + 0.5);
     }
+    return f && Object.assign(f, { d });
+  }
+  function place({ H, o, d, r, exit, mine }) {
+    const mid = _w.subVectors(H.ball().center, o).dot(d), f = meet(H, o, d, Math.max(-0.12, mid - 0.75), mid + 0.75);
     if (!f) return;
+    d = f.d;
     wear(H, f.first, r * MOUTH.in, false);
     if (exit && f.last) wear(H, f.last, exit * MOUTH.out, true);
     for (const [q, out] of [[f.first, false], [exit ? f.last : null, true]]) {
@@ -274,18 +280,67 @@ export function createHoles(D) {
       if (out || !mine) D.emitBlood(_w.copy(q.at).applyMatrix4(q.p.node.matrixWorld), out ? d : _s.copy(d).negate(), out ? 22 : 9, out ? 3 : 1.5, 0.7);
     }
   }
+  // ---------- a blade's gash ----------
+  const STEP = 0.012, _t = new THREE.Vector3(), _N = new THREE.Vector3(), _pw = new THREE.Vector3(), _nw = new THREE.Vector3(), _go = new THREE.Vector3();
+  // From where the blade met the skin (f), along the skin in the blade's own plane (_N: its side), `far` m the way of `way`
+  function along(H, f, way, far) {
+    const out = [];
+    let last = f.at, gone = 0;
+    _go.copy(way);
+    _pw.copy(f.at).applyMatrix4(f.p.node.matrixWorld); _nw.copy(f.n).transformDirection(f.p.node.matrixWorld);
+    while (gone < far) {
+      _t.crossVectors(_N, _nw);
+      if (_t.lengthSq() < 0.05) break;
+      _t.normalize(); if (_t.dot(_go) < 0) _t.negate();
+      _go.copy(_t);                                              // (it goes on the way it was going, round the body)
+      if (!D.spatter.on(H, _s.copy(_pw).addScaledVector(_t, STEP), 0.03)) break;
+      const q = D.spatter.found, at = D.spatter.at, L = at.distanceTo(last);
+      if (Math.abs(q.d) > 0.011 || q.p.mesh !== f.mesh || L > STEP * 2 || L < STEP * 0.2) break;   // (the skin ends, or it is another part's: an arm held against the body)
+      _w.copy(D.spatter.facing).transformDirection(q.p.node.matrixWorld);
+      if (_w.dot(_nw) < 0.35) break;
+      gone += L; last = at.clone();
+      out.push({ p: last, n: D.spatter.facing.clone(), gone, tri: q.t, part: q.p });
+      _nw.copy(_w); _pw.copy(at).applyMatrix4(q.p.node.matrixWorld);
+    }
+    return out;
+  }
+  function gash({ H, at, way, edge, into, k, where, blunt, mine }) {
+    if (into.lengthSq() < 0.25 || into.dot(way) < -0.3) into = way;   // (it was past the middle already when we looked)
+    const f = meet(H, at.clone().addScaledVector(into, -0.3), into, 0, 0.62);
+    if (!f) return;
+    const q = f.first, small = where === GASH.limb, len = (small ? 0.07 : 0.1 + 0.15 * k) * (blunt ? 0.75 : 1), wide = (0.007 + 0.008 * k) * (small ? 0.7 : 1) * (blunt ? 1.4 : 1);   // (as on a body: weapons/flesh.js hits)
+    _N.crossVectors(edge, way);
+    if (_N.lengthSq() < 0.04) _N.crossVectors(way, Math.abs(way.y) < 0.8 ? UP : EAST);     // (point first)
+    _N.normalize();
+    // it starts where the edge first touched and runs on the way the blade went
+    const fore = along(H, q, way, len * 0.82), back = along(H, q, way.clone().negate(), len * 0.18);
+    const line = [...back.reverse().map((e) => ({ ...e, s: -e.gone })), { p: q.at, n: q.n, s: 0, tri: q.tri, part: q.p }, ...fore.map((e) => ({ ...e, s: e.gone }))];
+    if (line.length < 3) return;
+    const a = line[0].s, long = line.at(-1).s - a, three = [line[0], line[line.length >> 1], line.at(-1)], mid = three[1];
+    for (const e of line) e.s -= a + long / 2;
+    const uvs = three.map((e) => paintAt(q.mesh, e.tri, e.p));
+    add(H, q.mesh, { sh: slash([...new Set(H.parts.map((s) => s.geo))], line, long, wide, k, where, seedOf(q.at), ZERO), uv: uvs[1], ends: [uvs[0], uvs[2]], len: long, wide, k, out: false });
+    D.spatter.hurt(mid.part, line.map((e) => e.p.clone().sub(mid.part.kit.center)), wide * 0.6 + 0.012, Math.min(1, 0.3 + line.length * 0.05));
+    for (const e of three) D.emitBlood(_w.copy(e.p).applyMatrix4(e.part.node.matrixWorld), _s.copy(e.n).transformDirection(e.part.node.matrixWorld).addScaledVector(way, 0.8).normalize(), (mine ? 6 : 8) + 8 * k, 1.4 + 1.6 * k, 0.6);
+  }
+
+  const seedOf = (at) => Math.abs(Math.sin(at.x * 971 + at.y * 613 + at.z * 377));
+  // where on the ape's painting a spot of its skin is: a dead body has the same one, that is how it gets the same wounds (onto)
+  function paintAt(mesh, tri, at) {
+    const g = mesh.geometry, ix = g.index, T = [0, 1, 2].map((k) => (ix ? ix.getX(tri * 3 + k) : tri * 3 + k)), P = g.attributes.position, U = g.attributes.toneUv;
+    return THREE.Triangle.getInterpolation(at, ...T.map((i) => new THREE.Vector3().fromBufferAttribute(P, i)), ...T.map((i) => new THREE.Vector2().fromBufferAttribute(U, i)), new THREE.Vector2());
+  }
   function wear(H, q, r, out) {
+    const sh = patch([...new Set(H.parts.map((s) => s.geo))], q.at, q.n, q.way, r, out, seedOf(q.at), ZERO);
+    add(H, q.mesh, { sh, uv: paintAt(q.mesh, q.tri, q.at), way: q.way, r, out });
+  }
+  function add(H, mesh, e) {
     let W = worn.get(H);
     if (!W) worn.set(H, (W = { list: [], meshes: new Map() }));
-    const g = q.mesh.geometry, ix = g.index, T = [0, 1, 2].map((k) => (ix ? ix.getX(q.tri * 3 + k) : q.tri * 3 + k)), P = g.attributes.position, U = g.attributes.toneUv;
-    // where on the ape's painting it is: a dead body has the same one, that is how it gets the same holes (onto)
-    const uv = THREE.Triangle.getInterpolation(q.at, ...T.map((i) => new THREE.Vector3().fromBufferAttribute(P, i)), ...T.map((i) => new THREE.Vector2().fromBufferAttribute(U, i)), new THREE.Vector2());
-    const seed = Math.abs(Math.sin(q.at.x * 971 + q.at.y * 613 + q.at.z * 377));
-    const sh = patch([...new Set(H.parts.map((s) => s.geo))], q.at, q.n, q.way, r, out, seed, ZERO);
-    D.skins.weigh(sh, { kit: { center: ZERO } }, q.mesh);
-    W.list.push({ sh, mesh: q.mesh, uv, way: q.way, r, out });
+    D.skins.weigh(e.sh, { kit: { center: ZERO } }, mesh);
+    W.list.push({ ...e, mesh });
     if (W.list.length > MAX) W.list.shift();
-    for (const m of new Set([...W.meshes.keys(), q.mesh])) draw(W, m);
+    for (const m of new Set([...W.meshes.keys(), mesh])) draw(W, m);
   }
   function draw(W, m) {      // all holes in one of a player's skins: one mesh on the same bones
     const list = W.list.filter((e) => e.mesh === m), g = new THREE.BufferGeometry(), idx = [];
@@ -317,20 +372,36 @@ export function createHoles(D) {
     const H = D.spatter.hosts.get(key);
     if (H?.shown() && queue.length < 40) queue.push({ H, o: o.clone(), d: d.clone(), r, exit, mine });
   }
-  function run(q) { if (D.spatter.hosts.get(q.H.key) === q.H) place(q); }
+  // a blade met player `key` at `at`: way, edge, into: how it flew, how it lay, and which way the middle of them is; k: how
+  // hard (0..1), where: GASH, blunt: an axe, a cleaver. -> will there be a gash?
+  function cut(key, c) {
+    const H = D.spatter.hosts.get(key);
+    if (!H?.shown() || queue.length >= 40) return false;
+    queue.push({ ...c, H, cut: true });
+    return true;
+  }
+  function run(q) { if (D.spatter.hosts.get(q.H.key) === q.H) (q.cut ? gash : place)(q); }
   function step() { const q = queue.shift(); if (q?.H.shown()) run(q); }
 
-  // Player `key` died: body b, which lies there from now on, gets their holes where they were. -> how many
-  function onto(b, key) {
+  // Player `key` died of a `kind`: body b, which lies there from now on, gets their holes and gashes where they were.
+  // -> how many bullet holes
+  function onto(b, key, kind) {
     const H = D.spatter.hosts.get(key);
     if (!H) return 0;
     for (let i = 0; i < queue.length; i++) if (queue[i].H === H) run(queue.splice(i--, 1)[0]);   // (the shot that killed them)
     const list = worn.get(H)?.list ?? [];
+    if (D.flesh().remakes(kind)) list.pop();   // (the blow that killed them: the body is cut through there)
     let n = 0;
     b.obj.updateMatrixWorld(true);
     for (const e of list) {
       const q = find(b, e.uv);
       if (!q) continue;
+      if (e.ends) {
+        const [a, c] = e.ends.map((uv) => find(b, uv)).map((x) => x && x.at.add(x.p.kit.center)), m = q.at.clone().add(q.p.kit.center), u = (c ?? m).clone().sub(a ?? m);
+        u.addScaledVector(q.n, -u.dot(q.n));
+        if (u.lengthSq() > 1e-6) D.flesh().gash(b, q.p, q.at, q.n, u.normalize(), e.len, e.wide, e.k);
+        continue;
+      }
       D.flesh().hole(b, q.p, q.at, q.n, e.way.clone().set(-e.way.x, e.way.y, -e.way.z), e.r / (e.out ? MOUTH.out : MOUTH.in), e.out);   // (a body's shape faces the other way: index.html flipV)
       n++;
     }
@@ -364,5 +435,5 @@ export function createHoles(D) {
     }
     return best;
   }
-  return { shot, step, onto, clear, worn, queue };
+  return { shot, cut, step, onto, clear, worn, queue };
 }

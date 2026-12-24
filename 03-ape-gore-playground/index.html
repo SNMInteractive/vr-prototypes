@@ -33,7 +33,7 @@
   <b>Bonegrin's fruit:</b> to the right of where you start in the playground a red fruit grows on a stand of bones. Take it with the grip and hold it to your mouth: you are Bonegrin for one minute, huge and hard to kill. Tear dummies and other players apart with both hands, or hold one and bring its head to your mouth to bite it off. An arm it tears off you grows back after a while; without both you bleed to death. When it wears off, another fruit grows.<br>
   <b>Organs:</b> in a body torn in half you can grab the heart, lungs, liver, stomach, kidneys, spleen or brain and pull them out. The <b>eyes</b> come out of any head: take hold of one and pull. The trigger squeezes what you hold. The <b>heart</b> goes on beating for a while: you feel each beat in your hand. Pull the trigger on the beat and it stays alive and pumps more blood with every beat you hit in a row. Miss, or stop, and it dies; four even squeezes start it again.<br>
   Your ape hands have a thumb, an index finger and one big finger. They start open: the trigger curls the index, the grip curls the big finger, and resting your thumb on the stick or buttons lowers the thumb.<br>
-  Watch on the back of your right wrist: poke - / + with your left index finger (keep the left trigger released) for volume, brightness and height (lower it if your hands can't reach the floor).<br>
+  Watch on the back of your right wrist: bring your left index finger near it and its face grows, then poke the big - / + buttons (don't pull the left trigger) for volume, brightness and height (lower it if your hands can't reach the floor).<br>
   Look in the mirror next to spawn to see yourself: the same ape as the dummies, with your head, arms, hands and fingers following you.<br>
   You are ape-sized: your head sits low to the ground. Left stick click: back to spawn (also re-measures your height). Y: reset dummies.<br>
   Talk into the mic and your ape's mouth moves (see it in the mirror).<br>
@@ -56,7 +56,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
 import { createWallet } from './wallet.js';
 import { buildLobby, uvWorld } from './lobby/lobby.js';
-import { createSurface, watchFrameRate } from './look/surface.js';
+import { createSurface, watchFrameRate, FX } from './look/surface.js';
 import { TEX } from './look/textures.js';
 import { createAir, createBeams } from './look/fx.js';
 import { createBatches, HIDDEN } from './gore/batch.js';
@@ -64,6 +64,7 @@ import { meat, paint, loadMeat, loadOrgans, reduceGore, MEAT, CUT, slices } from
 import { faceShapes, stabHole, round } from './gore/face.js';
 import { createGibs } from './gore/gibs.js';
 import { createBlood } from './gore/blood.js';
+import { LIMITS, createLoose, createBoxFinder } from './gore/limits.js';
 import { createSkins } from './gore/skins.js';
 import { createSpatter, CLEAN, SPAN } from './gore/spatter.js';
 import { createDying } from './gore/dying.js';
@@ -593,7 +594,7 @@ function stepHandPose(hand, dt) {
     const angles = CURL_ANGLES[f];
     ah[f].joints.forEach((j, n) => { j.rotation.z = angles[n] * ah.curl[f]; });
   }
-  hand.pointing = ah.curl.index < 0.35;   // index straight: it can press the watch
+  hand.pointing = ah.curl.index < 0.35;   // index straight: it can press buttons
 }
 
 // ---------- Hands ----------
@@ -2036,7 +2037,7 @@ function release(h, teleporting = false) {
     const L = b.heldLink;
     b.heldLink = null;
     if (L) { L.v.copy(h.vel).multiplyScalar(THROW_MULT); L.w.copy(h.ang); }
-    b.sleeping = false;
+    b.sleeping = false; b.thrownAt = stabs.time;
     launchIfBuried(b);
     return;
   }
@@ -2136,10 +2137,10 @@ function rip(b, hA, hB) {
 
 // ---------- Physics ----------
 // If point p is inside a collider, return the shallowest way out of the deepest box it is in.
-const _pn = new THREE.Vector3();
+const _pn = new THREE.Vector3(), boxes = createBoxFinder();
 function pointInCollider(p, out) {
   let best = 0;
-  for (const c of colliders) {
+  for (const c of boxes.near(colliders, p.x, p.z)) {
     if (isGround(c)) {   // the ground pushes straight up, however deep (even from under it)
       if (!overGround(c, p) || p.y >= c.max.y) continue;
       const d = c.max.y - p.y;
@@ -2990,7 +2991,7 @@ function spawnApe(x, y, z, id = 0, opts = {}) {
 // how much of its bounding box each part fills (mass): the big round cartoon head much less than the rest,
 // so a body held up by one hand hangs head up, below the shoulder
 const RAG_FILL = { head: 0.3, skull: 0.3 };
-const RAG = { sub: 8, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, maxPop: 2, maxTurn: 6, maxSpin: 22, maxSpeed: 9, maxShove: 1.5, recoil: [1, 7], hang: [16, 9], holdK: 4000, holdDamp: 12, density: 450 };
+const RAG = { sub: 8, thrift: 3 /* (beyond the limit of gore/limits.js) */, jointDamp: 3, linDamp: 0.05, angDamp: 0.4, friction: 0.8, maxPop: 2, maxTurn: 6, maxSpin: 22, maxSpeed: 9, maxShove: 1.5, recoil: [1, 7], hang: [16, 9], holdK: 4000, holdDamp: 12, density: 450 };
 // What stops a dummy from jumping when it is ripped (Shady, Dec 23: "when you try to rip them they some times can
 // glitch"): a stretched joint goes back at recoil[0] m/s + recoil[1] m/s per m of gap (it closed in one frame, so the
 // arms shot across at 100+ m/s when something tore); a joint bent past its limit turns back at maxTurn rad/s; an arm
@@ -3346,7 +3347,7 @@ function stepRagdoll(b, dt) {
   }
   const sec = spit && b.primary ? b.primary : b.secondary, soft = sec && sec.ragLink && sec.ragLink !== held && R.links.includes(sec.ragLink) ? sec : null;
   if (b.spasm > 0) wounds.shudder(b, dt);
-  const N = RAG.sub, h = dt / N, g = P.gravity;
+  const N = b.thrift ? RAG.thrift : RAG.sub, h = dt / N, g = P.gravity;
   let impact = 0, touched = false;
   for (let s = 0; s < N; s++) {
     for (const L of R.links) {
@@ -3506,7 +3507,8 @@ function stepRagdoll(b, dt) {
   // one that only creeps and trembles (wedged on a step, a limb folded under it) is brought to rest
   R.slow = lies && R.links.every((L) => L.v.lengthSq() < 0.06 && L.w.lengthSq() < 4) ? R.slow + dt : 0;
   R.settle = R.slow > 1.2 ? Math.max(0.7, 1 - (R.slow - 1.2) * 0.08) : 1;
-  if (R.still > 0.5 || R.slow > 3.5) { for (const L of R.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); } b.sleeping = true; R.still = R.slow = 0; }
+  if (b.thrift && lies) R.settle = Math.min(R.settle, 0.93);   // (one too many: it comes to rest where it lies)
+  if (R.still > (b.thrift ? 0.15 : 0.5) || R.slow > (b.thrift ? 1 : 3.5)) { for (const L of R.links) { L.v.set(0, 0, 0); L.w.set(0, 0, 0); } b.sleeping = true; R.still = R.slow = 0; }
   ragToNodes(b);
   if (R.root.x.y < -10) removeBody(b);
 }
@@ -4051,6 +4053,7 @@ const STAB = {
   cool: 0.25,    // s before that part can stab again
 };
 const stabs = [];   // bones stuck in a body while a hand here holds them
+stabs.rest = 0;     // s, when a part nobody threw may look for something to go into again
 stabs.time = 0;     // s, counted by stepStabs (cooldowns)
 const stabRaycaster = new THREE.Raycaster();
 stabRaycaster.layers.enable(HIDDEN);
@@ -4070,12 +4073,14 @@ function stabRay(W, a, b) {
   stabRaycaster.near = 0;
   stabRaycaster.far = len + 0.004;
   let best = null;
+  stabRay.looked = false;
   for (const T of bodies) {
     if (T === W || !T.pieces || T.netHeld || T.obj.position.distanceToSquared(b) > 2.5) continue;
     for (const tp of T.pieces) {
       _stabP.copy(b);
       tp.node.worldToLocal(_stabP);
       if (tp.kit.box.distanceToPoint(_stabP) > 0.02) continue;   // the tip has to be at least near the part
+      stabRay.looked = true;
       for (const h of stabRaycaster.intersectObject(tp.node, true)) {
         if (h.object.userData.noStab || !h.face) continue;
         _stabN.copy(h.face.normal).transformDirection(h.object.matrixWorld);
@@ -4240,6 +4245,12 @@ function stepStabs(dt) {
   // new stabs: a bone moving fast, point first, into a body
   for (const W of bodies) {
     if (!W.pieces || !W.rag) continue;
+    if (!W.primary && (W.sleeping || W.pinned)) {   // it isn't going anywhere
+      if (!W.bladesOff) { W.bladesOff = true; for (const p of W.pieces) if (p.blades) for (const bl of p.blades) bl.prevOk = false; }
+      continue;
+    }
+    W.bladesOff = false;
+    const sure = W.primary || stabs.time - (W.thrownAt ?? -9) < 3;   // in a hand or thrown: it looks every frame; the others take turns (a look is slow)
     const free = !W.primary && !W.netHeld && !W.pinned && !W.sleeping && !W.lodge;
     const can = (W.primary || free) && !stabs.some((S) => S.W === W) && !W.lodge && stabs.time >= (W.stabCool ?? 0);
     for (const p of W.pieces) {
@@ -4248,12 +4259,15 @@ function stepStabs(dt) {
         bladeWorld(p, bl, _stabT, _stabA);
         if (can && bl.prevOk) {
           _stabD.subVectors(_stabT, bl.prev);
-          const speed = _stabD.length() / dt;
-          if (speed > STAB.speed && speed < 25 && _stabD.dot(_stabA) > STAB.cone * _stabD.length()) {
+          const speed = _stabD.length() / (dt + (bl.gap ?? 0));
+          if (speed > STAB.speed && speed < 25 && _stabD.dot(_stabA) > STAB.cone * _stabD.length() && (sure || stabs.time >= stabs.rest || (bl.gap ?? 0) > 0.1)) {
             const hit = stabRay(W, _stabP.copy(bl.prev).addScaledVector(_stabA, -0.01), _stabT);
+            if (!sure && !hit && stabRay.looked) stabs.rest = stabs.time + LIMITS.rest;
             if (hit) { startStab(W, p, bl, hit, speed, _stabA.clone()); bladeWorld(p, bl, _stabT, _stabA); }
           }
         }
+        if (can && bl.prevOk && !sure && stabs.time < stabs.rest && (bl.gap ?? 0) < 0.1) { bl.gap = (bl.gap ?? 0) + dt; continue; }   // not its turn: next time it looks along all of the way it went since
+        bl.gap = 0;
         bl.prev.copy(_stabT);
         bl.prevOk = true;
       }
@@ -4406,8 +4420,9 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB?.kind === 'torso' && pA.kind === 'torso' && tearing.auto(b, 0.34)) return;   // (it tears by itself)
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return pLife.reduce((n, l) => n + (l > 0), 0); } };
+window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return blood.live; } };
 window.__proto.marks = marks;
+Object.assign(window.__proto, { boxes, LIMITS });
 window.__proto.prints = prints;
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
@@ -5580,8 +5595,13 @@ document.getElementById('goreLow').addEventListener('change', (e) => { settings.
 
 // ---------- Wrist watch (right wrist): poke - / + with the other hand's fingers ----------
 const WATCH_R = 0.035;   // m, face radius
+// Shady (Dec 23): "make the buttons on the watch easier to click". The face grows and rises off the arm while a
+// finger is near it (grow: times, lift: m, near / far: m from the finger to the watch, time: s), so its buttons are big.
+// A press counts from `front` m before the face to `back` m behind it, up to `slack` m beside the button, and the
+// button lets go once the finger is `off` m in front again. curl: how far the trigger may be pulled (a finger can rest on it).
+const WATCH_POP = { grow: 1.75, lift: 0.02, near: 0.17, far: 0.24, time: 0.1, front: 0.01, back: 0.045, slack: 0.006, off: 0.02, curl: 0.6 };
 const watchCanvas = document.createElement('canvas');
-watchCanvas.width = watchCanvas.height = 256;
+watchCanvas.width = watchCanvas.height = 512;   // (drawn in units of 256)
 const watchCtx = watchCanvas.getContext('2d');
 const watchTex = new THREE.CanvasTexture(watchCanvas);
 const watch = new THREE.Group();
@@ -5593,6 +5613,10 @@ watchCase.rotation.x = Math.PI / 2;
 watchCase.position.z = -0.006;
 const watchFace = new THREE.Mesh(new THREE.CircleGeometry(WATCH_R, 32), new THREE.MeshBasicMaterial({ map: watchTex }));
 watchFace.position.z = 0.0005;
+const watchBack = new THREE.Mesh(new THREE.CylinderGeometry(WATCH_R + 0.0015, WATCH_R + 0.0015, 0.003, 32), watchCase.material);   // the grown face's own back and rim
+watchBack.rotation.x = Math.PI / 2;
+watchBack.position.z = -0.002;
+watchFace.add(watchBack);
 const strap = new THREE.Mesh(new THREE.TorusGeometry(0.047, 0.007, 6, 24), new THREE.MeshLambertMaterial({ color: 0x1a1c20 }));
 strap.position.set(0, 0, -0.056);   // wraps the forearm under the case
 strap.rotation.y = Math.PI / 2;
@@ -5621,46 +5645,52 @@ function wearWatch() {
 let watchAttached = false;
 let watchDirty = true;
 
-// buttons in face-local coordinates (canvas u,v 0..256 maps onto the face)
+// buttons in face-local coordinates (canvas u,v 0..256 maps onto the face); w, h: their size on the canvas
 const uvToLocal = (u, v) => new THREE.Vector2((u / 256 - 0.5) * 2 * WATCH_R, (0.5 - v / 256) * 2 * WATCH_R);
 const WATCH_BUTTONS = [
-  { key: 'volume', dir: -1, u: 56, v: 96 }, { key: 'volume', dir: 1, u: 200, v: 96 },
-  { key: 'brightness', dir: -1, u: 56, v: 140 }, { key: 'brightness', dir: 1, u: 200, v: 140 },
-  { key: 'height', dir: -1, step: 0.05, u: 56, v: 184 }, { key: 'height', dir: 1, step: 0.05, u: 200, v: 184 },
-  { key: 'goreLow', toggle: true, u: 128, v: 221 },
-].map((b) => ({ ...b, at: uvToLocal(b.u, b.v), down: false, hold: 0 }));
-const BUTTON_R = 0.012;   // m, how close a fingertip must be to a button
+  { key: 'volume', dir: -1, u: 53, v: 78 }, { key: 'volume', dir: 1, u: 203, v: 78 },
+  { key: 'brightness', dir: -1, u: 53, v: 126 }, { key: 'brightness', dir: 1, u: 203, v: 126 },
+  { key: 'height', dir: -1, step: 0.05, u: 53, v: 174 }, { key: 'height', dir: 1, step: 0.05, u: 203, v: 174 },
+  { key: 'goreLow', toggle: true, u: 128, v: 221, w: 116, h: 38 },
+].map((b) => ({ w: 62, h: 42, ...b, at: uvToLocal(b.u, b.v), down: false, hold: 0 }));
+let watchAim = null;   // the button under the finger: it lights up before it is pressed
 
 function drawWatch() {
   const c = watchCtx;
+  c.setTransform(2, 0, 0, 2, 0, 0);
   c.fillStyle = '#0c0f14'; c.fillRect(0, 0, 256, 256);
   c.fillStyle = '#1b2230'; c.beginPath(); c.arc(128, 128, 126, 0, Math.PI * 2); c.fill();
   c.textAlign = 'center';
   const now = new Date();
-  c.fillStyle = '#ffffff'; c.font = 'bold 34px monospace';
-  c.fillText(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, 128, 50);
-  const row = (label, value, max, v) => {
-    c.font = '18px monospace'; c.fillStyle = '#9aa6b8';
-    c.fillText(label, 128, v - 18);
-    c.fillStyle = '#333a44'; c.fillRect(84, v - 7, 88, 14);
-    c.fillStyle = '#ffa531'; c.fillRect(84, v - 7, 88 * (value / max), 14);
-    for (const [u, sym] of [[56, '-'], [200, '+']]) {
-      const pressed = WATCH_BUTTONS.some((b) => b.u === u && b.v === v && b.down);
-      c.fillStyle = pressed ? '#ffa531' : '#2a3140';
-      c.beginPath(); c.arc(u, v, 22, 0, Math.PI * 2); c.fill();
-      c.fillStyle = pressed ? '#000' : '#fff'; c.font = 'bold 34px monospace';
-      c.fillText(sym, u, v + 12);
+  c.fillStyle = '#ffffff'; c.font = 'bold 30px monospace';
+  c.fillText(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, 128, 42);
+  const pill = (b, color) => {
+    c.fillStyle = b.down ? '#ffa531' : color;
+    c.beginPath(); c.roundRect(b.u - b.w / 2, b.v - b.h / 2, b.w, b.h, 17); c.fill();
+    if (b === watchAim && !b.down) { c.strokeStyle = '#ffa531'; c.lineWidth = 4; c.stroke(); }
+    c.fillStyle = b.down ? '#000' : '#fff';
+  };
+  const row = (key, label, value, share) => {
+    const pair = WATCH_BUTTONS.filter((b) => b.key === key), v = pair[0].v;
+    c.font = '15px monospace'; c.fillStyle = '#9aa6b8';
+    c.fillText(label, 128, v - 9);
+    c.font = 'bold 19px monospace'; c.fillStyle = '#ffffff';
+    c.fillText(value, 128, v + 9);
+    c.fillStyle = '#333a44'; c.fillRect(92, v + 14, 72, 5);
+    c.fillStyle = '#ffa531'; c.fillRect(92, v + 14, 72 * share, 5);
+    for (const b of pair) {
+      pill(b, '#34405a');
+      c.font = 'bold 40px monospace';
+      c.fillText(b.dir < 0 ? '-' : '+', b.u, b.v + 13);
     }
   };
-  row(`VOL ${Math.round(settings.volume * 100)}%`, settings.volume, 1, 96);
-  row(`LIGHT ${Math.round(settings.brightness * 100)}%`, settings.brightness, 2, 140);
-  row(`HEIGHT ${Math.round(settings.height * 100)}cm`, settings.height - 0.5, 0.4, 184);
-  // reduced-gore toggle: a pill in the middle
-  const gb = WATCH_BUTTONS.find((b) => b.toggle);
-  c.fillStyle = gb.down ? '#ffa531' : settings.goreLow ? '#3a5a3a' : '#5a1a1e';
-  c.beginPath(); c.roundRect(78, 206, 100, 30, 15); c.fill();
-  c.fillStyle = gb.down ? '#000' : '#fff'; c.font = 'bold 17px monospace';
-  c.fillText(settings.goreLow ? 'GORE LOW' : 'GORE FULL', 128, 227);
+  row('volume', 'VOL', `${Math.round(settings.volume * 100)}%`, settings.volume);
+  row('brightness', 'LIGHT', `${Math.round(settings.brightness * 100)}%`, settings.brightness / 2);
+  row('height', 'HEIGHT', `${Math.round(settings.height * 100)}cm`, (settings.height - 0.5) / 0.4);
+  const gb = WATCH_BUTTONS.find((b) => b.toggle);   // reduced gore
+  pill(gb, settings.goreLow ? '#3a5a3a' : '#5a1a1e');
+  c.font = 'bold 18px monospace';
+  c.fillText(settings.goreLow ? 'GORE LOW' : 'GORE FULL', gb.u, gb.v + 6);
   watchTex.needsUpdate = true;
   watchDirty = false;
 }
@@ -5672,31 +5702,50 @@ function pressWatch(b) {
   playSound('click', _wTip, 0.7);
 }
 
-const _wTip = new THREE.Vector3(), _wLocal = new THREE.Vector3();
+const _wTip = new THREE.Vector3(), _wLocal = new THREE.Vector3(), _wEye = new THREE.Vector3();
+let watchOpen = false, watchGrown = 0, watchSpent = false;   // spent: this poke has pressed its button; lift the finger for another
+// how far the fingertip is beside a button (m, as grown now)
+function besideButton(b) {
+  const m = (2 * WATCH_R) / 256, s = watchFace.scale.x;
+  return Math.hypot(Math.max(0, Math.abs(_wLocal.x - b.at.x) - (b.w / 2) * m), Math.max(0, Math.abs(_wLocal.y - b.at.y) - (b.h / 2) * m)) * s;
+}
 function stepWatch(dt, wearer) {
-  // tip of the other hand's index finger, while it is straight (trigger not pressed)
-  const poker = hands.find((h) => h !== wearer && h.source);
-  if (!poker) return;
-  if (!poker.pointing) { for (const b of WATCH_BUTTONS) if (b.down) { b.down = false; watchDirty = true; } return; }
-  if (!indexTip(poker, _wTip)) return;   // (the finger you see)
-  watchFace.updateMatrixWorld();
-  _wLocal.copy(_wTip);
-  watchFace.worldToLocal(_wLocal);
-  // only the closest button under the fingertip counts, so neighbours never fire together
-  let nearest = null, nearestD = BUTTON_R;
-  if (Math.abs(_wLocal.z) < 0.025) {
-    for (const b of WATCH_BUTTONS) {
-      const d = Math.hypot(_wLocal.x - b.at.x, _wLocal.y - b.at.y);
-      if (d < nearestD) { nearest = b; nearestD = d; }
+  // tip of the other hand's index finger (the finger you see), while it isn't curled in
+  const W = WATCH_POP, poker = hands.find((h) => h !== wearer && h.source);
+  const pokes = poker?.apeHand.curl.index < W.curl && !poker.held && !!indexTip(poker, _wTip);
+  // the face grows for a finger that comes from its front, while you can see it
+  if (pokes) {
+    _wLocal.copy(_wTip); watch.updateWorldMatrix(true, false); watch.worldToLocal(_wLocal);
+    const seen = watch.worldToLocal(camera.getWorldPosition(_wEye)).z > 0;
+    watchOpen = seen && _wLocal.z > -W.back && _wLocal.length() < (watchOpen ? W.far : W.near);
+  } else watchOpen = false;
+  watchGrown = Math.min(1, Math.max(0, watchGrown + (watchOpen ? dt : -dt) / W.time));
+  const k = watchGrown * watchGrown * (3 - 2 * watchGrown), size = 1 + (W.grow - 1) * k;
+  watchFace.scale.set(size, size, 1);
+  watchFace.position.z = 0.0005 + W.lift * k;
+  // the button under the fingertip: only the closest one counts, so neighbours never fire together
+  let aim = null, z = Infinity;
+  if (watchOpen && watchGrown === 1) {
+    watchFace.updateWorldMatrix(false, false);
+    _wLocal.copy(_wTip); watchFace.worldToLocal(_wLocal);
+    z = _wLocal.z;
+    let best = W.slack;
+    if (z > -W.back) for (const b of WATCH_BUTTONS) {
+      const d = besideButton(b) - (b.down ? W.slack : 0);   // (one that is down isn't lost to a shaky finger)
+      if (d < best) { aim = b; best = d; }
     }
   }
+  if (z > W.off) watchSpent = false;
+  if (aim !== watchAim) { watchAim = aim; watchDirty = true; }
   for (const b of WATCH_BUTTONS) {
-    const on = b === nearest;
-    if (on && !b.down) { b.down = true; b.hold = 0; pressWatch(b); pulse(poker, 0.3, 20); pulse(wearer, 0.15, 15); watchDirty = true; }
-    else if (on) {
+    if (b.down) {
+      if (b !== aim || z > W.off) { b.down = false; watchDirty = true; continue; }
       b.hold += dt;
-      if (!b.toggle && b.hold > 0.45) { b.hold -= 0.15; pressWatch(b); pulse(poker, 0.2, 15); }   // hold to repeat
-    } else if (b.down) { b.down = false; watchDirty = true; }
+      if (!b.toggle && b.hold > 0.55) { b.hold -= 0.15; pressWatch(b); pulse(poker, 0.2, 15); }   // hold to repeat
+    } else if (b === aim && z < W.front && !watchSpent) {
+      b.down = watchSpent = true; b.hold = 0;
+      pressWatch(b); pulse(poker, 0.5, 30); pulse(wearer, 0.15, 15); watchDirty = true;
+    }
   }
 }
 let watchTimer = 0;
@@ -6166,9 +6215,12 @@ function frameError(e, what) {
 }
 function run(steps, dt) { for (const step of steps) { try { step(dt); } catch (e) { frameError(e, step.name); } } }
 
+const loose = createLoose({ bodies, eye: (v) => camera.getWorldPosition(v), slow: () => !FX.value });   // how many torn parts are worked out in full (gore/limits.js)
+window.__proto.loose = loose;
 const lodged = [];   // parts stuck in another body (stepStabs: lodge) move after everything else has, so they don't lag
 const STEPS = [
   function you(dt) { if (renderer.xr.isPresenting) stepYou(dt); else stepPreview(dt); },
+  function limitsStep(dt) { boxes.step(dt); loose.step(); },
   function bodiesStep(dt) {
     lodged.length = 0;
     for (const b of bodies.slice()) {
