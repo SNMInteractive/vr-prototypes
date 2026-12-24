@@ -9,9 +9,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
+// shop: where the store shows it ('head', 'face' or 'back') and its colour there (none: not in the store).
+// A new piece = an entry here and its node in cosmetics.glb: it takes the next free stand of its section.
 export const COSMETICS = [
-  { id: 'hat', bit: 1, node: 'COS_TopHat', mount: 'head', name: 'Top hat' },
-  { id: 'glasses', bit: 2, node: 'COS_Glasses', mount: 'head', name: 'Blue glasses' },
+  { id: 'hat', bit: 1, node: 'COS_TopHat', mount: 'head', name: 'Top hat', shop: { section: 'head', color: 0xd8a040 } },
+  { id: 'glasses', bit: 2, node: 'COS_Glasses', mount: 'head', name: 'Blue glasses', shop: { section: 'face', color: 0x3a8ae0 } },
   { id: 'badge', bit: 4, node: 'COS_DevBadge', mount: 'chest', name: 'DEV badge', dev: true },   // devs only, once player IDs exist
 ];
 export const ALL_COSMETICS = COSMETICS.reduce((m, c) => m | c.bit, 0);
