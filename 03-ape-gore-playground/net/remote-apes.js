@@ -9,10 +9,12 @@
 // Numbers come as integers to keep messages short (net.js myPose): positions in mm, rotations x 10000,
 // curls and the jaw x 100.
 // They also send where their hands are (the baboon game needs them, and poses a remote baboon from them)
-// and their flashlight: a faint beam for everyone, and real light from the two nearest.
+// and their flashlight: the torch in their hand with its lit glass and glare (look/torch.js) and a faint beam for
+// everyone, and real light from the two nearest.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { shrinkPlayerHands } from '../look/hands.js';
+import { loadTorch, TORCH_IN_FIST } from '../look/torch.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { Timeline, bracket, lerpN, nlerpQ } from './smooth.js';
 export const COATS = [0xd8643a, 0x48a858, 0xc8a832, 0x9a5ad0, 0x3aa8c8, 0xd05088, 0x8a6a4a, 0xe0e0e8];
@@ -72,7 +74,7 @@ export function createRemoteApes(G) {
     const beam = new THREE.Mesh(BEAM_GEO, beamMat);
     beam.visible = false;
     G.scene.add(beam);
-    const p = { nr, color, group, head, tag, beam, snaps: [], tl: new Timeline(), st: newState(), ape: null, seen: 0, hands: null, flash: false, fdir: new THREE.Vector3(0, 0, -1), look: {} };
+    const p = { nr, color, group, head, tag, beam, snaps: [], tl: new Timeline(), st: newState(), ape: null, seen: 0, hands: null, flash: 0, fdir: new THREE.Vector3(0, 0, -1), look: {} };
     players.set(nr, p);
     if (kit) p.ape = buildApe(p);
     return p;
@@ -84,7 +86,8 @@ export function createRemoteApes(G) {
     G.spatter?.removeHost(nr);
     p.group.removeFromParent();
     p.beam.removeFromParent();
-    p.tag.material.map.dispose(); p.tag.material.dispose();
+    p.torch?.removeFromParent();
+    p.tag.material.map.dispose();
     // (only what this ape has for itself: its fur's picture is every ape's, and yours, and had to be sent again)
     p.group.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
     players.delete(nr);
@@ -281,12 +284,15 @@ export function createRemoteApes(G) {
         p.curls = p.curls ?? { L: {}, R: {} };
         ['L', 'R'].forEach((S, n) => { const c = p.curls[S]; c.index = st.c[n * 3] ?? 0; c.big = st.c[n * 3 + 1] ?? 0; c.thumb = st.c[n * 3 + 2] ?? 0; });
       } else p.hands = null;
-      p.flash = !!st.f && !!p.hands;
+      p.flash = p.hands ? st.f : 0;   // 1: in the right hand, 2: in the left
       if (st.fd) p.fdir.set(st.fd[0], st.fd[1], st.fd[2]).normalize();
     }
     stepFlashlights();
   }
-  // beams for every lit flashlight, real light for the nearest few
+  // The torch and its beam for every lit flashlight, real light for the nearest few. The torch sits in their fist as
+  // yours does in yours; light and beam start at its glass (at the hand until the model has loaded).
+  let torchModel = null;
+  loadTorch().then((m) => { torchModel = m; }).catch(() => {});   // (index.html says so)
   const _cam = new THREE.Vector3(), _fq = new THREE.Quaternion(), _z = new THREE.Vector3(0, 0, -1);
   function stepFlashlights() {
     G.camera.getWorldPosition(_cam);
@@ -294,18 +300,27 @@ export function createRemoteApes(G) {
     for (const p of players.values()) {
       const on = p.group.visible && p.flash && !p.look.hidden;
       p.beam.visible = on;
+      if (p.torch) p.torch.visible = on && !p.inside;
       if (!on) continue;
-      p.beam.position.copy(p.hands.R);
+      const S = p.flash === 2 ? 'L' : 'R', at = (p.lens ??= new THREE.Vector3()).copy(p.hands[S]);
+      if (torchModel) {
+        if (!p.torch) G.scene.add(p.torch = torchModel.make());
+        p.torch.visible = !p.inside;
+        p.torch.quaternion.copy(p.handQ[S]);
+        p.torch.position.copy(TORCH_IN_FIST).applyQuaternion(p.handQ[S]).add(at);
+        at.copy(torchModel.light).applyQuaternion(p.handQ[S]).add(p.torch.position);
+      }
+      p.beam.position.copy(at);
       p.beam.quaternion.copy(_fq.setFromUnitVectors(_z, p.fdir));
       lit.push(p);
     }
-    lit.sort((a, b) => a.hands.R.distanceToSquared(_cam) - b.hands.R.distanceToSquared(_cam));
+    lit.sort((a, b) => a.lens.distanceToSquared(_cam) - b.lens.distanceToSquared(_cam));
     spots.forEach((l, i) => {
       const p = lit[i];
       l.intensity = p ? 40 : 0;
       if (!p) return;
-      l.position.copy(p.hands.R);
-      l.target.position.copy(p.hands.R).add(p.fdir);
+      l.position.copy(p.lens);
+      l.target.position.copy(p.lens).add(p.fdir);
       l.target.updateMatrixWorld();
     });
   }
