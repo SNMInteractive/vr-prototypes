@@ -464,7 +464,7 @@ export function createCutting(D) {
     const ape = r.p.ape;
     ape.gutsOut = true;
     for (const e of done) for (const q of [e.p, ...e.made]) if (q.midFace) { for (const m of q.midFace.organs) if (m.userData.organ === 'small_intestine') m.removeFromParent(); q.midFace.organs = q.midFace.organs.filter((m) => m.userData.organ !== 'small_intestine'); }
-    for (const [q, c] of low) { q.node.updateWorldMatrix(true, false); D.guts.pour(q.node, c.origin.clone().sub(q.kit.center).addScaledVector(c.n, -0.01), c.n, q.kit.box, { count: 2, len: 1.2, wide: 0.034, secs: 1.8, push: 0.8, quiet }); }
+    for (const [q, c] of low) { q.node.updateWorldMatrix(true, false); D.guts.pour(q.node, c.origin.clone().sub(q.kit.center).addScaledVector(c.n, -0.01), c.n, q.kit.box, { count: 2, len: 1.2, wide: 0.034, secs: 6, push: 0.5, quiet }); }
   }
 
   // you cut: here, and for the others
