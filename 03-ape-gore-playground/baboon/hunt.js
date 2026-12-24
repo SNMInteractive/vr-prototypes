@@ -7,6 +7,7 @@
 // The playground has more than one at a time, and dummies to bite: monsters() (their numbers), dummies() (bodies).
 import * as THREE from 'three';
 import { createBaboon } from './monster.js';
+import { bloodPlan } from './skin.js';
 
 const BABOON_SCALE_PLAYER = 1.6;   // the baboon player's hands and eyes are this much bigger (long arms, a giant)
 // What Bonegrin's hand takes hold of: the part of an ape whose surface is nearest its palm, within GRAB.reach.
@@ -62,6 +63,12 @@ export function createHunt(G, kit, X) {
     m.kit = of;
     m.dripT = 0;
     X.map.group.add(m.root);
+    if (G.spatter) {   // what lands on it stays on it, and it has blood on it from the start (skin.js)
+      const skins = m.bloodSkins(), plan = bloodPlan(skins[0]);
+      G.spatter.addHost(m, skins, m.skins.map((o) => o.material), () => m.root.visible && X.map.group.visible, { size: 2048, middle: 'Spine02', round: 1.9, near: 2.1, dress: plan });
+      const gone = m.dispose;
+      m.dispose = () => { G.spatter.removeHost(m); gone(); };
+    }
     return m;
   }
   // blood drips off its claws and mouth while it moves
