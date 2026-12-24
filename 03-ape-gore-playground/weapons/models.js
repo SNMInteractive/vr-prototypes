@@ -59,7 +59,7 @@ export const SPEC = {
   // breaks: m/s into something that breaks it, throw: x your hand's speed, rag: m up to the burning end
   molotov: { name: 'MOLOTOV', breaks: 2.2, throw: 1.4, rag: 0.175, push: 0, burns: true },
   // the Jawsaw (jawsaw.js): held like a gun, but its chain cuts what it is held into; dmg: a bite (SAW.tick s apart) out of a player
-  jawsaw: { gun: true, saw: true, name: 'JAWSAW', how: 'SAWN APART', dmg: 12, ammo: 1, push: 0.25 },
+  jawsaw: { gun: true, saw: true, blunt: true, name: 'JAWSAW', how: 'SAWN APART', dmg: 12, ammo: 1, push: 0.25 },
   fruit: { name: 'BONE FRUIT' },
   bone: { name: 'BROKEN BONE', push: 1.1 },   // sticking out of a torn-off part (gore/duel.js): not a thing you pick up by itself
   fist: { name: 'FIST', push: 1.7 },          // your own (gore/punch.js)

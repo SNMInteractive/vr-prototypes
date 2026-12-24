@@ -123,7 +123,7 @@ export function jawsawSounds(buf, SND) {
 }
 
 // ---------- in your hands, and in the others' ----------
-// A: what arms.js lends it: { hands, X, W, sound, shapesOf, segSeg, rayWorld, clear, bleed, mark, handSide, code(kind) }
+// A: what arms.js lends it: { hands, X, W, sound, shapesOf, segSeg, rayWorld, clear, bleed, scar, headOf, mark, handSide, code(kind) }
 export function createSaws(G, A) {
   const { X, W, sound } = A, V = () => new THREE.Vector3();
   const _a = V(), _b = V(), _u = V(), _n = V(), _w = V(), _v = V(), _v2 = V(), _eye = V(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), HANDLE = new THREE.Vector3().fromArray(SAW.handle), CORD = new THREE.Vector3().fromArray(SAW.cord), clamp = THREE.MathUtils.clamp;
@@ -254,9 +254,12 @@ export function createSaws(G, A) {
     for (const y of X.dummies()) each(y, y.shapes, (s, at, n, dir) => { y.hit(n); W.spray(at, _v.copy(dir).negate(), 0xc8a452, 8); });
     if (X.live()) for (const nr of X.foes()) each(nr, A.shapesOf(nr), (s, at, n, dir) => {
       if (!A.clear(G.camera.getWorldPosition(_eye), at)) return;
-      A.bleed(at, dir, n * 2); G.emitBlood(at, _v.copy(_u).addScaledVector(_w.subVectors(_a, _b).normalize(), 0.7).normalize(), 16, 3, 0.7);
-      sound('grind', at, 0.8, 0.8, 3); A.mark(H.h, s.part === 'head');
-      X.send({ k: 'hit', v: nr, n: Math.round(n), p: s.part, w: A.code('jawsaw'), d: [dir.x, dir.y, dir.z].map((c) => Math.round(c * 100) / 100), a: [at.x, at.y, at.z].map((c) => Math.round(c * 100) / 100) });
+      const fine = (v) => [v.x, v.y, v.z].map((c) => Math.round(c * 100) / 100), into = V().subVectors(s.a, s.b).multiplyScalar(-0.5).add(s.a).sub(at).setY(0).normalize();
+      // every third bite leaves a gash: where from their head, how the bar lay, which way in, how hard (arms.js, scar)
+      const c = (H.bites = (H.bites ?? 0) + 1) % 3 === 1 ? [V().subVectors(at, A.headOf(nr)).toArray().map((x) => Math.round(x * 1000) / 1000), fine(_w.subVectors(_b, _a).normalize()), fine(into), 90] : undefined;
+      A.bleed(at, dir, n * 2, c ? A.scar(nr, 'jawsaw', at, dir, c, true) : false); G.emitBlood(at, _v.copy(_u).addScaledVector(_w.subVectors(_a, _b).normalize(), 0.7).normalize(), 16, 3, 0.7);
+      sound('grind', at, 0.8, 0.8, 3); G.playSound('slice', at, 0.5); A.mark(H.h, s.part === 'head');
+      X.send({ k: 'hit', v: nr, n: Math.round(n), p: s.part, w: A.code('jawsaw'), d: fine(dir), a: fine(at), c });
     });
     // the nose or the teeth on a wall: sparks
     _w.subVectors(_b, _a); const len = _w.length(); _w.divideScalar(len);

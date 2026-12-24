@@ -17,6 +17,7 @@ import { KINDS, SPEC, stands } from './models.js';
 import { createFlight } from './flight.js';
 import { createSaws, SAW } from './jawsaw.js';
 import { GRAB } from '../baboon/hunt.js';
+import { GASH } from '../gore/holes.js';
 import { BABOON_EYE_HEIGHT } from '../baboon/monster.js';
 
 const HEADSHOT = 2, REACH = 0.32;
@@ -429,6 +430,22 @@ export function createArms(G, W, sound, X) {
     if (kind !== 'shotgun') W.shell(_v.copy(o).addScaledVector(d, kind === 'rifle' ? -0.62 : -0.22), _v2.crossVectors(d, UP).normalize());
     sound(kind, o, kind === 'shotgun' ? 1.8 : kind === 'rifle' ? 2 : kind === 'smg' ? 1 : 1.3, 1, kind === 'shotgun' || kind === 'rifle' ? 6 : 4.5);
   }
+  // What a blade, a bolt or a broken bone leaves in the skin of a living player (gore/holes.js), for whoever sees it.
+  // c: how a blade lay (stepBlade). -> true: it paints its own blood round it
+  const fine = (v) => [v.x, v.y, v.z].map((x) => Math.round(x * 1000) / 1000), _hp = new THREE.Vector3(), LOW = -0.42;   // m below the eyes: the belly
+  function headOf(nr) { const p = nr === myNr() ? null : G.NET.remote?.(nr); return p ? _hp.copy(p.head.position).add(p.group.position) : G.camera.getWorldPosition(_hp); }
+  function scar(nr, kind, at, d, c, mine) {
+    const sp = SPEC[kind], g = X.flesh?.GUN[kind], key = nr === myNr() ? 'me' : nr;
+    if (X.big(nr) || X.safe(nr) || sp?.club) return false;
+    if (c || sp?.flies?.cuts) {
+      const head = headOf(nr), off = c ? new THREE.Vector3().fromArray(c[0]) : at.clone().sub(head), y = off.y, out = Math.hypot(off.x, off.z);
+      const where = y > -GRAB.body.top + 0.03 && out < 0.2 ? GASH.head : out > GRAB.body.r + 0.05 ? GASH.limb : y > LOW ? GASH.chest : GASH.belly;
+      return G.holes.cut(key, { at: off.add(head), way: d.clone(), edge: c ? new THREE.Vector3().fromArray(c[1]) : new THREE.Vector3().crossVectors(d, UP).normalize(), into: c ? new THREE.Vector3().fromArray(c[2]) : d.clone(), k: c ? c[3] / 100 : 0.8, where, blunt: !!sp.blunt, mine });
+    }
+    if (kind !== 'bone' && !(sp?.flies && g)) return false;
+    G.holes.shot(key, _v.copy(at).addScaledVector(d, -0.3), d, g?.hole ?? 0.015, 0, mine);
+    return true;
+  }
   function bleed(at, d, dmg, shot = false) {
     G.emitBlood(at, _v2.copy(d).setY(d.y + 0.3).normalize(), Math.min(26, 5 + dmg * 0.25), 2.2, 1.1);
     if (!shot) G.spatter.hit(at, d, 0.013 + dmg / 4500, Math.min(1, dmg / 60));
@@ -469,7 +486,7 @@ export function createArms(G, W, sound, X) {
         let best = null;
         for (let i = 1; i <= 4; i++) {
           _ca.lerpVectors(H.prev.a, _ba, i / 4); _cb.lerpVectors(H.prev.b, _bb, i / 4);
-          for (const s of shapes) { const d = segSeg(_ca, _cb, s.a, s.b) - s.r - (sp.club?.r ?? 0); if (d < 0.02 && (!best || (s.part === 'head' && best.part !== 'head'))) best = { part: s.part, at: _c1.clone() }; }
+          for (const s of shapes) { const d = segSeg(_ca, _cb, s.a, s.b) - s.r - (sp.club?.r ?? 0); if (d < 0.02 && (!best || (s.part === 'head' && best.part !== 'head'))) best = { part: s.part, at: _c1.clone(), into: _c2.clone().sub(_c1).normalize(), edge: _cb.clone().sub(_ca).normalize() }; }
           if (best) break;
         }
         const cooling = best && now - (H.hits.get(key) ?? -9) < sp.cool;
@@ -483,9 +500,10 @@ export function createArms(G, W, sound, X) {
         const b = strike(shapesOf(nr), nr);
         if (!b || !clear(_eye, b.at)) continue;
         const dmg = Math.round(base * (b.part === 'head' ? 1.4 : b.part === 'body' ? 1 : 0.75)), dir = _sw.clone().normalize();
-        bleed(b.at, dir, dmg);
+        const c = sp.club ? undefined : [arr(_v.copy(b.at).sub(headOf(nr))), fine(b.edge), fine(b.into), Math.round(k * 100)];   // (for the gash: where from their head, how the blade lay, which way in, how hard)
+        bleed(b.at, dir, dmg, scar(nr, H.kind, b.at, dir, c, true));
         mark(H.h, b.part === 'head');
-        send({ k: 'hit', v: nr, n: dmg, p: b.part, w: KINDS.indexOf(H.kind), d: arr(dir), a: arr(b.at) });
+        send({ k: 'hit', v: nr, n: dmg, p: b.part, w: KINDS.indexOf(H.kind), d: arr(dir), a: arr(b.at), c });
       }
       if (now - H.clangT > 0.35 && !clear(H.prev.b, _bb)) {   // the tip ran into a wall
         H.clangT = now;
@@ -518,7 +536,7 @@ export function createArms(G, W, sound, X) {
     if (!sp) return;
     if (sp.jet) { if (d.v === myNr()) X.fire.catchMe(from); }
     else if (KINDS[d.w] === 'fist') G.punchFx(at, dir, Math.min(1, d.n / 24), d.p === 'head');
-    else { bleed(at, dir, d.n); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else { if (sp.saw) sound('grind', at, 1, 0.8, 3); G.playSound('slice', at, sp.saw ? 0.6 : 1); if (d.n > 40) G.playSound('crunch', at, 0.5, 1.1, 0.02); } }
+    else { bleed(at, dir, d.n, scar(d.v, KINDS[d.w], at, dir, d.c, false)); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else { if (sp.saw) sound('grind', at, 1, 0.8, 3); G.playSound('slice', at, sp.saw ? 0.6 : 1); if (d.n > 40) G.playSound('crunch', at, 0.5, 1.1, 0.02); } }
     X.takeHit(d.v, from, d.n, d.p, KINDS[d.w], dir, d);
   }
 
@@ -604,8 +622,8 @@ export function createArms(G, W, sound, X) {
   function clearAll() { emptyHands(); clearItems(); air.clear(); saws.hush(); saws.hush(); for (const nr of [...theirs.keys()]) forget(nr); }
 
   const GRIPS = { fruit: { index: 0.45, big: 0.5, thumb: 0.4, wide: true }, melee: { index: 0.9, big: 0.95, thumb: 0.9 }, molotov: { index: 0.88, big: 0.92, thumb: 0.85 }, grenade: { index: 0.6, big: 0.68, thumb: 0.6 }, disc: { index: 0.9, big: 0.95, thumb: 0.9 }, gun: { index: 0.38, big: 0.9, thumb: 0.85 } };
-  const saws = createSaws(G, { hands, X, W, sound, SPEC: SPEC.jawsaw, SND: X.SND, shapesOf, segSeg, rayWorld, hitN: _hitN, clear, bleed, mark, handSide, code: (kind) => KINDS.indexOf(kind) });
-  const air = createFlight(G, W, X, sound, { items, removeItem, rayWorld, wallSide: _hitN, rayApes, segSeg, shapesOf, clear, bleed, mark, arr });
+  const saws = createSaws(G, { hands, X, W, sound, SPEC: SPEC.jawsaw, SND: X.SND, shapesOf, segSeg, rayWorld, hitN: _hitN, clear, bleed, scar, headOf, mark, handSide, code: (kind) => KINDS.indexOf(kind) });
+  const air = createFlight(G, W, X, sound, { items, removeItem, rayWorld, wallSide: _hitN, rayApes, segSeg, shapesOf, clear, bleed, scar, mark, arr });
   return {
     air, saws, hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
     rayWorld, clear, shapesOf, segSeg, rayApes, fire, mark, bleed, code, list, setList, clearAll, handSide,
