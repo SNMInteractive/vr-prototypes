@@ -15,6 +15,7 @@
 // FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
 // nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
 // WALL_ONLY=1: pushing off walls and running along them.
+// MOVE_ONLY=1: smooth moving: two hands share a push, jumps and throws don't depend on the frame rate, strokes flow, turning.
 // FIRES_ONLY=1: only the Arena map's own fires, that they burn (IWER too).
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
@@ -1608,6 +1609,66 @@ async function mapFireChecks(browser) {
 
 // two map changes while the first room is still answering: you end up in the second map's room
 // walls never hold you: a push off one while you fly along it leaves you at the speed you pushed with, whatever
+// moving on your hands is smooth (move/flow.js)
+async function moveChecks(browser) {
+  const A = await openClient(browser, 'A');
+  const r = await A.evaluate(() => {
+    const P = window.__proto, hs = P.hands, rig = P.rig, D = 1 / 72, out = {};
+    P.G.renderer?.setAnimationLoop(null);
+    let y0 = 0;   // hand height at which it presses 1 cm into the ground
+    const set = (i, y, z) => hs[i].grip.position.set(i ? 0.3 : -0.3, y, z), step = (dt = D, real = dt) => P.stepLocomotion(dt, real), plant = () => { y0 = 0.05 - rig.position.y; };
+    const start = (z = 6) => {
+      P.G.camera.position.set(0, 0.8, 0); rig.quaternion.identity(); P.wallRun.stop();
+      for (const [i, h] of hs.entries()) {
+        h.source = { handedness: i ? 'right' : 'left', gamepad: { buttons: [{ value: 0 }, { value: 0 }], axes: [0, 0, 0, 0] } };
+        rig.add(h.grip); h.grip.matrixAutoUpdate = true; h.anchor = null; h.lastW = null; h.run = undefined; set(i, 0.5, 0);
+      }
+      rig.position.set(0, 0, z); P.velocity.set(0, 0, 0);
+      for (let k = 0; k < 20; k++) step();
+      plant();
+    };
+    // one hand pushes, the other just rests: both count, and nothing jumps when either lets go
+    out.pair = [0, 1].flatMap((mover) => [0, 1].map((lift) => {
+      start();
+      for (let k = 0; k < 20; k++) { set(mover, y0, -0.2 + k * 0.02); set(1 - mover, y0 - 0.004, -0.1); step(); }
+      const z = rig.position.z; set(lift, 0.4, 0); step();
+      return [+(6 - z).toFixed(3), +Math.abs(z - rig.position.z).toFixed(3)];
+    }));
+    // both hands just held on the ground: you stay where you are
+    start(); for (let k = 0; k < 720; k++) { for (const i of [0, 1]) set(i, y0 + 0.002 * Math.sin(k * 1.7 + i), 0.002 * Math.sin(k * 2.3 + i * 2)); step(); }
+    out.still = +Math.hypot(rig.position.x, rig.position.z - 6).toFixed(3);
+    // the same push at every frame rate, and with one frame that took far too long
+    const push = (hz, late) => {
+      start(); const T = 0.16; let t = 0, n = 0;
+      const at = (q) => { for (const i of [0, 1]) set(i, y0 - 0.7 * 2 / T * q * q, 0.7 * 2 / T * q * q); };
+      at(0); step(1 / hz);
+      while (t < T - 1e-6) { const real = Math.min(T - t, ++n === 3 && late ? 0.1 : 1 / hz); t += real; at(t); step(Math.min(real, 0.05), real); }
+      set(0, 0.6, 0.3); set(1, 0.6, 0.3); step(1 / hz);
+      return +P.velocity.length().toFixed(2);
+    };
+    out.launch = [36, 60, 72, 90, 120].map((hz) => push(hz)); out.late = push(72, true);
+    // running: strokes of 3 m/s, a tenth of a second between them
+    start(10); const sp = []; let was = -1;
+    for (let t = 0; t < 2.4; t += D) {
+      const k = Math.floor(t / 0.3), ph = t - k * 0.3, i = k % 2;
+      if (k !== was) { was = k; plant(); }
+      set(1 - i, 0.35, 0); set(i, ph < 0.2 ? y0 : 0.35, ph < 0.2 ? -0.3 + 3 * ph : 0.2);
+      const z = rig.position.z; step(); if (t > 0.8) sp.push((z - rig.position.z) / D);
+    }
+    out.run = [Math.min(...sp), Math.max(...sp)].map((x) => +x.toFixed(2));
+    for (const i of [0, 1]) set(i, 0.5, 0);
+    { const z = rig.position.z; for (let k = 0; k < 72; k++) step(); out.stops = [+(z - rig.position.z).toFixed(2), +P.velocity.length().toFixed(2)]; }
+    return out;
+  });
+  console.log('  moving', JSON.stringify(r));
+  ok(r.pair.every(([far, jump]) => far > 0.15 && far < 0.25 && jump < 0.02), `two hands share a push, and letting go with one doesn't throw you (went, jumped: ${r.pair.join(' | ')} m)`);
+  ok(r.still < 0.03, `hands held on the ground keep you there (${r.still} m in 10 s)`);
+  ok(Math.max(...r.launch) - Math.min(...r.launch) < 0.15 && Math.abs(r.late - r.launch[2]) < 0.8, `a push is as strong at 36 to 120 frames a second (${r.launch} m/s) and with a late frame in it (${r.late})`);
+  ok(r.run[0] > 2.4 && r.run[1] < 3.5, `strokes flow into each other (${r.run[0]} to ${r.run[1]} m/s)`);
+  ok(r.stops[0] < 1 && r.stops[1] < 0.05, `and you still stop without them (${r.stops[0]} m)`);
+  await A.close();
+}
+
 // the wall run (move/wallrun.js) does; and a run still works with nothing but your hands
 async function wallChecks(browser) {
   const A = await openClient(browser, 'A');
@@ -1770,6 +1831,7 @@ async function limitChecks(browser) {
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
   if (process.env.LAIR_ONLY) { await lairChecks(browser); await browser.close(); return; }
+  if (process.env.MOVE_ONLY) { await moveChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.WATCH_ONLY) { await watchChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await watchChecks(browser); await browser.close(); return; }
@@ -2176,6 +2238,7 @@ async function limitChecks(browser) {
   await A.screenshot({ path: path.join(OUT, 'A-desktop.png') });
   for (const p of [A, B, C]) { leave(p); await p.close(); }
   if (process.env.MAIN_ONLY) { await browser.close(); return; }
+  await moveChecks(browser);
   await ripChecks(browser);
   await limpChecks(browser);
   await weaponChecks(browser);
