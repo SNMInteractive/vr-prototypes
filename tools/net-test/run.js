@@ -125,6 +125,7 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   page.on('pageerror', (e) => console.log(`[${name}] PAGEERROR ${e.message}`));
   await page.exposeFunction('__mockSend', (raw) => onSend(page, raw));
   await page.addInitScript(MOCK);
+  if (query.includes('map=roulette')) await page.addInitScript('window.__rouletteOn = true;');   // (the mode is switched off in the game: index.html ROULETTE_ON)
   if (iwer) { await page.addInitScript(iwer); await page.addInitScript('window.__xr = new IWER.XRDevice(IWER.metaQuest3); window.__xr.installRuntime({ forceInstall: true });'); }
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
