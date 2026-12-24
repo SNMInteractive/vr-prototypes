@@ -1,4 +1,4 @@
-// The baboon game: two maps (map.js, Bonegrin's forest; crypt.js, the Sunken Crypt), two monsters (monsters.js).
+// The baboon game: two maps (lair.js, Bonegrin's woods; crypt.js, the Sunken Crypt), two monsters (monsters.js).
 //
 // A wheel at the spawn picks the map first (Shady: "make it spin a wheel to pick the map"), then everybody is on it.
 // The wheel, the board, the scanner's table and the way back stand on both maps in the same places (`stage`).
@@ -26,8 +26,9 @@ import { build, oneByOne } from '../look/pieces.js';
 import { TEX } from '../look/textures.js';
 import { createHud, createRing } from './hud.js';
 import { createWhip, whipMiss, whipFrom, WHIP } from './whip.js';
-import { buildBaboonMap } from './map.js';
+import { buildLair } from './lair.js';
 import { buildCrypt } from './crypt.js';
+import { createNav } from './nav.js';
 import { createScanner } from './scanner.js';
 import { COATS } from '../net/remote-apes.js';
 
@@ -53,13 +54,14 @@ const ease = (k) => 1 - (1 - k) ** 3;
 
 export async function createBaboonGame(G) {
   const kits = await Promise.all(MONSTERS.map((m) => loadMonsterKit(m, G.envMap)));   // by nr
-  await oneByOne([TEX.bark, TEX.cliff, TEX.mud, TEX.planks, TEX.stone, TEX.flags]);   // (in pieces, look/pieces.js: you are still playing somewhere else)
-  const maps = [await build(() => buildBaboonMap(G.scene)), await build(() => buildCrypt(G.scene))];
+  await oneByOne([TEX.bark, TEX.cliff, TEX.cloth, TEX.mud, TEX.planks, TEX.stone, TEX.flags]);   // (in pieces, look/pieces.js: you are still playing somewhere else)
+  const maps = [await build(() => buildLair(G.scene)), await build(() => buildCrypt(G.scene))];
   let map = maps[0];   // the one you're on
   for (const m of maps) {
     await build(() => m.bakeSun(G.renderer));   // the moon's shadows; again when the models below are in
     // skull piles and stone statues show up when their models are in; colliders are there from the start
-    Promise.all([m.loadPiles(), m.loadStatues()]).then(() => m.bakeSun(G.renderer));
+    m.nav = createNav(m, AI0.radius);
+    Promise.all([m.loadPiles(), m.loadStatues()]).then(() => { m.bakeSun(G.renderer); m.nav.build(); });
   }
   // what stands on both maps: the wheel, the board, the scanner's table, the way back, and everything that moves
   const stage = new THREE.Group();
@@ -335,7 +337,7 @@ export async function createBaboonGame(G) {
       const order = r.players.slice(0, 20).sort((a, b) => a - b);
       setPhase('spin', SPIN_TIME, { map: game.next, order, pick: order[(Math.random() * order.length) | 0], dead: new Set(), win: null });
     } else if (game.ph === 'spin' && game.tLeft <= 0) {
-      setPhase('round', ROUND_TIME, { dead: new Set(), win: null });
+      setPhase('round', map.roundTime ?? ROUND_TIME, { dead: new Set(), win: null });
     } else if (game.ph === 'round') {
       const runners = r.players.filter((nr) => nr !== game.pick && game.order.includes(nr));
       const lateJoiners = r.players.filter((nr) => !game.order.includes(nr));
@@ -452,6 +454,7 @@ export async function createBaboonGame(G) {
     }
     ai.m.root.visible = true;
     ai.pos.copy(map.den);
+    map.nav.reset();
     ai.vel.set(0, 0, 0);
     ai.yaw = map.denYaw;
     ai.state = 'idle';
@@ -466,9 +469,14 @@ export async function createBaboonGame(G) {
   // got away into it)
   function aiPick(far = false) {
     const keep = map.safe.r + (far ? 18 : 9);
+    // the woods are wide: about every other time it wanders off in your direction (not right to you), so it finds you
+    const roam = !far && !myDead && Math.random() < 0.55 && !map.inSafe(_me.x, _me.z);
+    map.nav.reset();
     for (let i = 0; i < 40; i++) {
-      ai.to.set((Math.random() - 0.5) * map.half * 1.6, 0, (Math.random() - 0.5) * map.half * 1.6);
-      if (map.groundAt(ai.to.x, ai.to.z, 0.7) <= 0.05 && Math.hypot(ai.to.x - map.safe.x, ai.to.z - map.safe.z) > keep) return;
+      const a = Math.random() * 6.283, d = 7 + Math.random() * 11;
+      if (roam && i < 20) ai.to.set(_me.x + Math.sin(a) * d, 0, _me.z + Math.cos(a) * d);
+      else ai.to.set((Math.random() - 0.5) * map.half * 1.8, 0, (Math.random() - 0.5) * map.half * 1.8);
+      if (map.nav.reaches(ai.to.x, ai.to.z) && Math.hypot(ai.to.x - map.safe.x, ai.to.z - map.safe.z) > keep) return;
     }
   }
   // turn on the spot toward a point, at most maxW rad/s so its hands can step round with it
@@ -671,8 +679,9 @@ export async function createBaboonGame(G) {
         if (ai.breathT <= 0) { ai.breathT = 3; aiVoice('breath', 1.6, 0.8); }
         if (ai.t > 3 + Math.random()) { ai.state = 'walk'; ai.t = 0; aiPick(); }
       } else {
-        aiMove(_v2.subVectors(ai.to, ai.pos), AI.walkSpeed, dt);
-        if (ai.pos.distanceTo(_v2.copy(ai.to).setY(ai.pos.y)) < 1 || ai.t > 15) { ai.state = 'idle'; ai.t = 0; }
+        // (a long way from you it doesn't dawdle)
+        aiMove(map.nav.toward(ai.pos, ai.to.x, ai.to.z, dt, _v2), dist > 32 ? AI.searchSpeed : AI.walkSpeed, dt);
+        if (ai.pos.distanceTo(_v2.copy(ai.to).setY(ai.pos.y)) < 1 || ai.t > 45) { ai.state = 'idle'; ai.t = 0; }
       }
       if (ai.alert >= 1) aiNotice();
       else if (sensed && ai.alert >= SENSE.look) {   // something there: it stops, turns and growls, then comes to look
@@ -686,7 +695,7 @@ export async function createBaboonGame(G) {
       if (ai.breathT <= 0) { ai.breathT = 2.6 - 1.2 * ai.alert; aiVoice('breath', 1.4, 0.75); }
       if (ai.t < 0.7) { aiMove(_v2.set(0, 0, 0), 0, dt); aiTurn(ai.heard.x, ai.heard.z, dt); }
       else if (!ai.arrived) {
-        aiMove(_v2.subVectors(ai.heard, ai.pos), AI.walkSpeed * 1.15, dt);
+        aiMove(map.nav.toward(ai.pos, ai.heard.x, ai.heard.z, dt, _v2), AI.walkSpeed * 1.15, dt);
         if (Math.hypot(ai.heard.x - ai.pos.x, ai.heard.z - ai.pos.z) < 1.2) { ai.arrived = true; ai.t = 0.7; }
       } else aiMove(_v2.set(0, 0, 0), 0, dt);
       if (ai.alert >= 1) aiNotice();
@@ -700,8 +709,8 @@ export async function createBaboonGame(G) {
       ai.breathT -= dt;
       if (ai.breathT <= 0) { ai.breathT = 2.2; aiVoice('breath', 1.5, 0.7); }
       if (!ai.arrived) {
-        aiMove(_v2.subVectors(ai.seen, ai.pos), AI.searchSpeed, dt);
-        if (Math.hypot(ai.seen.x - ai.pos.x, ai.seen.z - ai.pos.z) < 1.2 || ai.t > 8) { ai.arrived = true; ai.t = 0; }
+        aiMove(map.nav.toward(ai.pos, ai.seen.x, ai.seen.z, dt, _v2), AI.searchSpeed, dt);
+        if (Math.hypot(ai.seen.x - ai.pos.x, ai.seen.z - ai.pos.z) < 1.2 || ai.t > 18) { ai.arrived = true; ai.t = 0; }
       } else aiMove(_v2.set(0, 0, 0), 0, dt);
       if (inSafe) aiGiveUp();
       else if (ai.alert >= 1 && sensed) { ai.state = 'run'; ai.t = 0; ai.lostT = 0; aiVoice('spot', 1.3, 1, 4); ai.roarT = 7; }
@@ -714,7 +723,7 @@ export async function createBaboonGame(G) {
       const gx = tx - ai.pos.x, gz = tz - ai.pos.z, gd = Math.hypot(gx, gz);
       // stuck behind something: go round it for a moment
       if (ai.t > 1) { if (ai.last.distanceTo(ai.pos) < 0.8) { ai.stuck = 1; ai.side = -ai.side; } ai.last.copy(ai.pos); ai.t = 0; }
-      _v2.set(gx, 0, gz);
+      map.nav.toward(ai.pos, tx, tz, dt, _v2);
       if (ai.stuck > 0) { ai.stuck -= dt; _v2.set(-gz * ai.side, 0, gx * ai.side); }
       aiMove(_v2, gd < 3 ? AI.chaseSpeed * 0.7 : AI.chaseSpeed, dt);
       // you're up on something it can't walk onto: it jumps up there (or onto what blocks its way)
@@ -723,7 +732,7 @@ export async function createBaboonGame(G) {
         _v2.set(-dx, 0, -dz).setLength(Math.min(0.6, dist * 0.5)).add(_me);
         if (Math.abs(map.groundAt(_v2.x, _v2.z, gMe + 0.1) - gMe) > 0.05) _v2.copy(_me);
         if (startJump(_v2.setY(gMe))) return;
-      } else if (ai.stuck > 0.8) {
+      } else if (ai.stuck > 0.8 && !map.nav.reaches(tx, tz, 1.5)) {   // (where it can walk to you it goes round, through the door)
         _v2.set(gx, 0, gz).setLength(1.3).add(ai.pos);
         const g = map.groundAt(_v2.x, _v2.z, ai.pos.y + 4.6);
         if (g > ai.pos.y + 0.6 && startJump(_v2.setY(g))) return;
@@ -1156,7 +1165,7 @@ export async function createBaboonGame(G) {
     const wall = performance.now() / 1000;
     const dt = lastWall ? Math.min(1, wall - lastWall) : frameDt;
     lastWall = wall;
-    map.step(frameDt, G.camera.getWorldPosition(_eyeAt));
+    if (map.step(frameDt, G.camera.getWorldPosition(_eyeAt))) G.applyMapLights();   // (the lamp nearest you changed)
     stepRules(dt);
     if (!isMaster() && game.ph !== 'solo') game.tLeft = Math.max(0, game.tLeft - dt);
     if (entering) { entering = false; if (game.ph === 'solo') startSolo(); }
