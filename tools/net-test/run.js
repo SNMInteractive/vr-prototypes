@@ -24,6 +24,7 @@
 // MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons and the watch.
 // WATCH_ONLY=1: only the watch's buttons (IWER too).
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
+// LAIR_ONLY=1: only the two Bonegrin maps' ground: he can get everywhere you can, and does, without getting stuck.
 // JAWSAW_ONLY=1: only the Jawsaw (IWER too).
 // ROULETTE_ONLY=1: only the Russian roulette den (IWER too).
 // LIMITS_ONLY=1: only how much gore may move at once (gore/limits.js): slots used again, torn parts coming to rest.
@@ -143,6 +144,43 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   await page.waitForFunction(() => window.__net?.net?.joined, null, { timeout: 120000 });   // (a third page loads slowly on a busy machine)
   await page.waitForFunction(() => window.__net.remotes.kitReady.then(() => true), null, { timeout: 120000 });
   return page;
+}
+
+// Bonegrin mode's maps underfoot (baboon/nav.js): no spot on the ground where an ape is out of his reach, and 40 chases
+// from one random spot to another, each of which has to get there in about the time the way takes
+async function lairChecks(browser) {
+  for (const id of ['lair', 'crypt']) {
+    const A = await openClient(browser, 'A', `?map=baboon&monstermap=${id}`);
+    await A.waitForFunction(() => window.__proto.baboon?.debug.soloSpin >= 0);
+    const o = await A.evaluate(async () => {
+      const P = window.__proto, g = P.baboon, m = g.map, N = m.nav, ai = g.ai, D = g.debug, cam = P.G.camera, S = m.safe, C = m.colliders, lim = m.half - 0.5;
+      P.G.renderer.setAnimationLoop(null);
+      await Promise.all([m.loadPiles(), m.loadStatues()]); N.build();
+      const pockets = [];
+      for (let z = -lim; z < lim; z += 0.5) for (let x = -lim; x < lim; x += 0.5) {
+        const y = m.groundAt(x, z, 0.75);
+        if (y < -1 || Math.hypot(x - S.x, z - S.z) < S.r + 1) continue;
+        if (C.some(({ min: a, max: b }) => b.y > y + 0.1 && a.y < y + 0.75 && Math.hypot(x - Math.max(a.x, Math.min(x, b.x)), z - Math.max(a.z, Math.min(z, b.z))) < 0.16)) continue;
+        if (!N.reaches(x, z, 1.4)) pockets.push(`${x} ${z}`);
+      }
+      D.skipWheel(); P.G.scene.attach(cam); D.aiReset();
+      let sd = 7; const R = () => (sd = sd * 16807 % 2147483647) / 2147483647, late = [];
+      for (let i = 0; i < 40; i++) {
+        let x, z, h;
+        do { x = (R() - 0.5) * 2 * lim; z = (R() - 0.5) * 2 * lim; h = N.heightAt(x, z); } while (Number.isNaN(h) || Math.hypot(x - S.x, z - S.z) < S.r + 3);
+        cam.position.set(x, h + 0.8, z); cam.updateMatrixWorld(true);
+        const way = N.search(N.nearest(ai.pos.x, ai.pos.z, 2), N.nearest(x, z)), max = 6 + way.length * 0.6 / 4 * 2;
+        let t = 0;
+        ai.state = 'run'; ai.t = 0; ai.stuck = 0; ai.jump = null;
+        while (t < max && Math.hypot(ai.pos.x - x, ai.pos.z - z) > 1.7) { ai.lostT = 0; ai.seen.copy(cam.position); ai.ballT = ai.whipT = 9; if (ai.state !== 'jump') ai.state = 'run'; D.stepAI(1 / 45); t += 1 / 45; }
+        if (t >= max) { late.push(`at ${ai.pos.toArray().map((v) => v.toFixed(1))} for ${x.toFixed(1)} ${z.toFixed(1)}`); ai.pos.set(x, h, z); }
+      }
+      return { pockets, late };
+    });
+    ok(!o.pockets.length, `${id}: no spot on the ground is out of the monster's reach ${o.pockets.slice(0, 12).join(', ')}`);
+    ok(!o.late.length, `${id}: 40 chases across the map all get there ${o.late.join('; ')}`);
+    await A.close();
+  }
 }
 
 const dead = (p, id) => p.evaluate((d) => window.__proto.bodies.find((x) => x.ape?.id === d)?.ape.dead === true, id);
@@ -763,10 +801,10 @@ async function limpChecks(browser) {
     };
     ai.state = 'walk'; ai.t = 0; ai.alert = 0;
     const walk = run(60, false);
-    // the chase in the open, round in a circle: nothing in the way for a while
-    const walls = g.map.colliders.splice(0); ai.pos.set(0, 0, -8); ai.vel.set(0, 0, 0); ai.jump = null; ai.m.teleport();
-    const chase = run(40, true);
-    g.map.colliders.push(...walls); cam.position.copy(was);
+    // the chase in the open, round in a circle: nothing in the way for a while, and no walls in its map of the ground
+    const walls = g.map.colliders.splice(0), nav = g.map.nav, { toward } = nav; nav.toward = (p, x, z, _dt, out) => out.set(x - p.x, 0, z - p.z); ai.pos.set(0, 0, -8); ai.vel.set(0, 0, 0); ai.jump = null; ai.m.teleport();
+    const chase = run(120, true);   // (long enough that a few hard turns do not decide it)
+    nav.toward = toward; g.map.colliders.push(...walls); cam.position.copy(was);
     return { walk, chase };
   });
   ok(got.walk.speed > 0.5 && got.walk.headMax - got.walk.headMin > 0.2 && got.walk.headMin > 0.4 && got.walk.miss < 0.06 && !got.walk.bad, `Bonegrin limps about: it gets somewhere, its body heaves, its head stays off the ground, its hands stay where they are planted (${JSON.stringify(got.walk)})`);
@@ -1731,6 +1769,7 @@ async function limitChecks(browser) {
   if (process.env.BLOOD_ONLY) { await bloodChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
+  if (process.env.LAIR_ONLY) { await lairChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
   if (process.env.WATCH_ONLY) { await watchChecks(browser); await browser.close(); return; }
   if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await watchChecks(browser); await browser.close(); return; }
