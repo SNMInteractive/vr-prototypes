@@ -187,7 +187,11 @@ export function createWounds(D) {
   // quiet: it happened before you joined
   function fromNet(d, quiet = false) {
     const tp = D.findPiece(d.d, d.p), T = tp && D.bodyOfPiece(tp);
-    if (!T) return;
+    if (!T) {   // (the part it hit isn't called that here, two cuts crossed on the way: dead is dead)
+      const B = d.k === 'k' && (D.bodies.find((b) => b.ape?.id === d.d && b.pieces.some((p) => p.kind === 'torso')) ?? D.bodies.find((b) => b.ape?.id === d.d));
+      if (B) { kill(B); if (quiet) B.spasm = 0; }
+      return;
+    }
     if (d.k === 'k' && (quiet || !d.h)) { kill(T); if (quiet) T.spasm = 0; return; }
     const V = (a) => new THREE.Vector3(a[0] / 1000, a[1] / 1000, a[2] / 1000), hole = V(d.h), n = V(d.n).normalize();
     if (d.k === 'k') { if (!T.ape.dead) lethal(T, tp, hole, n, d.s); } else openBelly(T, tp, hole, n, true, quiet);

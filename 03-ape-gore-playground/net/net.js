@@ -264,6 +264,7 @@ export async function startNet(G) {
     if (m.k === 't' || m.k === 'o' || m.k === 'g' || m.k === 'k' || m.k === 'x') goreLog.push(m);
   }
   NET.ownBody = (b) => { if (b.ape && !b.netHeld) owned.set(b, now); };
+  NET.ownApe = (id) => { for (const b of G.bodies) if (b.ape?.id === id) NET.ownBody(b); };   // someone died: whoever says so moves the body and its parts, or it lies somewhere else on every screen
   NET.moves = (b) => !net.joined || net.players < 2 || owned.has(b) || heldHere(b);   // is it this client that says where it is?
   NET.moving = (b) => owned.has(b);
   NET.disownBody = (b) => owned.delete(b);   // a part left stuck in a body: everyone keeps it there themselves

@@ -698,11 +698,12 @@ loadTorch().then((model) => {
 // and index finger), so it turns with your hand and the beam goes where the torch points (Shady, Dec 12:
 // a light that followed the headset looked stuck in the hand and shone wherever his face went).
 const TORCH_GRIP = { index: 0.8, big: 0.85, thumb: 0.8, wide: true };
+const torchHand = () => HOOKS.torchHand?.() ?? hands.find((h) => h.handedness === 'right') ?? hands[1];   // (the scanner in your right hand: the left)
 function setFlashlight(on, quiet = false) {
   if (playerForm) on = false;   // Shady (Dec 23): Bonegrin can't hold the flashlight, nor can any other monster you turn into
   if (!on && !flashlight.on) quiet = true;
   flashlight.on = on;
-  const right = HOOKS.torchHand?.() ?? hands.find((h) => h.handedness === 'right') ?? hands[1];   // (the scanner in your right hand: the left)
+  const right = torchHand();
   if (flashlight.hand !== right) { right.grip.add(torch); torch.position.copy(TORCH_IN_FIST); torch.quaternion.identity(); flashlight.hand = right; }
   for (const m of torchParts) m.visible = on;
   flashLight.intensity = on ? 40 : 0;
@@ -997,7 +998,6 @@ const hud = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16 * HUD_H / HUD_W), 
 // grip space (see buildApeHand): on the back of the left wrist, face out (-X), reading along the forearm
 hud.position.set(-0.075, 0.16, 0);
 hud.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0)));
-let hudAttached = false;
 
 let hudDirty = true;
 function drawHud(fps, speed) {
@@ -5771,7 +5771,6 @@ function wearWatch() {
   if (!side?.twist || !watch.parent) return;
   _wm.copy(watch.parent.matrixWorld).invert().multiply(side.twist.matrixWorld).multiply(side.gripOnTwist).multiply(watchOnGrip).decompose(watch.position, watch.quaternion, _ws);
 }
-let watchAttached = false;
 let watchDirty = true;
 
 // buttons in face-local coordinates (canvas u,v 0..256 maps onto the face); w, h: their size on the canvas
@@ -6157,6 +6156,7 @@ const duel = createDuel(G, { STAB, bladeWorld, bloody: wounds.bloody, skinAt, st
 const punching = createPunch({ react: reacting, hands, camera, flesh, wounds, dying, spatter, breaks, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, wetFist, send: sendGore, place: () => mapGame()?.punch ?? null, jumps: () => HOOKS.jumps,
   busy: (h) => !!(h.held || h.eye || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)
 let baboonGame = null, baboonLoading = null, armory = null, armoryLoading = null, arenaGame = null, arenaLoading = null, rouletteGame = null, rouletteLoading = null, mapBusy = false;
+// (a map that didn't load, the Wi-Fi was gone for a moment, is loaded again the next time you go there)
 function loadBaboon() {
   baboonLoading ??= import('./baboon/game.js').then((m) => m.createBaboonGame(G)).then((game) => {
     const m = game.map;
@@ -6164,7 +6164,7 @@ function loadBaboon() {
     makeMapButton(game.stage, m.button, Math.atan2(m.spawn.x - m.button.x, m.spawn.z - m.button.z), 'LOBBY', 'BACK TO THE LIGHT', 0xd8a040, () => setMap('lobby'), onAll);
     baboonGame = game;
     return [game.stage, ...game.maps.map((x) => x.group)].reduce((p, g) => p.then(() => prewarmShaders(g)), Promise.resolve()).then(() => sendTextures(renderer, game.stage, ...game.maps.map((x) => x.group))).then(() => game);   // its shaders built before you arrive
-  });
+  }).catch((e) => { baboonLoading = null; throw e; });
   return baboonLoading;
 }
 // the Arena (arena/): its lobby and its two maps are one map here; its game tells us which of them you're in
@@ -6172,7 +6172,7 @@ function loadArena() {
   arenaLoading ??= import('./arena/game.js').then((m) => m.createArenaGame(G)).then((game) => {
     arenaGame = game;
     return prewarmShaders(game.root).then(() => prewarmShaders(batches.root)).then(() => sendTextures(renderer, game.root)).then(() => game);
-  });
+  }).catch((e) => { arenaLoading = null; throw e; });
   return arenaLoading;
 }
 // Russian roulette (roulette/): one room, up to six apes round a table
@@ -6190,7 +6190,7 @@ function loadArmory() {
     armory = a;
     if (currentMap === 'playground') armoryHooks();
     return a;
-  })).catch((e) => console.warn('no weapons', e));
+  })).catch((e) => { armoryLoading = null; console.warn('no weapons', e); });
   return armoryLoading;
 }
 function armoryHooks() {
@@ -6426,9 +6426,11 @@ function stepYou(dt) {
   if (PLAYER_APE) PLAYER_APE.talk(talkLevel);   // the mouth stretches open, the tongue comes out, the eyes grow
   else apeJaw.rotation.x = -0.5 * talkLevel;    // (procedural head: the chin drops; the face looks down -z)
   const left = hands.find((h) => h.handedness === 'left');
-  if (left && !hudAttached) { left.grip.add(hud); hudAttached = true; }
+  // (controllers that went to sleep can come back the other way round: what is on a wrist or in a fist goes with the side)
+  if (left && hud.parent !== left.grip) left.grip.add(hud);
   const right = hands.find((h) => h.handedness === 'right');
-  if (right && !watchAttached) { right.grip.add(watch); watchAttached = true; }
+  if (right && watch.parent !== right.grip) right.grip.add(watch);
+  if (flashlight.on && torchHand() !== flashlight.hand) setFlashlight(true, true);
   watch.visible = wrists && !LOST_ARMS.R;
   if (watch.visible) wearWatch();
   // Shady (Dec 14): "remove so you can edit gravity and speed settings, the menu on your left hand". The
