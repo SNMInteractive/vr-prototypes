@@ -21,8 +21,10 @@
 // BLOOD_ONLY=1: hearts that slow down as they die, bruises, bloody hand prints (IWER too).
 // FEEL_ONLY=1: only the gore's sounds (all made, no hiss) and what the hands feel while tearing, plucking and squeezing.
 // MAIN_ONLY=1: without the rips, weapons, monsters and Arena at the end (they have their own switches: run them side by side).
-// MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons.
+// MONSTERS_ONLY=1: only Bonegrin mode's two maps and the monster you equipped (IWER too). LOBBY_ONLY=1: the lobby's buttons and the watch.
+// WATCH_ONLY=1: only the watch's buttons (IWER too).
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
+// JAWSAW_ONLY=1: only the Jawsaw (IWER too).
 // ROULETTE_ONLY=1: only the Russian roulette den (IWER too).
 // LIMITS_ONLY=1: only how much gore may move at once (gore/limits.js): slots used again, torn parts coming to rest.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). MORE_ONLY=1: only the later twelve (IWER too; =a and =b: a half of them each).
@@ -389,6 +391,20 @@ async function weaponChecks(browser) {
   const holes = await both(() => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8 && b.ape.holed >= 4 && b.pieces.reduce((n, q) => n + (q.shapes?.filter((e) => e.hole).length ?? 0), 0) >= 4)) && await both(() => !window.__proto.holes.worn.size);
   ok(dead && shots === 4 && holes, `A shoots B: dead after ${shots} shots in the chest, its body with all those holes in it on both screens`);
   ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100, null, 7000), 'B is back a few seconds later');
+  // A swings the katana across B's chest: a gash there while B lives, in the same place on both screens; then B is shot, and its body has it
+  await A.evaluate(() => X.press('right', 'squeeze', 0));
+  await A.evaluate(() => X.take('katana'));
+  await B.evaluate(async () => { await X.head(1.6, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.3, 1.25, 0.45); window.__xr.controllers.right.position.set(0.3, 1.25, 0.45); window.__proto.duel.me.safe = 0; await X.frames(6); });
+  await A.evaluate(() => X.head(0.5, 0, 3.6, [1, 0]));
+  await sleep(700);
+  const swing = await A.evaluate(async (n) => { const s = X.w.shapesOf(n).find((q) => q.part === 'body'), t = s.a.clone().lerp(s.b, 0.35), how = X.turn('right', [1, 0, 0], [0, 0, 1]); await X.sweep('right', [t.x - 0.75, t.y, t.z - 0.55], [t.x - 0.75, t.y, t.z + 0.5], 170, [how, how]); return X.w.hands.R?.kind; }, nB);
+  const gashOf = (q, k) => q.evaluate((key) => { const P = window.__proto, l = (P.holes.worn.get(P.spatter.hosts.get(key))?.list ?? []).filter((e) => e.ends); return l.map((e) => [e.len, ...e.uv.toArray()].map((v) => Math.round(v * 1000) / 1000)); }, k);
+  await sleep(500);
+  const [gA, gB] = [await gashOf(A, nB), await gashOf(B, 'me')];
+  ok(swing === 'katana' && gA.length === 1 && gB.length === 1 && gA[0][0] > 0.07 && Math.hypot(gA[0][1] - gB[0][1], gA[0][2] - gB[0][2]) < 0.03 && await B.evaluate(() => !window.__proto.duel.me.dead), `a swing leaves a gash in B, alive, in the same place on both screens (${JSON.stringify([gA, gB])}: length, where on the skin)`);
+  await B.evaluate((n) => { const G = window.__proto.G, c = G.camera.getWorldPosition(X.V([0, 0, 0])); window.__proto.duel.takeHit({ n: 300, p: 'body', s: 0, w: 'pistol', a: [c.x, c.y - 0.3, c.z], d: [1, 0, 0] }, n); }, nA);
+  ok(await both(() => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.pieces.some((q) => q.shapes?.some((e) => e.hole && e.col[1] >= 2)))), 'and B\'s body has that gash, on both screens');
+  await until(B, () => !window.__proto.duel.me.dead, null, 7000);
   // a molotov thrown at dummy 3: fire there for both, it burns to death; B steps in it and burns too
   await A.evaluate(() => X.press('right', 'squeeze', 0));
   const bottle = await A.evaluate(() => X.take('molotov'));
@@ -411,6 +427,99 @@ async function weaponChecks(browser) {
 }
 
 // ---------- the second dozen of weapons (weapons/flight.js, flesh.js club / impale / slice / explode) ----------
+// a picture for OUT, taken from a camera of its own (the page itself is black while it is in VR)
+async function picture(p, name, from, to) {
+  if (!process.env.OUT) return;
+  const url = await p.evaluate(async ([from, to]) => {
+    const T3 = await import('three'), { G } = window.__net, r = G.renderer, W = 1200, H = 800, cam = new T3.PerspectiveCamera(55, W / H, 0.03, 100), rt = Object.assign(new T3.WebGLRenderTarget(W, H, { colorSpace: T3.SRGBColorSpace }), { isXRRenderTarget: true }), px = new Uint8Array(W * H * 4), on = r.xr.enabled, was = r.getRenderTarget();
+    cam.layers.mask = G.camera.layers.mask; cam.layers.enable(0); cam.position.set(...from); cam.lookAt(...to); cam.updateMatrixWorld();
+    const seen = G.scene.visible; G.scene.visible = true; r.xr.enabled = false; r.setRenderTarget(rt); r.clear(); r.render(G.scene, cam); G.scene.visible = seen; r.readRenderTargetPixels(rt, 0, 0, W, H, px); r.setRenderTarget(was); r.xr.enabled = on;
+    const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = W; c.height = H;
+    const d = x.createImageData(W, H); for (let y = 0; y < H; y++) d.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); x.putImageData(d, 0, 0);
+    rt.dispose(); return c.toDataURL('image/png');
+  }, [from, to]);
+  fs.writeFileSync(path.join(process.env.OUT, name), Buffer.from(url.split(',')[1], 'base64'));
+}
+// the Jawsaw: off its rack, started both ways, seen running by the other, through an arm and a waist, both hands, B killed
+async function jawsawChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the Jawsaw\'s checks are skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
+  const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, undefined, iwer)));
+  for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP); }
+  const until = (p, fn, arg = null, ms = 8000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  const both = async (fn, arg = null, ms = 8000) => (await Promise.all([A, B].map((p) => until(p, fn, arg, ms)))).every(Boolean);
+  const nr = (p) => p.evaluate(() => window.__net.net.myNr), nA = await nr(A), nB = await nr(B);
+  const shot = (name, from, to, p = A) => picture(p, name, from, to);
+  await B.evaluate(() => X.head(2.6, 0, 3.4, [-1, -1]));
+  const phase = (p, n) => p.evaluate((n) => (n ? X.w.theirs.get(n)?.R?.mesh : X.w.hands.R?.mesh)?.userData.saw?.U.jPhase.value ?? -1, n);
+  const runs = async (p, n) => { const a = await phase(p, n); await p.evaluate(() => X.frames(3)); const b = await phase(p, n); return a >= 0 && a !== b; };
+
+  const took = await A.evaluate(() => X.take('jawsaw'));
+  ok(took?.kind === 'jawsaw' && await until(B, ([n, i]) => X.w.theirs.get(n)?.R?.kind === 'jawsaw' && X.w.pads[i].t > 0, [nA, took?.i]), 'A takes the Jawsaw off its rack: B sees it in A\'s hand and the rack empty');
+  await shot('jawsaw-rack.png', [-2.2, 1.35, 8.6], [-4.6, 1, 8.2], B);
+  ok(!await runs(A), 'its chain stands still until it is started');
+
+  // the cord: the other hand takes it and pulls
+  const pulled = await A.evaluate(async () => {
+    const H = X.w.hands.R, m = H.mesh; m.updateWorldMatrix(true, false);
+    const c = V3([-0.065, -0.03, -0.165]).applyMatrix4(m.matrixWorld);
+    function V3(a) { return X.V(a); }
+    await X.hand('left', c.toArray()); await X.press('left', 'squeeze', 1);
+    const on = H.other?.on; if (on !== 'cord') return { on, d: X.w.hands.L };
+    await X.hand('left', [c.x + 0.28, c.y - 0.05, c.z + 0.12]); await X.frames(4);
+    const out = H.out, rope = m.userData.saw.rope.visible, running = !!H.running;
+    await X.press('left', 'squeeze', 0); await X.frames(12);
+    return { on, out, rope, running, back: H.out, free: !H.other };
+  });
+  ok(pulled.on === 'cord' && pulled.out > 0.2 && pulled.rope && pulled.running && pulled.free && pulled.back < 0.1, `pulling the cord with the other hand starts it, and the cord runs back (${JSON.stringify(pulled)})`);
+  ok(await runs(A), 'it idles: the chain creeps');
+  await A.evaluate(() => X.press('right', 'trigger', 1));
+  ok(await until(A, () => X.w.hands.R.on) && await until(B, (n) => X.w.theirs.get(n)?.R?.rev > 0.5, nA) && await runs(B, nA), 'the trigger runs the chain, and B sees it run in A\'s hand');
+
+  // pushed down on dummy 0's left arm until the hand comes off
+  const down = async (id, part, off, low, twoHands) => A.evaluate(async ([id, part, off, low, twoHands]) => {
+    const t = X.at(id, part), x = t.x + off, z = t.z + 0.55;
+    await X.press('right', 'trigger', 0); await X.head(x, 0, z + 0.5, [0, -1]); const f = X.point('right', [0, 0, -1]); await X.sweep('right', [x, 0.95, z], [x, 0.9, z], 60, [f, f]);
+    if (twoHands) { const H = X.w.hands.R, m = H.mesh; m.updateWorldMatrix(true, false); await X.hand('left', X.V([0, 0.167, -0.298]).applyMatrix4(m.matrixWorld).toArray()); await X.press('left', 'squeeze', 1); }
+    await X.press('right', 'trigger', 1); await X.frames(6);
+    const c = window.__xr.controllers, y0 = 0.9, t0 = performance.now(), n0 = X.dummy(id).length, held = X.w.hands.R.other?.on; let load = 0;
+    for (let y = y0; y > low && X.dummy(id).length === n0 && performance.now() - t0 < 20000;) { const d = X.w.hands.R.load > 0.3 ? 0.004 : 0.02; y -= d; c.right.position.y -= d; if (twoHands) c.left.position.y -= d; await X.frames(1); load = Math.max(load, X.w.hands.R.load ?? 0); }
+    for (let i = 0; i < 60 && X.dummy(id).length === n0; i++) { await X.frames(1); load = Math.max(load, X.w.hands.R.load ?? 0); }
+    const tip = X.V([0, 0.02, -0.6]).applyMatrix4(X.w.hands.R.mesh.matrixWorld); return { load, held, parts: X.dummy(id).map((b) => b.parts.length), bar: tip.toArray().map((v) => +v.toFixed(2)), at: X.at(id, part).toArray().map((v) => +v.toFixed(2)), ms: Math.round(performance.now() - t0), rev: X.w.hands.R.rev };
+  }, [id, part, off, low, twoHands]);
+  const arm = await down(0, 'forearm_L', 0, 0.02, false);
+  await shot('jawsaw-arm.png', [arm.at[0] + 1, 1.1, arm.at[2] + 1], [arm.at[0], 0.45, arm.at[2]]);
+  ok(await both(() => { const d = X.dummy(0); return d.length >= 2 && d.some((b) => b.parts.includes('torso_L') && !b.parts.includes('hand_L')); }), `it saws dummy 0's hand off, on both screens (${JSON.stringify(arm)})`);
+  // both hands on it, down through dummy 1's head and body
+  const mid = await down(1, 'torso_L', 0.02, 0.12, true);
+  await shot('jawsaw-body.png', [mid.at[0] + 1, 1.1, mid.at[2] + 1], [mid.at[0], 0.45, mid.at[2]]);
+  ok(mid.held === 'handle' && await both(() => { const d = X.dummy(1); return d.length >= 2 && d.some((b) => b.dead); }), `held with both hands it goes down through dummy 1 and kills it, on both screens (${JSON.stringify(mid)})`);
+  ok(await until(A, () => X.w.hands.R.mesh.userData.gore.value.x > 0.2) , 'it is bloody afterwards');
+  await A.evaluate(async () => { await X.press('left', 'squeeze', 0); });
+
+  // B: held against the chest until dead
+  await B.evaluate(async () => { await X.head(1.6, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.25, 1.25, 0.45); window.__xr.controllers.right.position.set(0.25, 1.25, 0.45); window.__proto.duel.me.safe = 0; await X.frames(6); });
+  await A.evaluate(async () => { await X.press('right', 'trigger', 0); await X.head(0.2, 0, 3.6, [1, 0]); const f = X.point('right', [1, 0, 0]); await X.sweep('right', [0.7, 1.3, 3.6], [0.7, 1.2, 3.6], 60, [f, f]); await X.press('right', 'trigger', 1); });
+  await sleep(500);
+  const hp = []; let gashes = 0;
+  for (let i = 0; i < 40 && !(await B.evaluate(() => window.__proto.duel.me.dead)); i++) {
+    await A.evaluate(async (n) => { const s = X.w.shapesOf(n).find((x) => x.part === 'body'); if (!s) return; const t = s.a.clone().lerp(s.b, 0.4); await X.hand('right', [t.x - 0.6, t.y, t.z]); await X.frames(2); }, nB);
+    hp.push(await B.evaluate(() => Math.round(window.__proto.duel.me.hp)));
+    const n = (p, k) => p.evaluate((k) => window.__proto.holes.worn.get(window.__proto.spatter.hosts.get(k))?.list.length ?? 0, k);
+    gashes = Math.max(gashes, Math.min(await n(A, nB), await n(B, 'me')));
+  }
+  ok(await until(B, () => window.__proto.duel.me.dead, null, 3000) && hp.some((h) => h > 0 && h < 100) && gashes > 0, `held against B it kills bite by bite and leaves gashes on both screens (health: ${[...new Set(hp)].join(', ')}; gashes: ${gashes})`);
+  await shot('jawsaw-player.png', [0.9, 1.5, 5.2], [0.9, 0.9, 3.6]);
+
+  // let go: it stops, for both; started again with the trigger alone
+  await A.evaluate(async () => { await X.press('right', 'trigger', 0); await X.press('right', 'squeeze', 0); await X.frames(5); });
+  ok(await until(B, (n) => !X.w.theirs.get(n)?.R, nA) && await A.evaluate(() => !X.w.hands.R && [...X.w.items.values()].some((i) => i.kind === 'jawsaw')), 'let go it falls and lies there');
+  await A.evaluate(() => { for (const p of X.w.pads) if (p.kind === 'jawsaw') p.t = 0; });
+  await A.evaluate(() => X.take('jawsaw'));
+  await A.evaluate(() => X.press('right', 'trigger', 1));
+  ok(await until(A, () => X.w.hands.R?.running && X.w.hands.R.on, null, 12000), 'holding the trigger starts it too');
+  await A.evaluate(async () => { await X.press('right', 'trigger', 0); await X.press('right', 'squeeze', 0); });
+}
 async function moreChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the checks of the later weapons are skipped)'); return; }
   const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8');
@@ -587,6 +696,7 @@ async function punchApes(browser, iwer, until) {
     await A.evaluate(async (nr) => { const s = X.w.shapesOf(nr).find((x) => x.part === 'head'); if (!s) return; const t = s.a.clone(), e = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])), d = t.clone().sub(e).setY(0).normalize(); await X.fist(t.clone().addScaledVector(d, -0.5).toArray(), t.toArray(), 90); }, nB);
     await sleep(250);
     hp.push(await B.evaluate(() => Math.round(window.__proto.duel.me.hp)));
+    gashes = Math.max(gashes, await A.evaluate((n) => (window.__proto.holes.worn.get(n)?.length ?? window.__proto.holes.worn.get(n)?.list?.length ?? 0), nB));
     await B.evaluate(() => { if (!window.__proto.duel.me.dead) return X.head(0.35, 0, 3.6, [-1, 0]); });
   }
   const body = await Promise.all([A, B].map((p) => until(p, () => window.__proto.bodies.some((b) => b.ape?.id >= 700000 && b.ape.dead && b.pieces.length > 8), null, 4000)));
@@ -1294,6 +1404,64 @@ async function rouletteChecks(browser) {
   leave(O); await O.close();
 }
 
+// ---------- the watch on your right wrist, with the left index finger: it grows, every button, sloppy pokes ----------
+async function watchChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
+  const A = await openClient(browser, 'A', '?map=lobby', fs.readFileSync(process.env.IWER_JS, 'utf8'));
+  await enterVR(A);
+  const r = await A.evaluate(async () => {
+    const P = window.__proto, G = window.__net.G, V = X.V, O = G.lobby.spawn, out = {}, tip = V([0, 0, 0]);
+    await X.head(O.x, 0, O.z, [0, -1]);
+    const eye = G.camera.getWorldPosition(V([0, 0, 0]));   // (you are an ape: low)
+    const face = P.watch.children[1], left = G.hands.find((q) => q.handedness === 'left'), rest = () => X.hand('left', [eye.x - 0.3, eye.y - 0.2, eye.z - 0.1], [0.6, -0.5, -0.6]);
+    // the right arm across your chest, the back of the hand turned up to your eyes
+    const right = G.hands.find((q) => q.handedness === 'right'), at = [eye.x - 0.1, eye.y - 0.26, eye.z - 0.34], Q = G.camera.quaternion.constructor, M = G.camera.matrixWorld.constructor;
+    await X.hand('right', at, [-1, 0, 0]);
+    const body = P.playerBody.getWorldQuaternion(new Q()), turn = window.__xr.controllers.right.quaternion, grip = right.grip.getWorldQuaternion(new Q());
+    const want = new Q().setFromRotationMatrix(new M().makeBasis(V([0, 0.8, 0.6]), V([1, 0, 0]), V([0, 0.6, -0.8])));
+    const q = body.clone().invert().multiply(want).multiply(grip.invert()).multiply(body).multiply(new Q(turn.x, turn.y, turn.z, turn.w));
+    turn.set(q.x, q.y, q.z, q.w); await X.frames(2); await X.hand('right', at);
+    // the fingertip to x, y on the face, z m in front of it
+    const to = async (x, y, z) => {
+      for (let i = 0; i < 3; i++) {
+        face.updateWorldMatrix(true, false); const t = face.localToWorld(V([x, y, z]));
+        G.indexTip(left, tip); const g = left.grip.getWorldPosition(V([0, 0, 0]));
+        await X.hand('left', [g.x + t.x - tip.x, g.y + t.y - tip.y, g.z + t.z - tip.z]);
+      }
+    };
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms)), now = () => JSON.stringify(G.settings), m = 0.07 / 256;
+    // one poke: dx, dy: how far off the button's middle (in halves of the button); true: this button and no other
+    const poke = async (b, dx, dy, deep) => {
+      const x = b.at.x + dx * b.w * m / 2, y = b.at.y + dy * b.h * m / 2, was = { ...G.settings };
+      await to(x, y, 0.07); await wait(150); await X.frames(2); await to(x, y, 0.05);
+      const early = now() !== JSON.stringify(was);
+      await to(x, y, deep); const did = Object.keys(was).filter((k) => was[k] !== G.settings[k]);
+      await to(x, y, 0.05);
+      const good = !early && did.length === 1 && did[0] === b.key;
+      if (!good) (out.bad ??= []).push(`${b.key} ${dx} ${dy}: ${early ? 'too early' : did.join('+') || 'nothing'}`);
+      return good;
+    };
+    const mid = () => { G.settings.volume = 0.5; G.settings.brightness = 1; G.settings.height = 0.7; document.getElementById('goreLow').dispatchEvent(new Event('change')); };   // (that applies them: a height still to come would move you in the middle of a poke)
+    await rest(); await wait(200); out.small = face.scale.x;
+    out.middle = []; out.sloppy = [];
+    for (const b of P.watchButtons) { mid(); out.middle.push(await poke(b, 0, 0, 0.004)); }
+    out.big = face.scale.x; out.wide = Math.round(P.watchButtons[0].w * m * face.scale.x * 1000);
+    for (const b of P.watchButtons) for (const [dx, dy, deep] of [[-0.8, 0.8, 0.006], [0.8, -0.8, -0.03]]) { mid(); out.sloppy.push(await poke(b, dx, dy, deep)); }
+    // a finger that slides from one button onto the next presses only the first
+    const [a, , c] = P.watchButtons; mid(); await to(a.at.x, a.at.y, 0.05); await to(a.at.x, a.at.y, 0);
+    const light = G.settings.brightness; await to(c.at.x, c.at.y, 0); out.slide = G.settings.brightness === light;
+    await to(c.at.x, c.at.y, 0.05);
+    await rest(); await wait(300); await X.frames(3); out.after = face.scale.x;
+    return out;
+  });
+  console.log('  watch', JSON.stringify(r));
+  ok(r.small === 1 && r.big > 1.5 && r.after === 1 && r.wide >= 25, `the watch grows for a finger and shrinks again (its buttons are ${r.wide} mm wide)`);
+  ok(r.middle.every(Boolean), `every button of the watch works with the other hand's fingertip (${r.middle.filter(Boolean).length} of ${r.middle.length})`);
+  ok(r.sloppy.every(Boolean), `and when you hit its corner, or push too deep (${r.sloppy.filter(Boolean).length} of ${r.sloppy.length})`);
+  ok(r.slide, 'a finger sliding over the watch presses one button, not all');
+  leave(A); await A.close();
+}
+
 // ---------- the lobby in a pretend headset: every button and paint tin with the tip of the finger you see ----------
 async function lobbyChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
@@ -1326,30 +1494,18 @@ async function lobbyChecks(browser) {
     for (const t of pk.tiles) { const c = at(t.mesh); await poke(V([c.x, c.y + 0.02, c.z]), [side.x, side.z]); out.modes.push(pk.sel); }
     G.scene.visible = false;
     out.shop = [];
-    for (const s of L.store.stands) { const w = G.myCosmetics, c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [0, 1]); out.shop.push(G.myCosmetics !== w); await new Promise((d) => setTimeout(d, 700)); }
+    for (const s of L.store.stands) { const w = G.myCosmetics, c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), s.out); out.shop.push(G.myCosmetics !== w); await new Promise((d) => setTimeout(d, 700)); }
+    out.outfit = [];   // the two buttons for everything at once: all off, then all on
+    for (const s of [...L.store.sets].reverse()) { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), s.out); out.outfit.push(G.myCosmetics & 3); await new Promise((d) => setTimeout(d, 700)); }
     out.beasts = [];   // the monster store: too dear, bought, the other one equipped again
     {
       const [bone, grave] = L.beasts.stands, W = G.wallet, go = async (s) => { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [1, 0]); out.beasts.push(`${W.coins} ${W.equipped.id}`); await new Promise((d) => setTimeout(d, 700)); };
       await go(grave); W.earn(200); await go(grave); await go(bone);
       out.alive = L.beasts.stands.filter((s) => s.live?.root.visible).length;
     }
-    // the watch on your right wrist, with the left index finger; then the flashlight on A, and a snap turn
+    // the flashlight on A, and a snap turn
     const O = L.spawn;
     await X.head(O.x, 0, O.z, [0, -1]);
-    await X.hand('right', [O.x + 0.1, 0.75, O.z - 0.4], [-0.9, 0.1, -0.4]);
-    const face = P.watch.children[1], tip = V([0, 0, 0]), left = G.hands.find((q) => q.handedness === 'left');
-    await X.hand('left', [O.x - 0.2, 0.85, O.z - 0.35], [0.8, -0.3, -0.5]);
-    out.watch = [];
-    for (const b of P.watchButtons) {
-      const before = JSON.stringify(G.settings);
-      for (const z of [0.06, 0.004]) for (let i = 0; i < 2; i++) {
-        face.updateWorldMatrix(true, false); const t = face.localToWorld(V([b.at.x, b.at.y, z]));
-        G.indexTip(left, tip); const g = left.grip.getWorldPosition(V([0, 0, 0]));
-        await X.hand('left', [g.x + t.x - tip.x, g.y + t.y - tip.y, g.z + t.z - tip.z]);
-      }
-      out.watch.push(JSON.stringify(G.settings) !== before);
-      await X.hand('left', [O.x - 0.2, 0.85, O.z - 0.35]);
-    }
     await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0); out.torch = [G.flashlight.on];
     await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0); out.torch.push(G.flashlight.on);
     const yaw = () => G.rig.rotation.y, y0 = yaw();
@@ -1358,12 +1514,12 @@ async function lobbyChecks(browser) {
     return out;
   });
   console.log('  lobby', JSON.stringify(r));
-  ok(r.watch.every(Boolean), `every button of the watch works with the other hand's fingertip (${r.watch.filter(Boolean).length} of ${r.watch.length})`);
   ok(r.torch[0] === true && r.torch[1] === false && r.turn > 10, `A turns the flashlight on and off, the stick turns you (${r.turn} degrees)`);
   ok(r.radio.every(Boolean), 'the boombox: next, pause and play with a fingertip');
   ok(r.dye === r.tins, `every paint tin dyes your coat when a finger dips in it (${r.dye} of ${r.tins})`);
   ok(new Set(r.modes).size === r.modes.length, `every mode can be picked with a fingertip (${r.modes})`);
   ok(r.shop.length === 2 && r.shop.every(Boolean), 'the hat and the glasses go on with a fingertip');
+  ok(r.outfit.join() === '0,3', `the outfit buttons take everything off and put everything on (${r.outfit})`);
   ok(r.beasts.join() === '50 bonegrin,0 gravetail,0 bonegrin' && r.alive === 2, `the monster store by fingertip: too dear, bought and on, the first one on again; both alive in their cages (${r.beasts}; ${r.alive})`);
   leave(A); await A.close();
 }
@@ -1551,13 +1707,15 @@ async function limitChecks(browser) {
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.ROULETTE_ONLY) { await rouletteChecks(browser); await browser.close(); return; }
   if (process.env.WEAPONS_ONLY) { await weaponChecks(browser); await browser.close(); return; }
+  if (process.env.JAWSAW_ONLY) { await jawsawChecks(browser); await browser.close(); return; }
   if (process.env.MORE_ONLY) { await moreChecks(browser); await browser.close(); return; }
   if (process.env.PUNCH_ONLY) { await punchChecks(browser); await browser.close(); return; }
   if (process.env.BLOOD_ONLY) { await bloodChecks(browser); await browser.close(); return; }
   if (process.env.MONSTERS_ONLY) { await monsterChecks(browser); await browser.close(); return; }
   if (process.env.BONEGRIN_ONLY) { await limpChecks(browser); await browser.close(); return; }
   if (process.env.WALL_ONLY) { await wallChecks(browser); await browser.close(); return; }
-  if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await browser.close(); return; }
+  if (process.env.WATCH_ONLY) { await watchChecks(browser); await browser.close(); return; }
+  if (process.env.LOBBY_ONLY) { await lobbyChecks(browser); await watchChecks(browser); await browser.close(); return; }
   if (process.env.FIRES_ONLY) { await mapFireChecks(browser); await browser.close(); return; }
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
   if (process.env.FEEL_ONLY) { await feelChecks(browser); await browser.close(); return; }

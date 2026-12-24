@@ -78,7 +78,7 @@ export function createDuel(G, D) {
           if (o) {
             cool.set(bl, now + HIT.cool);
             const k = clamp((sp - D.STAB.speed) / 3, 0, 1), n = o.spot ? 250 : Math.round((o.part === 'head' ? HIT.head : o.part === 'body' ? HIT.body : HIT.hand) * (0.75 + 0.45 * k));
-            fx(o.at, _a, k, o.spot);
+            fx(o.nr, o.at, _a, k, o.spot);
             D.bloody(bl);
             G.feel.play(h, o.spot ? 'kill' : 'stabbone', k);
             const msg = { v: o.nr, n, p: o.part, s: o.spot ?? 0 };
@@ -89,8 +89,9 @@ export function createDuel(G, D) {
       }
     }
   }
-  function fx(at, axis, k, spot) {
+  function fx(nr, at, axis, k, spot) {
     G.emitBlood(at, _v.copy(axis).negate().setY(0.35 - axis.y).normalize(), (spot ? 85 : 24) + 26 * k, spot ? 3 : 1.7, spot ? 1.1 : 0.7);
+    if (!(G.HOOKS.stabbing ?? api).big(nr)) G.holes.shot(nr === myNr() ? 'me' : nr, _v.copy(at).addScaledVector(axis, -0.3), axis, 0.015, 0, true);
     G.spatter.hit(at, axis, 0.026, spot ? 1 : 0.5 + 0.3 * k);
     G.playSound('bonestab', at, 1 + 0.3 * k, spot ? 0.85 : 1);
     if (spot) G.playSound('suck', at, 0.8, 0.75, 0.08);
@@ -152,7 +153,7 @@ export function createDuel(G, D) {
     b.obj.updateMatrixWorld(true);
     const hp = b.pieces.find((p) => p.name === 'head_L'), y = hp.node.getWorldPosition(_v).y;
     b.obj.position.y += eye.y - 0.02 - y;
-    G.holes.onto(b, who);
+    G.holes.onto(b, who, d.w || (d.s != null ? 'bone' : null));
     if (d.w) G.flesh.finish(b, d.w, d.p, V(d.at), V(d.d).lengthSq() > 0.01 ? V(d.d).normalize() : new THREE.Vector3(0, 0, 1));
     else woundIt(b, { a: d.at, d: d.d, p: d.p, s: d.s });
   }
@@ -175,7 +176,7 @@ export function createDuel(G, D) {
 
   function fromNet(d, from) {
     if (d.k === 'p') {
-      if (d.w === 'fist') G.punchFx(V(d.a), V(d.d).normalize(), Math.min(1, d.n / 24), d.p === 'head'); else fx(V(d.a), V(d.d).normalize(), 0.7, d.s);
+      if (d.w === 'fist') G.punchFx(V(d.a), V(d.d).normalize(), Math.min(1, d.n / 24), d.p === 'head'); else fx(d.v, V(d.a), V(d.d).normalize(), 0.7, d.s);
       if (d.v === myNr()) takeHit(d, from);
     } else if (d.k === 'd') {
       if (G.currentMap !== 'playground') return;

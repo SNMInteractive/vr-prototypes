@@ -262,6 +262,12 @@ export function createFlesh(D) {
   function hole(T, tp, at, n, way, wide, out) {
     draw(T, note(out ? 1 : 0, tp, at, n, way, 0, wide), _v2.copy(way).transformDirection(tp.node.matrixWorld).clone(), 0.15);
   }
+  // ... and a gash they had; u: which way it runs, in the part's frame
+  function gash(T, tp, at, n, u, len, wide, k) {
+    bleeds(T, tp, addGash(T, tp, at, n, u, len, wide, k, Math.abs(Math.sin(at.x * 971 + at.y * 613))), n, 0.25, 0.6);
+  }
+  // does finish() cut the body there anew, or the last stab go in again (gore/duel.js woundIt)?
+  const remakes = (kind) => kind === 'bone' || (!GUN[kind] && !!((SPEC[kind]?.melee && !SPEC[kind].club) || SPEC[kind]?.flies?.cuts));
   function wound(T, list, axis, k) {   // you did it: here, and for the others
     for (const e of list) draw(T, e, axis, k);
     D.tell({ k: 'h', d: T.ape.id, l: list, a: mm(axis), v: Math.round(k * 100) });
@@ -376,6 +382,61 @@ export function createFlesh(D) {
     if (k > 0.55 && !T.ape.gutsOut) D.wounds.stabbed(T, tp, mid, skin, 1, null);   // (a full swing goes a hand deep)
     if (!T.ape.dead) { const spot = D.wounds.reached(tp, mid, _p.copy(mid).addScaledVector(skin, -deep)); if (spot === 'throat' || (spot === 'brain' && k > 0.7)) kill(T, tp, mid, skin, spot, H.h); }
     return false;
+  }
+  // ---------- the Jawsaw's chain, running (jawsaw.js) ----------
+  // It doesn't need a swing: held in a part it grinds on until it is through, the thicker the longer, in the plane of
+  // its bar. a, b: the bar's middle line, up: toward its teeth, N: across the bar, push: how your hand moves it (all
+  // world). dt: s of cutting done this frame. Returns how hard it works (0..1)
+  const GRIND = { base: 0.08, area: 30, most: 1.15, rest: 0.24, spray: 0.07, gash: 0.3 };   // s to get through anything, more s for each m2 of cut, at most, s until it bites into what it just cut, s between sprays and between gashes
+  function saw(H, sp, a, b, up, across, push, dt) {
+    const S = (H.sawing ??= new Map()), t = now(), len = a.distanceTo(b), ax = b.clone().sub(a).divideScalar(len);
+    let load = 0;
+    for (const [tp, s] of S) if (t - s.last > 0.35 && !(s.rest > t)) S.delete(tp);
+    for (const T of bodies()) {
+      if (T.obj.position.distanceToSquared(_v.lerpVectors(a, b, 0.5)) > 1.3) continue;
+      for (const tp of T.pieces.slice()) {
+        let h = null;
+        for (const e of [0, 0.8, -0.8]) { toLocal(tp, _A.copy(a).addScaledVector(up, e * sp.high), ax); if ((h = through(tp.kit, _o, _d, len))) break; }
+        if (!h) continue;
+        const s = S.get(tp) ?? { t: 0, need: 0, last: t, rest: 0, fx: 0, gash: 0, look: 0 };
+        S.set(tp, s);
+        s.last = t;
+        if (s.rest > t) continue;
+        load = 1;
+        s.t += dt;
+        const t0 = h.in === Infinity ? 0 : h.in, t1 = h.out > t0 ? h.out : len, skin = (h.in === Infinity ? h.nOut : h.n).clone(), hole = _o.clone().addScaledVector(_d, h.in === Infinity ? h.out : h.in);
+        const at = _o.clone().addScaledVector(_d, (t0 + t1) / 2).add(tp.kit.center), N = across.clone().transformDirection(_m), a1 = _d.clone(), go = push.clone().addScaledVector(up, -0.4).normalize(), world = tp.node.localToWorld(hole.clone());
+        if (t > s.look) { s.look = t + 0.2; const c = D.cutting.section(tp, lineOp(T, tp, at, N, a1, -1, 1, go, 0)); s.need = c ? Math.min(GRIND.most, GRIND.base + GRIND.area * c.area) : 0.4; }
+        if (t > s.fx) {   // meat thrown back off the teeth, up and toward you
+          s.fx = t + GRIND.spray;
+          D.emitBlood(world, _v.copy(ax).multiplyScalar(-0.7).addScaledVector(up, 0.8).add(_v2.set(rnd(-0.3, 0.3), rnd(0, 0.4), rnd(-0.3, 0.3))).normalize(), 13, 3.1, 0.55);
+          if (Math.random() < 0.22) D.spawnGib(world, _v.copy(ax).multiplyScalar(rnd(-2.4, -0.6)).addScaledVector(up, rnd(0.8, 2.4)));
+          if (Math.random() < 0.55) D.playSound(Math.random() < 0.3 ? 'crunch' : 'squish', world, 0.5, 0.7 + Math.random() * 0.5);
+          fresh.push({ at: world.clone(), k: 0.35 });
+        }
+        if (t > s.gash) {
+          s.gash = t + GRIND.gash;
+          const u = N.clone().cross(skin).normalize(), small = ROUND[tp.kind] < 0.1;
+          if (u.lengthSq() > 0.5) wound(T, [note(2, tp, hole, skin, u, small ? 0.05 : 0.13, small ? 0.008 : 0.013)], go, 0.6);
+          D.wounds.stabbed(T, tp, hole, skin, 0.7, go);
+          if (T.pinned && !T.ape.dead) T.spasm = Math.max(T.spasm ?? 0, 0.5);
+        }
+        const L = T.pinned ? null : T.rag?.linkByPiece.get(tp);
+        if (L) { T.sleeping = false; L.v.multiplyScalar(Math.exp(-dt * 7)).add(_v.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(9 * dt)); D.NET.ownBody?.(T); }
+        if (s.t < s.need) continue;
+        // through
+        const j = whereCut(T, tp, at, N, 9), v = go.clone().multiplyScalar(0.9).add(_v.set(0, 0.5, 0));
+        if (j) sever(T, j, go, 2.6, H.h);
+        const R = j ? null : through2(T, tp, at, N, a1, -1, 1, 9, v);
+        if (!j && !R) { s.t = s.need * 0.6; continue; }
+        const rest = (q) => S.set(q, { ...s, t: 0, last: t, rest: t + GRIND.rest, look: 0, gash: 0 });
+        for (const q of j ? [j.a, j.b] : R.done.flatMap((r) => [r.p, ...r.made])) rest(q);
+        D.pulse(H.h, 1, 200);
+        D.playSound('crunch', world, 1, 0.8);
+        break;   // (that body came apart: its parts are other bodies now)
+      }
+    }
+    return load;
   }
   function kill(T, tp, hole, n, spot, h) {
     if (T.ape.dead) return;
@@ -809,5 +870,5 @@ export function createFlesh(D) {
     if (jobs.length) jobs.shift()();                       // (an explosion's work, spread over a few frames)
     burning = Math.max(0, burning - dt);
   }
-  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, bleeds, near, shot, blade, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
+  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, gash, remakes, bleeds, near, shot, blade, saw, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
 }
