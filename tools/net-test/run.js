@@ -196,7 +196,7 @@ async function goreChecks(A, B) {
   ok(hit?.nr === nr && hit.spot === 'heart', 'a bone thrust at a player\'s chest reaches the heart');
   ok(await until(B, () => window.__proto.duel.me.dead), 'B is dead at once');
   ok(await until(A, () => window.__proto.bodies.some((x) => x.ape?.id >= 700000 && x.ape.dead)), 'A sees B\'s body drop');
-  ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100), 'B is back a few seconds later');
+  ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100, null, 25000), 'B is back a few seconds later');   // (4 s of the game's own time: at 8 frames a second here that is over 10)
 }
 
 // gore/cut.js, the eyes and a shotgun's blast: what A does, B sees, and so does someone who comes later
