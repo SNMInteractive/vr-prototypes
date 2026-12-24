@@ -19,7 +19,7 @@ import { createTerminal } from './terminal.js';
 import { bracket, nlerpQ } from './smooth.js';
 
 const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app (free plan: 20 players online at once)
-const APP_VERSION = 'ape-playground-10';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps; 9: the map wheel, the crypt and Gravetail; 10: twelve more weapons, wider 'aw')
+const APP_VERSION = 'ape-playground-12';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps; 9: the map wheel, the crypt and Gravetail; 10: twelve more weapons, wider 'aw'; 11: the Jawsaw; 12: the bigger Lair)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20, roulette: 6 };
@@ -425,7 +425,8 @@ export async function startNet(G) {
       const oq = o / 3 * 4;
       msg.wq[oq] = q4(_q.x); msg.wq[oq + 1] = q4(_q.y); msg.wq[oq + 2] = q4(_q.z); msg.wq[oq + 3] = q4(_q.w);
     }
-    if (G.flashlight?.on) { msg.f = 1; G.flashDir(_s); msg.fd = [c100(_s.x), c100(_s.y), c100(_s.z)]; }
+    if (G.flashlight?.on) { msg.f = G.flashlight.hand?.handedness === 'left' ? 2 : 1;   // (2: in the left hand, the right one holds something)
+      G.flashDir(_s); msg.fd = [c100(_s.x), c100(_s.y), c100(_s.z)]; }
     for (const h of G.hands) {   // which side: as updateApe picks it
       const c = h.apeHand.curl, o = (h.source ? h.handedness === 'left' : h.i === 0) ? 0 : 3;
       msg.c[o] = c100(c.index); msg.c[o + 1] = c100(c.big); msg.c[o + 2] = c100(c.thumb);
