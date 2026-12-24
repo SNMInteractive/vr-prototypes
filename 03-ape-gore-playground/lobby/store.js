@@ -161,6 +161,7 @@ export function buildStore(G, ctx) {
       mats.forEach((M, i) => inst.setMatrixAt(i, M.clone().multiply(rel)));
       inst.computeBoundingSphere();
       group.add(inst);
+      G.fewer?.(m.geometry, 0.12, 0.012, false).then((ix) => { if (!ix) return; inst.geometry = m.geometry.clone(); inst.geometry.setIndex([...ix]); });   // (9 cm across: nobody counts the ridges on their edges)
       G.prewarm?.(inst);   // (its instanced shader built now, not when you first look at it)
     });
   });
