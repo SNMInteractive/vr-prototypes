@@ -61,7 +61,7 @@ import { TEX } from './look/textures.js';
 import { createAir, createBeams } from './look/fx.js';
 import { loadTorch, TORCH_IN_FIST, TORCH_MATS } from './look/torch.js';
 import { createBatches, HIDDEN } from './gore/batch.js';
-import { meat, paint, loadMeat, loadOrgans, reduceGore, MEAT, CUT, slices } from './gore/meat.js';
+import { meat, paint, loadMeat, loadOrgans, reduceGore, MEAT, CUT, slices, organTile } from './gore/meat.js';
 import { faceShapes, stabHole, round } from './gore/face.js';
 import { createGibs } from './gore/gibs.js';
 import { createBlood } from './gore/blood.js';
@@ -69,6 +69,7 @@ import { LIMITS, createLoose, createBoxFinder } from './gore/limits.js';
 import { createSkins } from './gore/skins.js';
 import { createSpatter, CLEAN, SPAN } from './gore/spatter.js';
 import { createDying } from './gore/dying.js';
+import { createHold } from './gore/hold.js';
 import { createPrints } from './gore/prints.js';
 import { createTearing } from './gore/tear.js';
 import { createOrgans } from './gore/organs.js';
@@ -2721,7 +2722,7 @@ function organMaterial(tissue, geo) {
   const { position: P_, uv } = geo.attributes;
   if (/Heart/.test(tissue)) { for (let i = 0; i < P_.count; i++) uv.setXY(i, P_.getX(i) + P_.getZ(i), P_.getY(i)); return paint(geo, MEAT.along), M.flesh; }
   for (let i = 0; i < P_.count; i++) uv.setXY(i, uv.getX(i) * 0.16, uv.getY(i) * 0.16);   // (the shader reads metres, 16 cm to a picture)
-  return paint(geo, MEAT.organ), M.flesh;
+  return paint(geo, organTile(tissue)), M.flesh;
 }
 
 // Model space (glTF, ape faces -z) -> dummy space (faces +z, like the rest of the game): turn half a circle.
@@ -4328,8 +4329,10 @@ const sendGore = (msg) => NET.onGore?.(msg);
 const goreNow = () => stabs.time;
 const tearing = createTearing({ scene, M, spatter, ragFromNodes, emitBlood, playSound, feel, pulse, spawnGib, bodyOfPiece, openFace, ripApe, BLOOD_STAIN, goreDetail, batches, forget: (o) => GORE_DETAIL.delete(o), send: sendGore });
 const guts = createGuts({ scene, emitBlood, playSound, pointInCollider, gravity: () => P.gravity, inPlay, goreDetail, forget: (o) => GORE_DETAIL.delete(o) });
-const organs = createOrgans({ scene, bodies, tunnels, batches, indexTip, canRip: () => HOOKS.canRip(), flesh: () => flesh, startRock: (...a) => wounds.startRock(...a), makeBody, removeBody, attachHand, addStrand, spreadPoints, emitBlood, playSound, feel, pulse, bodyOfPiece, findPiece, organWet, now: goreNow, send: sendGore,
-  closed: (p) => { const T = tearing.tears.find((x) => x.pieces.includes(p)); return T ? T.yt - T.yb < 0.25 : !p.organsShown; } });
+const organsClosed = (p) => { const T = tearing.tears.find((x) => x.pieces.includes(p)); return T ? T.yt - T.yb < 0.25 : !p.organsShown; };
+const hold = createHold({ scene, bodies, emitBlood, playSound, goreDetail, closed: organsClosed, tearing: (p) => tearing.tears.some((x) => x.pieces.includes(p)) });   // the skins between the organs, and how they sag
+const organs = createOrgans({ hold, scene, bodies, tunnels, batches, indexTip, canRip: () => HOOKS.canRip(), flesh: () => flesh, startRock: (...a) => wounds.startRock(...a), makeBody, removeBody, attachHand, addStrand, spreadPoints, emitBlood, playSound, feel, pulse, bodyOfPiece, findPiece, organWet, now: goreNow, send: sendGore,
+  closed: organsClosed });
 organs.prepare((APE_KIT?.pieces.find((p) => p.name === 'torso_L').organs ?? []).filter((o) => o.organ === 'heart').map((o) => o.geo));
 const wounds = createWounds({ bodies, kit: () => APE_KIT, NET, emitBlood, playSound, feel, pulse, spawnGib, addDecal, stabWound, ragFromNodes, bodyOfPiece, findPiece, bladeWorld, guts, now: goreNow, send: sendGore, mm, BLEED_TIME, gravity: () => P.gravity });
 
@@ -4368,7 +4371,7 @@ function warmGore() {
   const c = spawnApe(0, -60, 0, WARM), y = new THREE.Vector3(0, 1, 0), x = new THREE.Vector3(1, 0, 0), none = new THREE.Vector3();   // (and cuts across a body, a head and an arm)
   c.pinned = false;
   for (const [t, p, at] of [['w', ['torso_L', 'torso_R'], [0, 0.2, 0]], ['x', ['head_L', 'head_R'], [0, 0.78, 0]], ['y', ['upperarm_L'], [0, 0.2, 0]]]) cutting.run({ d: WARM, t, p, n: y, q: new THREE.Vector3(...at), a: x, lo: -1, hi: 1, v: none, k: 0 }, { remote: true, quiet: true });
-  for (let i = 0; i < 4; i++) { tearing.step(0.014); organs.step(0.014); guts.step(0.014); }
+  for (let i = 0; i < 4; i++) { tearing.step(0.014); organs.step(0.014); hold.step(0.014); guts.step(0.014); }
   for (const o of bodies.slice()) if (o.ape?.id === WARM) { disposeApe(o); removeBody(o); }   // (the rest of it goes at the next step)
 }
 
@@ -4382,7 +4385,7 @@ function clearBodies() {
   for (const b of bodies.slice()) { if (b.pieces) disposeApe(b); removeBody(b); }
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
-  tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
+  tearing.clear(); guts.clear(); organs.clear(); hold.clear(); wounds.clear();
   blood.clear(); spatter.wash(); marks.clear();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
@@ -4394,7 +4397,7 @@ function resetDummies() {
   for (const b of bodies.slice()) { if (b.pieces) disposeApe(b); removeBody(b); }
   gibs.length = 0;
   while (strands.length) dropStrand(strands.length - 1);
-  tearing.clear(); guts.clear(); organs.clear(); wounds.clear();
+  tearing.clear(); guts.clear(); organs.clear(); hold.clear(); wounds.clear();
   blood.clear(); spatter.wash(); marks.clear();
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
@@ -4429,8 +4432,7 @@ renderer.domElement.addEventListener('click', (e) => {
 });
 window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt) => stepLocomotion(dt), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return blood.live; } };
 window.__proto.marks = marks;
-Object.assign(window.__proto, { boxes, LIMITS });
-window.__proto.prints = prints;
+Object.assign(window.__proto, { boxes, LIMITS, prints, hold });
 
 // ---------- Ape body: head, torso, legs and two-bone arms that follow the headset and hands ----------
 // Head parts sit on their own layer: hidden from your own eyes (so they never block the view) but
@@ -6192,7 +6194,7 @@ function prewarmShaders(root, extra = []) {
   return renderer.compileAsync(root, camera, scene).catch((e) => console.warn('shader prewarm', e));   // (hidden objects too)
 }
 {
-  const gore = new Set([...Object.values(M), ...tearing.mats, ...organs.mats, ...guts.mats]);
+  const gore = new Set([...Object.values(M), ...tearing.mats, ...organs.mats, ...guts.mats, ...hold.mats]);
   for (const p of APE_KIT?.pieces ?? []) for (const o of p.organs ?? []) gore.add(o.mat);
   // (what draws them all together, gore/batch.js and skins.js, are shaders of their own; warmGore() has filled the batches by then)
   for (const m of [M.bone, M.boneRim]) batches.ready(m);
@@ -6237,7 +6239,7 @@ const STEPS = [
   stepStabs,
   function tearingStep(dt) { tearing.step(dt); },
   function woundsStep(dt) { wounds.step(dt); },
-  function organsStep(dt) { organs.step(dt); },
+  function organsStep(dt) { organs.step(dt); hold.step(dt); },
   function duelStep(dt) { duel.step(dt); },
   function bleedingStep(dt) { bleedTick++; for (const b of bodies) stepBleeding(b, dt); },
   stepStrands,
