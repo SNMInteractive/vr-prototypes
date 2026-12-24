@@ -104,6 +104,7 @@ export function createPunch(D) {
   function hitBody(H, h, d, k, power = 1) {
     const { T, tp } = H, at = tp.node.localToWorld(H.hole.clone()), dir = d.clone(), ape = T.ape;
     strike(T, tp, at, dir, k, true);
+    D.breaks?.hit(tp, H.hole, dir, Math.min(1, k * Math.sqrt(power)), D.breaks.BREAK.punch);   // an arm: does the bone break? (a bat or a hammer does it more easily)
     if (power === 1) wetFist(h, d, k, tp.kind === 'head' || tp.kind === 'skull', ape.dead ? 1 : ape.hurt ?? 0);
     D.send({ k: 'f', d: ape.id, p: tp.name, a: r2(at), v: r2(dir), s: Math.round(k * 100) });
     D.pulse(h, 0.6 + 0.4 * k, 60 + 60 * k);

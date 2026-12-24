@@ -20,6 +20,7 @@
 // MOVE_ONLY=1: smooth moving: two hands share a push, jumps and throws don't depend on the frame rate, strokes flow, turning.
 // FIRES_ONLY=1: only the Arena map's own fires, that they burn (IWER too).
 // RIPS_ONLY=1: only the dummies' motion while they are ripped: no part may jump or shake.
+// BREAKS_ONLY=1: only bones that break: in the hands, from hits, torn off there, on both screens.
 // PUNCH_ONLY=1: only the fists: dummies, players, the Arena, the computer Bonegrin (IWER too); =apes or =bonegrin: that half.
 // BLOOD_ONLY=1: hearts that slow down as they die, bruises, bloody hand prints (IWER too).
 // FEEL_ONLY=1: only the gore's sounds (all made, no hiss) and what the hands feel while tearing, plucking and squeezing.
@@ -910,6 +911,12 @@ async function punchApes(browser, iwer, until) {
   await sleep(3000);
   const lie = await Promise.all([A, B].map((p) => p.evaluate(() => X.at(1, 'torso_L').toArray())));
   ok(away.top > 1 && away.top < 10 && Math.hypot(...lie[0].map((v, i) => v - lie[1][i])) < 0.1, `a loose body is knocked away and lies in the same place for both (${away.top.toFixed(1)} m/s)`);
+  // hard punches on another dummy's arm: the bone breaks, on both screens, and the arm stays on
+  const BROKE = () => window.__proto.bodies.find((b) => b.ape?.id === 2)?.ape.joints.some((j) => j.kind === 'break' && j.intact) ?? false;
+  let blows = 0;
+  while (blows < 4 && !(await A.evaluate(BROKE))) { await at(2, 'forearm_R', true, 70); blows++; }
+  ok(await A.evaluate(BROKE) && await until(B, BROKE), `a hard punch on the arm breaks the bone and the arm stays on, on both screens (blow ${blows})`);
+  ok(await until(A, () => { const b = window.__proto.bodies.find((q) => q.ape?.id === 2 && q.pieces.some((p) => p.kind === 'torso')); return b.ape.broken?.R && b.drive?.t > 1 && b.drive.L === b.rag.linkByPiece.get(b.pieces.find((p) => p.kind === 'torso')) && b.pieces.some((p) => p.name === 'hand_R'); }, null, 20000), 'it feels that: it gets away from you, the broken arm hanging');
   // B in the face, until B is dead; a hand held out beside them does not count
   await A.evaluate(() => X.head(-0.4, 0, 3.6, [1, 0]));
   await B.evaluate(async () => { await X.head(0.35, 0, 3.6, [-1, 0]); window.__xr.controllers.left.position.set(-0.3, 1.2, 0.4); window.__xr.controllers.right.position.set(0.3, 1.2, 0.4); window.__proto.duel.me.safe = 0; await X.frames(6); });
@@ -1469,6 +1476,84 @@ async function fuzzChecks(browser) {
   console.log('  fuzz', JSON.stringify(res), 'frames after', alive.join());
   for (const e of [...new Set(errs)].slice(0, 12)) console.log('  ERROR', e);
   ok(!errs.length && res.every((r) => !r.err) && alive.every((n) => n > 3), `${secs} s of anything on ${maps.join(', ')} (seed ${seed}): no errors, and the game still runs`);
+}
+
+// ---------- bones that break (gore/breaks.js) ----------
+// Two hands on a dummy's arm, stepped by hand at 72 Hz: way 'lift' and 'sway' carry it about, 'snap' turns them against
+// each other like breaking a stick, then 'pull' takes hand and body apart. Points on the skin are followed throughout.
+function breakMotion([from, to, way]) {
+  const P = window.__proto, G = P.G, V = G.scene.position.constructor, Q = G.camera.quaternion.constructor, dt = 1 / 72, H = P.hands, one = new Q();
+  G.renderer.setAnimationLoop(null);
+  const fresh = () => { for (const h of H) h.held = h.piece = h.eye = null; P.resetDummies(); return P.bodies.find((x) => x.ape?.id === 1); };
+  const b = fresh(), at = (n) => b.pieces.find((p) => p.name === n).node.getWorldPosition(new V());
+  const put = (h, p, q = one) => { const was = h.pos.clone(); G.scene.attach(h.grip); h.grip.matrixAutoUpdate = true; h.grip.position.copy(p); h.grip.quaternion.copy(q); h.grip.updateMatrixWorld(true); h.pos.copy(p); h.vel.subVectors(p, was).divideScalar(dt); };
+  const take = (h, side, p) => { h.source = { handedness: side, gamepad: { buttons: [{ value: 0 }], axes: [0, 0, 0, 0] } }; put(h, p); h.vel.set(0, 0, 0); P.grab(h); };
+  const a = at(from), c = at(to), n = c.clone().sub(a).normalize(), s = n.clone().cross(new V(0, 1, 0)).normalize(), last = new Map();
+  if (way === 'pull') { const p = b.pieces.find((x) => x.name === 'forearm_L'), B = P.breaks.boneOf(p); P.breaks.snap(p, B.from.clone().addScaledVector(B.n, B.len / 2), new V(0, 1, 0)); }
+  take(H[0], 'left', a); take(H[1], 'right', c);
+  let jump = 0, broke = -1, torn = 0;
+  for (let i = 0; i < 108; i++) {
+    const t = i / 108, up = new V(0, 0.4 * Math.min(1, t * 3), 0);
+    if (way === 'pull') { put(H[0], a); put(H[1], c.clone().addScaledVector(n, 0.45 * t)); }
+    else if (way === 'snap') { const k = Math.min(1, t * 1.6); put(H[0], a.clone().add(up), new Q().setFromAxisAngle(s, k)); put(H[1], c.clone().add(up), new Q().setFromAxisAngle(s, -k)); }
+    else { const q = new Q().setFromAxisAngle(new V(0, 1, 0), way === 'sway' ? 0.5 * Math.sin(t * 9) : 0), o = a.clone().add(up); if (way === 'sway') o.x += 0.4 * Math.sin(t * 9); put(H[0], o, q); put(H[1], c.clone().sub(a).applyQuaternion(q).add(o), q); }
+    P.checkRips(dt);
+    for (const o of P.bodies.slice()) if (o.rag && (!o.pinned || o.stand)) P.stepRagdoll(o, dt);
+    P.breaks.step(dt);
+    const mine = P.bodies.filter((o) => o.ape === b.ape);
+    if (broke < 0 && b.ape.joints.some((j) => j.kind === 'break')) { broke = i; last.clear(); }
+    if (!torn && mine.length > 1) torn = +H[1].pos.distanceTo(c).toFixed(2);
+    for (const o of mine) {
+      P.applyStretch(o, dt); o.obj.updateMatrixWorld(true);
+      for (const p of o.pieces) for (const u of [0.13, 0.37, 0.61, 0.89]) {
+        const m = p.skins[0], pos = m.geometry.attributes.position, v = (u * pos.count) | 0, x = m.applyBoneTransform(v, new V().fromBufferAttribute(pos, v)).applyMatrix4(m.matrixWorld), k = p.name + u, was = last.get(k);
+        if (was) jump = Math.max(jump, Number.isFinite(x.x) ? x.distanceTo(was) : Infinity);
+        last.set(k, x);
+      }
+    }
+  }
+  return { broke, torn, jump: +jump.toFixed(3), parts: P.bodies.filter((o) => o.ape === b.ape).map((o) => o.pieces.map((p) => p.name).filter((x) => /arm_L|hand_L/.test(x)).join('+')) };
+}
+const BROKEN = `(() => { const P = window.__proto; return P.bodies.filter((b) => b.ape && b.ape.id < 100).map((b) => [b.ape.id, b.pieces.map((q) => q.name + ':' + q.skins[0].geometry.attributes.position.count).sort().join('+'), b.ape.joints.filter((j) => j.kind === 'break' && b.pieces.includes(j.a)).map((j) => j.name + (j.intact ? 'i' : '') + (j.poke ? 'x' : '')).sort().join()]).sort(); })()`;
+async function breakChecks(browser) {
+  const [A, B] = [await openClient(browser, 'A'), await openClient(browser, 'B')];
+  for (const P of [A, B]) await P.evaluate(() => { window.__net.G.renderer.setPixelRatio(0.25); window.__net.G.world.visible = false; });
+  const same = async (ms = 8000) => { const t0 = Date.now(); for (;;) { const [a, b] = await Promise.all([A, B].map((p) => p.evaluate(BROKEN))); if (JSON.stringify(a) === JSON.stringify(b)) return a; if (Date.now() - t0 > ms) { console.log('  A', JSON.stringify(a), '\n  B', JSON.stringify(b)); return null; } await sleep(150); } };
+  const of = (s, id) => (s ?? []).filter((x) => x[0] === id);
+  console.log('  settled', JSON.stringify(await Promise.all([A, B].map(settled))));
+  await A.evaluate(() => { const P = window.__proto, V = P.G.scene.position.constructor; window.arm = (id, n) => P.bodies.find((b) => b.ape?.id === id && b.pieces.some((p) => p.name === n)).pieces.find((p) => p.name === n);
+    window.snap = (id, n, open = 0) => { const p = arm(id, n), B = P.breaks.boneOf(p); return !!B && P.breaks.snap(p, B.from.clone().addScaledVector(B.n, B.len / 2), new V(0, 1, 0), open); }; });
+  const did = await A.evaluate(() => [snap(0, 'forearm_L'), snap(0, 'upperarm_L', 1), snap(0, 'forearm_L')]);
+  let s = await same();
+  ok(did.join() === 'true,true,false' && s && of(s, 0).length === 1 && of(s, 0)[0][2] === 'break_forearm_L~ki,break_upperarm_L~kix', `a forearm breaks under the skin, an upper arm through it, on both screens, and the arm stays on (${of(s, 0)[0]?.[2]})`);
+  await A.evaluate(() => window.__proto.breaks.pokeOut(window.__proto.breaks.breakOf(arm(0, 'forearm_L'))));
+  s = await same();
+  ok(/forearm_L~kix/.test(of(s, 0)[0]?.[2] ?? ''), 'then the bone comes out of the forearm too, for both');
+  // hits: a soft one does nothing, a hard one breaks the arm; a bullet has to meet the bone
+  const hits = await A.evaluate(() => { const P = window.__proto, V = P.G.scene.position.constructor, br = P.breaks, n = () => P.bodies.filter((b) => b.ape?.id === 2).flatMap((b) => b.ape.joints).filter((j) => j.kind === 'break').length, out = [];
+    const p = arm(2, 'forearm_L'), h = new V(0, 0.03, 0), d = new V(0, -1, 0); br.hit(p, h, d, 0.4, br.BREAK.punch); out.push(n()); br.hit(p, h, d, 0.7, br.BREAK.punch); out.push(n());
+    const q = arm(2, 'forearm_R'), B = br.boneOf(q), m = q.node.localToWorld(B.from.clone().addScaledVector(B.n, B.len / 2).sub(q.kit.center)), side = B.n.clone().transformDirection(q.node.matrixWorld).cross(new V(0, 1, 0)).normalize(), up = new V(0, 1, 0);
+    for (const off of [0.045, 0]) { const a = m.clone().addScaledVector(side, off).addScaledVector(up, 0.1); br.shot(q, a, a.clone().addScaledVector(up, -0.2), up.clone().negate()); out.push(n()); } return out; });
+  ok(hits.join() === '0,1,1,2', `a soft hit leaves the bone, a hard one breaks it, a bullet only when it meets the bone (${hits.join(', ')})`);
+  // a blade through the broken arm, above the break: the sticking bone goes with the piece it is in
+  const cut = await A.evaluate(() => { const P = window.__proto, V = P.G.scene.position.constructor, p = arm(0, 'forearm_L'), n = P.breaks.breakOf(p).axis.clone(), q = P.breaks.breakOf(p).at.clone().addScaledVector(n, -0.07), a = new V(0, 1, 0).cross(n).normalize();
+    P.cutting.cut({ d: 0, p: ['forearm_L'], n, q, a, lo: -1, hi: 1, v: new V(0, 1, 0), k: 0 }); const j = p.ape.joints.find((x) => x.name === 'break_forearm_L~k'); return [j.a.name !== 'forearm_L', j.poke?.mesh.parent === j.a.node, P.bodies.filter((b) => b.ape?.id === 0).length]; });
+  s = await same();
+  ok(s && cut[0] && cut[1] && cut[2] === 2, `a blade still cuts a broken arm, and the bone goes along (${cut})`);
+  // someone who joins later
+  await B.evaluate(() => { window.__before = window.__proto.bodies.find((x) => x.ape?.id === 2); window.__mockSend(JSON.stringify({ op: 'event', code: 4, data: 1, targets: [1] })); });
+  await B.waitForFunction(() => window.__proto.bodies.find((x) => x.ape?.id === 2) !== window.__before, null, { timeout: 8000 }).catch(() => {});
+  s = await same();
+  ok(s && of(s, 2)[0][2].includes('forearm_R~kix'), 'someone joining later sees the same broken arms');
+  // and in your hands
+  const carry = [], snapped = [];
+  for (const [f, t] of [['forearm_L', 'upperarm_L'], ['hand_L', 'forearm_L'], ['upperarm_L', 'hand_L']]) { for (const w of ['lift', 'sway']) carry.push(await A.evaluate(breakMotion, [f, t, w])); snapped.push(await A.evaluate(breakMotion, [f, t, 'snap'])); }
+  console.log('  snapped', JSON.stringify(snapped));
+  ok(carry.every((r) => r.broke < 0), 'carrying and swinging a body by its arm breaks nothing');
+  ok(snapped.every((r) => r.broke > 0 && !r.torn && r.jump < 0.2), `bent like a stick the arm breaks and stays on, and nothing jumps (most in a frame: ${Math.max(...snapped.map((r) => r.jump))} m)`);
+  const pull = await A.evaluate(breakMotion, ['torso_L', 'hand_L', 'pull']);
+  console.log('  pull', JSON.stringify(pull));
+  ok(pull.torn && pull.torn < 0.36 && pull.parts.some((x) => x.split('+').sort().join() === 'forearm_L~k,hand_L') && pull.jump < 0.2, `pulled, it comes off at the break (at ${pull.torn} m)`);
 }
 
 // ---------- ripping dummies: nothing jumps ----------
@@ -2129,6 +2214,7 @@ async function jumpChecks(browser) {
   if (process.env.FUZZ_ONLY) { await fuzzChecks(browser); await browser.close(); return; }
   if (process.env.FEEL_ONLY) { await feelChecks(browser); await browser.close(); return; }
   if (process.env.RIPS_ONLY) { await ripChecks(browser); await browser.close(); return; }
+  if (process.env.BREAKS_ONLY) { await breakChecks(browser); await browser.close(); return; }
   if (process.env.FRUIT_ONLY) { await fruitChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');
   if (process.env.ROOMS_ONLY) { await roomsCheck(A, 'public-1'); await browser.close(); return; }

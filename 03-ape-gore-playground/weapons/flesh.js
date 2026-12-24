@@ -379,6 +379,7 @@ export function createFlesh(D) {
     if (!T.pinned) { const L = T.rag?.linkByPiece.get(tp); if (L) { T.sleeping = false; L.v.addScaledVector(dir, Math.min(2, 0.35 * speed)); D.NET.ownBody?.(T); } }
     const deep = wide * 2.2 + 0.02;
     D.wounds.stabbed(T, tp, mid, skin, 0.35 + 0.65 * k, dir);
+    if (sp.blunt) D.breaks?.().hit(tp, mid, dir, k, D.breaks().BREAK.axe);   // (an axe that doesn't go through an arm breaks it)
     if (k > 0.55 && !T.ape.gutsOut) D.wounds.stabbed(T, tp, mid, skin, 1, null);   // (a full swing goes a hand deep)
     if (!T.ape.dead) { const spot = D.wounds.reached(tp, mid, _p.copy(mid).addScaledVector(skin, -deep)); if (spot === 'throat' || (spot === 'brain' && k > 0.7)) kill(T, tp, mid, skin, spot, H.h); }
     return false;
@@ -637,6 +638,7 @@ export function createFlesh(D) {
         for (let i = 0; i < p.n; i++) D.wounds.stabbed(T, p.tp, p.h.hole, p.h.n, g.hurt, i ? null : d);
         if (!T.pinned) { const L = T.rag?.linkByPiece.get(p.tp); if (L) { T.sleeping = false; L.v.addScaledVector(d, Math.min(4.5, g.push * p.k * Math.min(2.5, 3 / Math.max(0.6, L.mass)))); D.NET.ownBody?.(T); } }
       }
+      if (!g.off) for (const h of hs) { const w = h.tp.node.localToWorld(h.hole.clone()); if (D.bodyOfPiece(h.tp)) D.breaks?.().shot(h.tp, w, w.clone().addScaledVector(h.d, 0.2), h.d); }
       const at = lethal?.tp;
       if (g.off) blast(T, [...parts.values()], d, g);
       if (spot && alive && !T.ape.dead) { const B = D.bodyOfPiece(at); if (B) kill(B, at, lethal.hole, lethal.n, spot); }
@@ -892,5 +894,5 @@ export function createFlesh(D) {
     if (jobs.length) jobs.shift()();                       // (an explosion's work, spread over a few frames)
     burning = Math.max(0, burning - dt);
   }
-  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, gash, remakes, bleeds, near, shot, blade, saw, onBlade, liftOf, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, wet, set by(H) { by = H; }, get lit() { return burning > 0; }, CUT, GUN };
+  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, addHole, hole, gash, remakes, bleeds, near, shot, blade, saw, onBlade, liftOf, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, wet, set by(H) { by = H; }, get lit() { return burning > 0; }, CUT, GUN };
 }
