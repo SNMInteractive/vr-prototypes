@@ -12,12 +12,13 @@
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { NOISE } from '../look/textures.js';
+import { shapeOf } from './solid.js';
 import { moreModels } from './models-more.js';
 import { CLEAN, STAIN_PARS, STAIN_COLOR, layout, createMask } from './stain.js';
 import { createJawsaws, jawsawSounds, sawMask } from './jawsaw.js';
 
 export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov', 'dagger', 'fist',
-  'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'bolt', 'missile', 'jawsaw'];   // (their numbers go over the net)
+  'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'bolt', 'missile', 'jawsaw', 'bloodglass'];   // (their numbers go over the net)
 const upright = { molotov: true, grenade: true, fruit: true };   // (these stand; guns and blades lie down)
 export const stands = (kind) => !!upright[kind];
 // "a pistol", "an axe": how a kill is told
@@ -32,6 +33,9 @@ export const SPEC = {
   katana: { name: 'KATANA', melee: true, dmg: [32, 64], speed: [1.7, 5.0], cool: 0.32, blade: [0.1, 0.84], tip: -0.036, push: 0.9, sever: 2.7, pitch: 1.35 },
   // the dagger (Shady, Dec 22): short and quick, for stabbing; big: x more force it takes to get through a body with it
   dagger: { name: 'DAGGER', melee: true, dmg: [24, 46], speed: [1.4, 4.2], cool: 0.24, blade: [0.08, 0.318], edge: 0.004, tip: 0.004, push: 0.7, sever: 2.9, pitch: 1.75, big: 2.4 },
+  // the bloodglass sword (Shady, Dec 23: "a new sword that instantly cuts the part you swing it to"): next to no speed takes it
+  // through anything. limb: damage of a hit on a player's arm, which comes off (the rest of them lives on); big: damage to Bonegrin
+  bloodglass: { name: 'BLOODGLASS SWORD', melee: true, dmg: [150, 150], limb: 35, boss: 60, speed: [0.9, 2.6], cool: 0.35, blade: [0.1, 0.87], edge: 0.03, tip: 0.012, push: 0.6, sever: 0.28, again: 0.55, pitch: 1.6 },
   // guns: dmg per pellet, spread (rad), wait between shots (s), shots, reach (m), near: full damage up to here (m)
   cleaver: { name: 'CLEAVER', melee: true, dmg: [36, 70], speed: [1.8, 5.2], cool: 0.36, blade: [0.1, 0.345], edge: 0.09, push: 1.4, sever: 2.9, pitch: 0.95, blunt: true },
   // line: its edge runs from here to there (x, y) instead of straight up; lean: how far forward it leans out of the fist (rad)
@@ -226,8 +230,9 @@ export function createWeapons(G) {
   const matteMat = weather(new THREE.MeshLambertMaterial({ vertexColors: true }), false);
   const fruitMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x7a1408 });
   const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.08, envMap: G.envMap ?? null, envMapIntensity: 2.4, emissive: 0x140a02 });
+  const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
   const geo = {};
-  for (const k of KINDS) if (BUILD[k]) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte), glass: b.glass ? mergeGeometries(b.glass) : null }; }
+  for (const k of KINDS) if (BUILD[k]) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte), glass: b.glass ? mergeGeometries(b.glass) : null, glow: b.glow ? mergeGeometries(b.glow) : null }; }
   const saws = createJawsaws(G);
   function make(kind) {
     if (kind === 'jawsaw') return saws.make();
@@ -236,9 +241,14 @@ export function createWeapons(G) {
     if (geo[kind].metal) g.add(new THREE.Mesh(geo[kind].metal, metalMat));
     g.add(new THREE.Mesh(geo[kind].matte, kind === 'fruit' ? fruitMat : matteMat));
     if (geo[kind].glass) g.add(new THREE.Mesh(geo[kind].glass, glassMat));
+    if (geo[kind].glow) g.add(new THREE.Mesh(geo[kind].glow, glowMat));
     g.userData.kind = kind;
     return g;
   }
+
+  // its shape, for what it runs into (solid.js)
+  const shapes = {};
+  const shape = (kind) => (kind === 'jawsaw' ? saws.shape() : shapes[kind] ??= shapeOf(Object.values(geo[kind]).filter(Boolean)));
 
   // blood on a weapon (stain.js): its own mask from the first drop on, in materials of its own (the same shaders)
   const stained = new Set();
@@ -358,7 +368,7 @@ export function createWeapons(G) {
     for (const f of flashes) flashI.setMatrixAt(n++, _m.compose(f.p, f.q, _s.setScalar(f.s * (1 - f.t / 0.07 * 0.6))));
     flashI.count = n; flashI.instanceMatrix.needsUpdate = true;
   }
-  return { make, stain, maskOf, same, has: (kind) => !!geo[kind] || kind === 'jawsaw', gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, metalMat, matteMat, mats: [metalMat, matteMat, fruitMat, glassMat] };
+  return { make, stain, maskOf, same, has: (kind) => !!geo[kind] || kind === 'jawsaw', gripQuat, gripPos, rayTilt, makePlate, root, tracer, spray, shell, flash, step, metalMat, matteMat, mats: [metalMat, matteMat, fruitMat, glassMat, glowMat], shape };
 }
 
 // ---------- sounds: tones and thumps (Shady: no windy, hissing sounds) ----------

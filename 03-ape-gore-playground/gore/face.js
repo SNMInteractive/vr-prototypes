@@ -13,6 +13,13 @@ const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, lerp =
 // ---------- noise, the same for everyone ----------
 function dice(seed) { let s = (seed * 2654435761) >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 const hash = (x, y) => { const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return h - Math.floor(h); };
+// round lumps pressed together, one to a square: 1 on top of one, 0 in the furrows between
+function lumps(x, y) {
+  const i = Math.floor(x), j = Math.floor(y);
+  let a = 9, b = 9;
+  for (let u = -1; u < 2; u++) for (let v = -1; v < 2; v++) { const d = Math.hypot(i + u + 0.15 + 0.7 * hash(i + u, j + v) - x, j + v + 0.15 + 0.7 * hash(j + v + 31, i + u + 7) - y); if (d < a) { b = a; a = d; } else if (d < b) b = d; }
+  return Math.sqrt(clamp((b - a) * 1.5, 0, 1));
+}
 function noise(x, y) {   // -1 .. 1
   const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
   return (lerp(lerp(hash(i, j), hash(i + 1, j), u), lerp(hash(i, j + 1), hash(i + 1, j + 1), u), v)) * 2 - 1;
@@ -349,12 +356,17 @@ export function faceShapes(cap, clean) {
       return B.v(p.x + nx * w, p.y + ny * w, -k * depth, at[i], k * depth, MEAT.gut, 0, 0.12 + 0.6 * k, 0.25 + 0.4 * k);
     }));
     B.strip(rows, true, true, skip);
-    const bed = [], bs = 13 * MM, lw = even(l, 9 * MM, true).pts, wall = fence(lw);
+    const bed = [], bs = 8.5 * MM, lw = even(l, 9 * MM, true).pts, wall = fence(lw);
     let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity;
     for (const p of lw) { a0 = Math.min(a0, p.x); a1 = Math.max(a1, p.x); b0 = Math.min(b0, p.y); b1 = Math.max(b1, p.y); }
     for (let y = b0; y < b1; y += bs) for (let x = a0; x < a1; x += bs) { const p = new THREE.Vector2(x + R() * bs * 0.6, y + R() * bs * 0.6); if (wall.within(p.x, p.y) && wall.away(p.x, p.y) > bs * 0.5) bed.push(p); }
     const M = triangles(lw, [], bed), base = B.pos.length / 3;
-    M.P.forEach((p) => { const d = wall.away(p.x, p.y), z = -depth + (noise(p.x * 45 + F.k, p.y * 45) * 3.5 + noise(p.x * 110, p.y * 110 + F.k) * 1.5) * MM * smooth(d, 0, 12 * MM); B.v(p.x, p.y, z, ...U(p.x * 1.2, p.y * 1.2), MEAT.along, 0, 0.55 - 0.03 * (z + depth) / MM, 0.5); });
+    // (what fills it between the organs: lumps of yellow fat in their skins, blood in the furrows; no empty floor)
+    M.P.forEach((p) => {
+      const d = wall.away(p.x, p.y), L = lumps(p.x / (23 * MM) + F.k, p.y / (23 * MM)), S = lumps(p.x / (11 * MM), p.y / (11 * MM) + F.k), big = 0.5 + 0.5 * noise(p.x * 21 + F.k, p.y * 21);
+      const z = -depth + (L * (9 + 10 * big) + S * 3 + noise(p.x * 45 + F.k, p.y * 45) * 1.5) * MM * smooth(d, 0, 9 * MM), up = clamp((z + depth) / (17 * MM), 0, 1);
+      B.v(p.x, p.y, z, ...U(p.x * 1.2, p.y * 1.2), up > 0.3 ? MEAT.fat : MEAT.gut, 0, 0.5 - 0.42 * up, 0.62 - 0.42 * up);
+    });
     for (const [a, b, c] of M.T) B.idx.push(base + a, base + b, base + c);
   });
 

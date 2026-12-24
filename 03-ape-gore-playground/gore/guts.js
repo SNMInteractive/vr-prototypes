@@ -79,7 +79,7 @@ export function createGuts(D) {
     const c = S.box.getCenter(_c), rx = (S.box.max.x - S.box.min.x) * 0.44, ry = (S.box.max.y - S.box.min.y) * 0.46, rz = (S.box.max.z - S.box.min.z) * 0.44;
     let most = 0;
     // it comes out bit by bit: the length outside grows, a little in pushes
-    const u = Math.min(1, S.t / S.secs), out = clamp(u + 0.05 * Math.sin(u * 19) * (1 - u), 0.04, 1);
+    const u0 = Math.min(1, S.t / S.secs), u = 1 - (1 - u0) ** 1.45, out = clamp(u + 0.045 * Math.sin(u0 * 23) * (1 - u0), 0.04, 1);   // (the first loops come quicker than the last)
     for (const r of S.ropes) {
       const { p, q } = r, seg = r.len * out / (N - 1), far = seg * CURL * 0.6;
       for (let i = 0; i < N; i++) {
@@ -174,7 +174,9 @@ export function createGuts(D) {
       for (let k = 0; k < 16; k++) moved = Math.max(moved, Math.abs(e[k] - l[k]));
       if (moved > 0.002) { S.asleep = false; S.still = 0; S.last.copy(S.node.matrixWorld); }
       if (S.asleep) continue;
-      S.t += dt;
+      // it slides out by itself, slowly: faster where the wound looks down, and when the body is thrown about
+      const down = -_d.copy(S.n).transformDirection(S.node.matrixWorld).y;
+      S.t += dt * (S.t < S.secs ? clamp(0.85 + 0.75 * down + Math.min(1.5, moved * 25), 0.45, 3) : 1);
       S.acc = Math.min(S.acc + dt, STEP * 3);
       let most = 0;
       while (S.acc >= STEP) { S.acc -= STEP; most = Math.max(most, simulate(S)); }
@@ -182,14 +184,14 @@ export function createGuts(D) {
       if (S.still > 0.5 || (S.t > S.secs + 14 && moved < 0.002)) S.asleep = true;
       draw(S);
       // wet: blood runs along with it, a slap now and then while it comes
-      S.drip += dt * (S.t < S.secs ? 60 : S.t < 12 ? 5 : 0);
+      S.drip += dt * (S.t < S.secs ? 26 : S.t < 12 ? 5 : 0);
       while (S.drip >= 1) {
         S.drip -= 1;
         const r = S.ropes[(Math.random() * S.ropes.length) | 0];
         D.emitBlood(r.p[S.t < S.secs && Math.random() < 0.6 ? (Math.random() < 0.5 ? 1 : N - 2) : (Math.random() * N) | 0], _v.set(0, -1, 0), 1, 0.25, 0.35);
       }
       S.slop -= dt;
-      if (S.slop <= 0 && S.t < S.secs) { S.slop = rnd(0.16, 0.4); D.playSound(Math.random() < 0.35 ? 'plop' : 'squish', S.ropes[0].p[N >> 1], 0.4, rnd(0.7, 0.95)); }
+      if (S.slop <= 0 && S.t < S.secs) { S.slop = rnd(0.3, 0.75); D.playSound(Math.random() < 0.35 ? 'plop' : 'squish', S.ropes[0].p[N >> 1], 0.4, rnd(0.55, 0.8)); }
     }
   }
   const has = (node) => spills.some((S) => S.node === node);
