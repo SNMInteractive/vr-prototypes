@@ -699,7 +699,7 @@ async function moreChecks(browser) {
 }
 
 // ---------- weapons are solid, and the sword that cuts straight through (weapons/solid.js) ----------
-const SOLID_KINDS = ['katana', 'sword', 'axe', 'dagger', 'pistol', 'shotgun', 'molotov', 'bloodglass', 'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'jawsaw'];
+const SOLID_KINDS = ['katana', 'sword', 'axe', 'dagger', 'pistol', 'shotgun', 'bloodglass', 'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'jawsaw', 'molotov'];   // (the molotov last: let go of there, it burns where A stands)
 const SOLID_HELP = `Object.assign(X, (() => {
   const P = window.__proto, V = X.V, W = () => X.w.W;
   // how deep the weapon is in the floor or a box: every corner of its model
