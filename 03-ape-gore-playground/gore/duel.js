@@ -14,7 +14,7 @@ import { SPEC, withA } from '../weapons/models.js';
 export const HIT = { hp: 100, body: 38, head: 48, hand: 16, dead: 4, safe: 2, regenWait: 7, regen: 8, cool: 0.45 };
 // an ape's shape round its eyes (as in baboon/hunt.js GRAB, m), and the spots that kill: from the eyes, turned with
 // where the body faces (x right, y up, z back)
-const SHAPE = { head: { at: [0, 0.01, 0.05], r: 0.135 }, body: { top: 0.19, bottom: 0.6, r: 0.145 }, hand: 0.07 };
+const SHAPE = { head: { at: [0, 0.01, 0.05], r: 0.135 }, body: { top: 0.19, bottom: 0.4, r: 0.145 }, hand: 0.07 };   // (0.49 m from the eyes to the floor)
 const BIG = { head: { at: [0, 0, 0], r: 0.24 }, body: { top: 0.35, bottom: 1.2, r: 0.36 }, hand: 0.11 };   // Bonegrin (no spot of his kills at once)
 const SPOTS = { brain: { at: [0, 0.045, 0.085], r: 0.075 }, throat: { at: [0, -0.165, 0.05], r: 0.06 }, heart: { at: [-0.02, -0.33, 0.035], r: 0.07 } };
 const MAX_CORPSES = 4, ID = 700000;
@@ -152,7 +152,10 @@ export function createDuel(G, D) {
     const eye = V(d.a), b = G.spawnApe(eye.x, eye.y - 0.7, eye.z, d.id, { yaw: d.y / 100 + Math.PI, color: d.c });
     b.obj.updateMatrixWorld(true);
     const hp = b.pieces.find((p) => p.name === 'head_L'), y = hp.node.getWorldPosition(_v).y;
-    b.obj.position.y += eye.y - 0.02 - y;
+    // (its head where theirs was, but never in the ground: a dummy sits 20 cm taller than a player)
+    let g = 0;
+    for (const c of G.colliders) if (c.max.y > g && c.max.y <= eye.y && eye.x > c.min.x && eye.x < c.max.x && eye.z > c.min.z && eye.z < c.max.z) g = c.max.y;
+    b.obj.position.y += Math.max(eye.y - 0.02 - y, g + 0.01 - (eye.y - 0.7));
     G.holes.onto(b, who, d.w || (d.s != null ? 'bone' : null));
     if (d.w) G.flesh.finish(b, d.w, d.p, V(d.at), V(d.d).lengthSq() > 0.01 ? V(d.d).normalize() : new THREE.Vector3(0, 0, 1));
     else woundIt(b, { a: d.at, d: d.d, p: d.p, s: d.s });

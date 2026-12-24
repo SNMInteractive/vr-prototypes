@@ -874,6 +874,8 @@ async function solidChecks(browser) {
     const off = await until(B, () => window.__proto.G.LOST_ARMS.R || window.__proto.G.LOST_ARMS.L), live = await B.evaluate(() => { const m = window.__proto.duel.me; return [!m.dead, m.hp, X.w.hands.R?.kind ?? null]; });
     const fell = await both(() => window.__proto.bodies.some((b) => b.ape?.id >= 100000 && b.ape.id < 700000)), dropped = await until(A, () => [...X.w.items.values()].some((i) => i.kind === 'dagger'));
     ok(armed === 'dagger' && off && fell && live[0] && live[1] > 40 && !live[2] && dropped, `one swing takes B's arm off: it falls on both screens with the dagger, and B lives on (${JSON.stringify([armed, off, fell, live, dropped, how])})`);
+    await B.evaluate(async () => { const c = window.__proto.G.camera.getWorldPosition(X.V([0, 0, 0])); for (const [h, d] of [['left', -0.25], ['right', 0.25]]) await X.hand(h, [c.x + d, c.y + 0.35, c.z]); });   // (its hands up, out of the blade's way)
+    await sleep(600);
     const dead = await A.evaluate(async (n) => {
       const s = X.w.shapesOf(n).find((q) => q.part === 'body'), t = s.a.clone().lerp(s.b, 0.4);
       await X.head(t.x - 1.0, 0, t.z, [1, 0]); const q = X.turn('right', [1, 0, 0], [0, 0, 1]);
@@ -1313,7 +1315,7 @@ async function arenaChecks(browser) {
     const s = X.d.shapesOf(n).find((x) => x.part === 'body'), t = s.a.clone().lerp(s.b, 0.5), sent = [];
     const real = window.__net.G.NET.sendGame; window.__net.G.NET.sendGame = (m, to) => { if (m.k === 'hit') sent.push(m); return real(m, to); };
     // hand beside them, the blade up; then swept through them in a bit over a quarter of a second (at a third the damage sat right at the 30 asked for below, and the timing of the frames decided)
-    const c = window.__xr.controllers.left, at = t.clone().addScaledVector(dir, -0.12).addScaledVector(side, -0.55).setY(t.y - 0.25);
+    const c = window.__xr.controllers.left, at = t.clone().addScaledVector(dir, -0.12).addScaledVector(side, -0.55).setY(Math.max(t.y - 0.25, 0.12));   // (the hand stays off the floor)
     await X.hand('left', at.toArray(), dir.toArray());
     await X.frames(10);
     sent.length = 0;

@@ -18,7 +18,7 @@ const BABOON_SCALE_PLAYER = 1.6;   // the baboon player's hands and eyes are thi
 export const GRAB = {
   reach: 0.13, armWin: 0.05,
   head: 0.11,                                   // ball round the head
-  body: { top: 0.17, bottom: 0.64, r: 0.14 },   // capsule below the head
+  body: { top: 0.17, bottom: 0.4, r: 0.14 },    // capsule below the head (you are 0.49 m tall: it ends at the floor)
   hand: 0.07, fore: 0.05, foreLen: 0.24,        // ball round the hand, then the forearm toward the shoulder
   shoulder: [0.14, -0.22, 0.08],                // a shoulder in the head's frame, turned with its yaw (out to the side, down, back)
 };

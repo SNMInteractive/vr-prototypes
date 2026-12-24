@@ -19,7 +19,7 @@ import { makeCoin, drawCoinIcon } from '../coin.js';
 import { seeded } from '../look/textures.js';
 import { makeDeck, createPokes } from './poke.js';
 
-const PED_H = 0.5, SHOW_Y = 0.86;             // your ape's eyes are ~0.8 m up: the pieces float at eye level
+const PED_H = 0.26, SHOW_Y = 0.58;            // your ape's eyes are ~0.5 m up: the pieces float just above eye level
 const HEAD = 1.2;                             // the wooden heads: a bit bigger than yours
 const STAND_OUT = 1.0;                        // the stands, from the wall (m)
 const BALCONY = { y: 3.2, depth: 2.8 };       // its floor, and how far it reaches into the hall
