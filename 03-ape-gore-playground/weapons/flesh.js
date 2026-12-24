@@ -239,7 +239,7 @@ export function createFlesh(D) {
     const hole = V(e, 2), n = V(e, 5).normalize(), u = V(e, 8), len = e[11] / 1000, wide = e[12] / 1e4, seed = Math.abs((e[2] * 7 + e[3] * 13 + e[4] * 3) % 97) / 97;
     tp.node.updateWorldMatrix(true, false);
     const at = tp.node.localToWorld(_q.copy(hole)).clone(), out = n.clone().transformDirection(tp.node.matrixWorld);
-    fresh.push({ at, k: what <= 1 ? 0.3 : 0.4 + 0.4 * k });
+    if (what <= 1) fresh.push({ at, k: 0.3, air: true }); else wet(at, what === 2 ? 0.1 + 0.6 * k : 0.25 + 0.3 * k);
     if (what <= 1) {
       const way = u.lengthSq() > 0.5 ? u.clone().transformDirection(tp.node.matrixWorld) : axis;   // (this pellet's own way)
       if (what || !e[11]) addHole(T, tp, hole, n, way.clone().transformDirection(_m.copy(tp.node.matrixWorld).invert()), wide, !!what, seed);   // (len 1: straight into an open cut, no skin there)
@@ -534,6 +534,7 @@ export function createFlesh(D) {
     if (going && T.rag && !T.pinned) for (const K of T.rag.links) { const w = K.v.dot(_ax); if (w > 0) K.v.addScaledVector(_ax, -w * (1 - Math.exp(-dt * 90))); }
     if (!S.carry && !going && (depth < -0.004 || side > CUT.tear)) { pullOut(H, F, T, depth < -0.004 ? 0 : 1); return; }
     if (!T.ape.dead) { const spot = D.wounds.reached(S.tp, S.hole, S.tp.node.worldToLocal(_p.copy(b))); if (spot) kill(T, S.tp, S.hole, S.n, spot, H.h); }
+    if (depth > (S.deep ?? 0) + 0.04) { S.deep = Math.min(len, depth); wet(hole, 0.35, { run: S.deep }); }   // (the deeper it goes the more of it is bloody)
     if (!S.out && depth > 0.07) {   // has the point come out of the other side?
       const e = exitOf(T, _q.copy(hole).addScaledVector(_ax, 0.015).clone(), _ax.clone(), len);
       if (e && depth > e.t + 0.03) { S.out = true; _v.set(0, 1, 0).addScaledVector(e.n, -e.n.y); if (_v.lengthSq() < 0.05) _v.set(1, 0, 0); wound(T, [note(4, e.tp, e.hole, e.n, _v.normalize().clone(), 0.045, 0.006)], _ax.clone(), 0.6); D.feel.play(H.h, 'thread', 1); }
@@ -576,7 +577,7 @@ export function createFlesh(D) {
     const at = S.tp.node.localToWorld(_q.copy(S.hole)).clone(), out = S.n.clone().transformDirection(S.tp.node.matrixWorld);
     D.emitBlood(at, out, torn ? 60 : 38, torn ? 3 : 2.4, torn ? 0.8 : 0.45);
     D.playSound('suck', at, 0.95, torn ? 0.8 : 1);
-    fresh.push({ at, k: 0.8 });
+    wet(at, 0.8, { run: S.deep ?? 0.1 });
     D.feel.play(H.h, 'suck', torn ? 1 : 0.5);
     if (torn) D.wounds.stabbed(T, S.tp, S.hole, S.n, 1, null);
   }
@@ -719,6 +720,7 @@ export function createFlesh(D) {
     if (t - was < CUT.again) return;
     const k = clamp((speed - sp.speed[0]) / (sp.speed[1] - sp.speed[0]), 0, 1), at = tp.node.localToWorld(hole.clone());
     D.blow({ T, tp, hole, n }, H.h, d, k, C.power);
+    wet(at, 0.15 + (C.smash && k > C.smash ? 0.85 : 0.55) * k);
     if (C.nails) {
       const list = [], way = d.clone().applyQuaternion(tp.node.getWorldQuaternion(_rq).invert());
       for (let i = 0; i < C.nails; i++) {
@@ -880,11 +882,15 @@ export function createFlesh(D) {
     if (mine(by)) { D.send({ k: 'k', d: b.ape.id, p: b.pieces.find((p) => p.kind === 'torso')?.name ?? b.pieces[0].name, s: 'burnt' }); D.NET.ownBody?.(b); }
   }
 
-  const fresh = [];            // this frame's wounds { at, k }: what is close to them gets bloody (arms.js)
+  // this frame's wounds { at, k: how deep, 0..1, by: whose weapon did it (what hands.L / .R hold in arms.js), run: m of the
+  // blade that were in there, air: only drops fly from it }: what is close to them gets bloody (arms.js)
+  const fresh = [];
+  let by = null;
+  const wet = (at, k, more = null) => fresh.push({ at: at.clone(), k, by, ...more });
   function step(dt) {
     fresh.length = 0;
     if (jobs.length) jobs.shift()();                       // (an explosion's work, spread over a few frames)
     burning = Math.max(0, burning - dt);
   }
-  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, gash, remakes, bleeds, near, shot, blade, saw, onBlade, liftOf, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
+  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, gash, remakes, bleeds, near, shot, blade, saw, onBlade, liftOf, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, wet, set by(H) { by = H; }, get lit() { return burning > 0; }, CUT, GUN };
 }

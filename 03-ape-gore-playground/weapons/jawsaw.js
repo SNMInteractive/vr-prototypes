@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { shapeOf } from './solid.js';
 import { NOISE } from '../look/textures.js';
+import { STAIN } from './stain.js';
 
 export const SAW = {
   a: [0, 0.013, -0.33], b: [0, 0.021, -0.75], high: 0.085,         // the bar's middle line from the engine to the nose (m), and how far its teeth reach from it
@@ -36,9 +37,25 @@ vec3 jBend( float s, float n, out vec2 o, out vec2 t ) {   // (y, z) pairs; o: o
 	return vec3( 0.0, c + o * n );
 }`;
 
+// the blood on one (like stain.js, but one amount: v.x how much, v.y how dry). It builds up as long as it grinds
+export function sawMask(v) {
+  let clock = 0, last = -9, age = 0;
+  const add = (k) => { v.x += (1 - v.x) * clamp(k, 0, 1); age *= 1 - Math.min(1, k * 8); };
+  const hit = (p, deep) => { if (clock - last < 0.25) return; last = clock; add(0.02 + 0.07 * deep); };
+  function step(dt) {
+    clock += dt;
+    if (!v.x) return;
+    if ((age += dt) > STAIN.stays) v.x *= Math.exp(-dt / STAIN.fade);
+    if (v.x < 0.02 && age > STAIN.stays) v.x = 0;
+    v.y = THREE.MathUtils.smoothstep(age, ...STAIN.dry);
+  }
+  return { v, get age() { return age; }, hit, stab: (len, k) => hit(null, k), splash: (p, k) => add(0.04 * k), all: add, copy: (o) => { v.copy(o.v); age = o.age; }, step, mean: () => v.x };
+}
+const clamp = THREE.MathUtils.clamp;
+
 let kit = null;
 const loading = new Map();
-function dress(src, U, chain) {   // the model's paint, blood over it (U.jGore.x: how much, 0..1), and the chain's way
+function dress(src, U, chain) {   // the model's paint, blood over it (U.jGore.x: how much, y: how dry, 0..1), and the chain's way
   const m = src.clone();
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U, { jNoise: { value: NOISE.texture } });
@@ -53,9 +70,9 @@ function dress(src, U, chain) {   // the model's paint, blood over it (U.jGore.x
 		float jN = texture2D( jNoise, jP * vec2( 4.0, 7.0 ) ).r * 0.6 + texture2D( jNoise, jP * 13.0 + 0.3 ).g * 0.4;
 		float jK = jGore.x * ${chain ? '0.95' : 'mix( 0.95, 0.0, smoothstep( -0.55, -0.2, vJ.z ) )'}, jT = jK - clamp( ( jN - 0.5 ) * 3.0 + 0.5, 0.02, 1.0 );
 		jOn = smoothstep( -0.03, 0.06, jT );
-		diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.36, 0.008, 0.012 ), vec3( 0.12, 0.0015, 0.005 ), smoothstep( 0.0, 0.4, jT ) ), jOn * 0.95 );
+		diffuseColor.rgb = mix( diffuseColor.rgb, mix( mix( vec3( 0.27, 0.005, 0.01 ), vec3( 0.085, 0.001, 0.004 ), smoothstep( 0.0, 0.45, jT ) ), mix( vec3( 0.085, 0.011, 0.007 ), vec3( 0.028, 0.003, 0.003 ), smoothstep( 0.0, 0.45, jT ) ), jGore.y ), jOn * 0.95 );
 	}`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\troughnessFactor = mix( roughnessFactor, 0.16, jOn );')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\troughnessFactor = mix( roughnessFactor, mix( 0.16, 0.78, jGore.y ), jOn );')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n\tmetalnessFactor *= 1.0 - jOn;');
   };
   m.customProgramCacheKey = () => (chain ? 'jawsaw-chain' : 'jawsaw');
@@ -87,7 +104,7 @@ export function createJawsaws(G) {
     return G.prewarm?.(keep);
   }).catch((e) => console.warn('no Jawsaw', e));
   function fill(g) {
-    const U = { ...kit.way, jPhase: { value: 0 }, jGore: g.userData.gore }, own = [dress(kit.mat, U, false), dress(kit.mat, U, true)];
+    const U = { ...kit.way, jPhase: { value: 0 }, jGore: g.userData.jGore }, own = [dress(kit.mat, U, false), dress(kit.mat, U, true)];
     const body = new THREE.Mesh(kit.body, own[0]), chain = new THREE.Mesh(kit.chain, own[1]), cord = new THREE.Mesh(kit.cord, own[0]), rope = new THREE.Mesh(ROPE, ropeMat);
     cord.position.copy(kit.hang); rope.position.copy(kit.hang); rope.visible = false;
     g.add(body, chain, cord, rope);
@@ -98,7 +115,7 @@ export function createJawsaws(G) {
     const g = new THREE.Group();
     g.name = 'Arena_jawsaw';
     g.userData.kind = 'jawsaw';
-    g.userData.gore = { value: new THREE.Vector3() };
+    g.userData.jGore = { value: new THREE.Vector3() };
     if (kit) fill(g); else waiting.add(g);
     return g;
   }
