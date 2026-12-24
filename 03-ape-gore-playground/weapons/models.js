@@ -14,9 +14,10 @@ import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeom
 import { NOISE } from '../look/textures.js';
 import { moreModels } from './models-more.js';
 import { CLEAN, STAIN_PARS, STAIN_COLOR, layout, createMask } from './stain.js';
+import { createJawsaws, jawsawSounds, sawMask } from './jawsaw.js';
 
 export const KINDS = ['', 'sword', 'axe', 'pistol', 'shotgun', 'fruit', 'bone', 'katana', 'molotov', 'dagger', 'fist',
-  'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'bolt', 'missile'];   // (their numbers go over the net)
+  'cleaver', 'scythe', 'spear', 'bat', 'hammer', 'disc', 'smg', 'rifle', 'crossbow', 'flamer', 'rocket', 'grenade', 'bolt', 'missile', 'jawsaw'];   // (their numbers go over the net)
 const upright = { molotov: true, grenade: true, fruit: true };   // (these stand; guns and blades lie down)
 export const stands = (kind) => !!upright[kind];
 // "a pistol", "an axe": how a kill is told
@@ -58,6 +59,8 @@ export const SPEC = {
   grenade: { name: 'GRENADE', throw: 1.5, fuse: 2.2, boom: { r: 3.2, dmg: 140 }, push: 5, how: 'BLOWN TO PIECES' },
   // breaks: m/s into something that breaks it, throw: x your hand's speed, rag: m up to the burning end
   molotov: { name: 'MOLOTOV', breaks: 2.2, throw: 1.4, rag: 0.175, push: 0, burns: true },
+  // the Jawsaw (jawsaw.js): held like a gun, but its chain cuts what it is held into; dmg: a bite (SAW.tick s apart) out of a player
+  jawsaw: { gun: true, saw: true, blunt: true, name: 'JAWSAW', how: 'SAWN APART', dmg: 12, ammo: 1, push: 0.25 },
   fruit: { name: 'BONE FRUIT' },
   bone: { name: 'BROKEN BONE', push: 1.1 },   // sticking out of a torn-off part (gore/duel.js): not a thing you pick up by itself
   fist: { name: 'FIST', push: 1.7 },          // your own (gore/punch.js)
@@ -225,7 +228,9 @@ export function createWeapons(G) {
   const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.1, roughness: 0.08, envMap: G.envMap ?? null, envMapIntensity: 2.4, emissive: 0x140a02 });
   const geo = {};
   for (const k of KINDS) if (BUILD[k]) { const b = BUILD[k](); geo[k] = { metal: b.metal.length ? mergeGeometries(b.metal) : null, matte: mergeGeometries(b.matte), glass: b.glass ? mergeGeometries(b.glass) : null }; }
+  const saws = createJawsaws(G);
   function make(kind) {
+    if (kind === 'jawsaw') return saws.make();
     const g = new THREE.Group();
     g.name = `Arena_${kind}`;
     if (geo[kind].metal) g.add(new THREE.Mesh(geo[kind].metal, metalMat));
@@ -239,8 +244,13 @@ export function createWeapons(G) {
   const stained = new Set();
   function maskOf(mesh) {
     const kind = mesh.userData.kind;
-    if (kind === 'fruit' || !geo[kind]) return null;
+    if (kind === 'fruit' || (!geo[kind] && kind !== 'jawsaw')) return null;
     let g = mesh.userData.gore;
+    if (!g && kind === 'jawsaw') {   // (its chain carries the blood round: one amount for all of it)
+      g = mesh.userData.gore = sawMask(mesh.userData.jGore.value);
+      stained.add(g);
+      mesh.addEventListener('removed', () => stained.delete(g));
+    }
     if (!g) {
       g = mesh.userData.gore = createMask(layout(kind, SPEC[kind], [geo[kind].metal, geo[kind].matte].filter(Boolean), geo[kind].metal), SPEC[kind]);
       const own = [];
@@ -353,6 +363,7 @@ export function createWeapons(G) {
 
 // ---------- sounds: tones and thumps (Shady: no windy, hissing sounds) ----------
 export function weaponSounds(buf, SND) {
+  jawsawSounds(buf, SND);
   const TAU = Math.PI * 2;
   const bang = (len, f, crack, body, tail) => buf(len, (t, n, lp, lp2) => (n * Math.exp(-t * 190) * crack + lp2 * 2.2 * Math.exp(-t * 48) * crack + Math.sin(TAU * (f * t - f * 1.1 * t * t)) * Math.exp(-t * body) * 1.1 + Math.sin(TAU * f * 2.7 * t) * Math.exp(-t * body * 2.4) * 0.5 + lp * 3 * Math.exp(-t * tail) * 0.5) * Math.min(1, t * 3000), 0.95);
   SND.pistol = [bang(0.4, 120, 0.9, 17, 14), bang(0.4, 128, 0.85, 18, 15)];

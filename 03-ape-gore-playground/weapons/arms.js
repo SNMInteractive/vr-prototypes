@@ -8,20 +8,21 @@
 //   myNr(), players(), foes() (players your weapons can hit), label(nr), big(nr) (Bonegrin's size), lost(nr, S)
 //   (that arm is gone), safe(nr) (can't be hit), dummies() (straw dummies: { shapes, hit(dmg) })
 //   flesh: the bodies on the map (flesh.js), or null; fire: the molotovs' fires (fire.js)
-//   send(message), say(...), takeHit(victim, from, damage, part, kind, direction), use(H) (a thing with a use of its own)
+//   SND: the sounds by name, send(message), say(...), takeHit(victim, from, damage, part, kind, direction), use(H) (a thing with a use of its own)
 //
 // Online: your own game decides what your weapons hit and tells everyone (messages 'sh', 'hit', 'bm'); things
 // lying about are 'take'n and dropped ('dw') the same for all.
 import * as THREE from 'three';
 import { KINDS, SPEC, stands } from './models.js';
 import { createFlight } from './flight.js';
+import { createSaws, SAW } from './jawsaw.js';
 import { GRAB } from '../baboon/hunt.js';
 import { GASH } from '../gore/holes.js';
 import { BABOON_EYE_HEIGHT } from '../baboon/monster.js';
 
 const HEADSHOT = 2, REACH = 0.32;
 // what a hand holds, with your pose (net.js 'aw'): the left hand's kind + 64 x the right's, then these
-export const AW = { dead: 4096, safe: 8192, burn: 16384, bone: 32768, onL: 65536, onR: 131072 };   // bone: Bonegrin (the playground's fruit); on: the flamethrower in that hand is pouring
+export const AW = { dead: 4096, safe: 8192, burn: 16384, bone: 32768, onL: 65536, onR: 131072 };   // bone: Bonegrin (the playground's fruit); on: the flamethrower in that hand is pouring, the Jawsaw's chain runs
 export const heldKind = (aw, S) => KINDS[S === 'L' ? aw & 63 : (aw >> 6) & 63] ?? '';
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -147,11 +148,13 @@ export function createArms(G, W, sound, X) {
     const S = handSide(h), mesh = W.make(kind), H = { kind, ammo, mesh, src, id, S, h, at: performance.now(), wait: 0, fired: true, tilt: 0.55, side: 0, kick: 0, swung: 0, clangT: 0, hits: new Map(), prev: null };
     if (SPEC[kind].gun) {
       Object.assign(H, W.rayTilt(h));
-      H.plate = W.makePlate();
-      H.plate.position.set(0, ...(SPEC[kind].plate ?? [0.137, 0]));   // standing on the back of the gun, clear of your hand
-      H.plate.rotation.x = -0.25;
-      H.plate.userData.draw(ammo);
-      mesh.add(H.plate);
+      if (!SPEC[kind].saw) {
+        H.plate = W.makePlate();
+        H.plate.position.set(0, ...(SPEC[kind].plate ?? [0.137, 0]));   // standing on the back of the gun, clear of your hand
+        H.plate.rotation.x = -0.25;
+        H.plate.userData.draw(ammo);
+        mesh.add(H.plate);
+      }
     }
     h.grip.add(mesh);
     hands[S] = H;
@@ -167,6 +170,7 @@ export function createArms(G, W, sound, X) {
     W.gripPos(H.kind, H.mesh.position);
     W.gripQuat(H.kind, H.mesh.quaternion, H.tilt + H.kick, H.side);
     if (H.ease) { const k = THREE.MathUtils.smoothstep(H.ease.t, 0, 0.4); H.mesh.position.lerp(H.ease.p, 1 - k); H.mesh.quaternion.slerp(H.ease.q, 1 - k); if (k >= 1) H.ease = null; }
+    if (H.other) saws.place(H);
   }
   function takeAway(S) {   // out of your hand and gone
     const H = hands[S];
@@ -202,7 +206,7 @@ export function createArms(G, W, sound, X) {
 
   // a grip closes: true if it took something (or already holds something)
   function onGrab(h) {
-    if (hands[handSide(h)]) return true;
+    if (hands[handSide(h)] || saws.onGrab(h)) return true;
     let best = null, bestD = REACH;
     if (X.open()) {
       X.pads().forEach((p, i) => { if (p.t <= 0) { const d = padAt(p, _v).distanceTo(h.pos); if (d < bestD) { bestD = d; best = { pad: p, i }; } } });
@@ -231,6 +235,7 @@ export function createArms(G, W, sound, X) {
   }
   function onRelease(h, teleporting = false) {
     const S = handSide(h);
+    if (saws.onRelease(h)) return true;
     if (hands[S]?.h !== h) return false;
     if (!teleporting) drop(S, h.vel);
     return true;
@@ -531,12 +536,13 @@ export function createArms(G, W, sound, X) {
     if (!sp) return;
     if (sp.jet) { if (d.v === myNr()) X.fire.catchMe(from); }
     else if (KINDS[d.w] === 'fist') G.punchFx(at, dir, Math.min(1, d.n / 24), d.p === 'head');
-    else { bleed(at, dir, d.n, scar(d.v, KINDS[d.w], at, dir, d.c, false)); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else { G.playSound('slice', at, 1); if (d.n > 40) G.playSound('crunch', at, 0.5, 1.1, 0.02); } }
+    else { bleed(at, dir, d.n, scar(d.v, KINDS[d.w], at, dir, d.c, false)); if (sp.club) G.punchFx(at, dir, Math.min(1, d.n / 80), d.p === 'head'); else { if (sp.saw) sound('grind', at, 1, 0.8, 3); G.playSound('slice', at, sp.saw ? 0.6 : 1); if (d.n > 40) G.playSound('crunch', at, 0.5, 1.1, 0.02); } }
     X.takeHit(d.v, from, d.n, d.p, KINDS[d.w], dir, d);
   }
 
   function stepHands(dt) {
     air.begin(dt);
+    saws.hush();
     for (const S of ['L', 'R']) {
       const H = hands[S];
       if (!H) continue;
@@ -548,6 +554,7 @@ export function createArms(G, W, sound, X) {
       if (H.ease) { H.ease.t += dt; placeInHand(H); }
       if (SPEC[H.kind].melee) { if (X.flesh) X.flesh.by = H; try { stepBlade(H, dt); } finally { if (X.flesh) X.flesh.by = null; } continue; }
       if (H.kind === 'molotov') { X.fire.flame(rag(H.mesh), 0.11, S === 'L' ? 1 : 2); continue; }
+      if (SPEC[H.kind].saw) { saws.step(H, dt); continue; }
       if (!SPEC[H.kind].gun) continue;                     // (a grenade, a saw disc: only thrown)
       const v = H.h.source.gamepad?.buttons?.[0]?.value ?? 0;
       if (SPEC[H.kind].jet) { H.on = v > 0.5 && H.ammo > 0 && X.live(); if (H.on) air.pour(H, dt); else if (v > 0.55 && !H.fired && H.ammo <= 0) { H.fired = true; fire(H); } if (v < 0.35) H.fired = false; continue; }
@@ -558,25 +565,26 @@ export function createArms(G, W, sound, X) {
 
   // ---------- the others' weapons, in their hands as they are this frame ----------
   const theirs = new Map();   // nr -> { L, R }: { kind, mesh }
-  const _gp = new THREE.Vector3();
+  const _gp = new THREE.Vector3(), _go = new THREE.Vector3();
   function forget(nr) { const t = theirs.get(nr); t?.L?.mesh.removeFromParent(); t?.R?.mesh.removeFromParent(); theirs.delete(nr); }
   // Blood on what is held (stain.js), everyone's: on the blade that made a fresh wound where it hit, by how deep it went
-  // (whoever holds it tells the others: 'ws'), drops on whatever else is close. One frame's wounds are one hit. Yours
-  // also wets the hand that holds it.
+  // (whoever holds it tells the others: 'ws'; a Jawsaw stays in what it cuts, so that can be seen),
+  // drops on whatever else is close. One frame's wounds are one hit. Yours also wets the hand that holds it.
   const _wa = new THREE.Vector3(), _wb = new THREE.Vector3(), _wl = new THREE.Line3();
   function bloody(H, mine) {
     const fresh = X.flesh?.fresh;
     if (!H || !fresh?.length) return;
     H.mesh.updateWorldMatrix(true, false);
     const sp = SPEC[H.kind], L = sp.line;
-    if (L) _wl.set(_wa.set(...L[0], 0), _wb.set(...L[1], 0));
+    if (sp.saw) _wl.set(_wa.fromArray(SAW.a), _wb.fromArray(SAW.b));
+    else if (L) _wl.set(_wa.set(...L[0], 0), _wb.set(...L[1], 0));
     else if (sp.gun) _wl.set(_wa.set(0, 0.05, 0), _wb.set(0, 0.068, -sp.muzzle));
     else _wl.set(_wa.set(0, sp.blade?.[0] ?? 0, 0), _wb.set(sp.edge ?? 0, sp.blade?.[1] ?? 0.15, 0));
     let hit = null, deep = 0, run = 0, drop = null, near = 0;
     for (const w of fresh) {
       H.mesh.worldToLocal(_v.copy(w.at));
       const d = _wl.closestPointToPoint(_v, true, _v2).distanceTo(_v);
-      if (sp.melee && !w.air && mine && (w.by ? w.by === H : d < 0.14)) { if (w.run) run = Math.max(run, w.run); else if (w.k > deep) { deep = w.k; hit = (hit ?? _hw).copy(sp.club ? _v.sub(_v2).clampLength(0, 0.09).add(_v2) : _v2); } }
+      if ((sp.melee ? mine : sp.saw) && !w.air && (w.by ? w.by === H : d < (mine ? 0.14 : 0.25))) { if (w.run) run = Math.max(run, w.run); else if (w.k > deep) { deep = w.k; hit = (hit ?? _hw).copy(sp.club ? _v.sub(_v2).clampLength(0, 0.09).add(_v2) : _v2); } }
       else if (d < 0.4 && w.k * (1 - d / 0.4) > near) { near = w.k * (1 - d / 0.4); drop = (drop ?? _dw).copy(_v2); }
     }
     if (!hit && !run && !drop) return;
@@ -584,7 +592,7 @@ export function createArms(G, W, sound, X) {
     if (!g) return;
     if (hit) g.hit(hit, deep);
     if (run) g.stab(run, 0.3);
-    if (hit || run) send({ k: 'ws', s: H.S, ...(hit ? { h: mm([hit.x, hit.y, hit.z, deep]) } : {}), ...(run ? { r: mm([run])[0] } : {}) });
+    if ((hit || run) && mine && !sp.saw) send({ k: 'ws', s: H.S, ...(hit ? { h: mm([hit.x, hit.y, hit.z, deep]) } : {}), ...(run ? { r: mm([run])[0] } : {}) });
     if (drop && !hit) g.splash(drop, near);
     if (!mine) return;
     const len = sp.blade ? sp.blade[1] : 0;
@@ -614,6 +622,7 @@ export function createArms(G, W, sound, X) {
         m.position.copy(W.gripPos(kind, _gp)).applyQuaternion(p.handQ[S]).add(p.hands[S]).add(p.group.position);
         m.quaternion.copy(p.handQ[S]).multiply(W.gripQuat(kind, _gq));
         bloody(t[S], false);
+        if (SPEC[kind].saw) { const O = S === 'L' ? 'R' : 'L'; saws.theirs(t[S], `${nr}${S}`, heldKind(p.aw | 0, O) || !p.hands[O] ? null : _go.copy(p.hands[O]).add(p.group.position), !!(p.aw & (S === 'L' ? AW.onL : AW.onR)), dt); }
         if (SPEC[kind].jet && (p.aw & (S === 'L' ? AW.onL : AW.onR))) { air.jet(m, nr); t[S].noise = (t[S].noise ?? 0) - dt; if (t[S].noise <= 0) { t[S].noise = 0.27; sound('jet', m.position, 0.9, 1, 3); } }
         if (kind === 'molotov') X.fire.flame(rag(m), 0.11, nr * 2 + (S === 'L' ? 0 : 1));
       }
@@ -640,14 +649,15 @@ export function createArms(G, W, sound, X) {
     else return air.onMessage(d, from);
     return true;
   }
-  function clearAll() { emptyHands(); clearItems(); air.clear(); for (const nr of [...theirs.keys()]) forget(nr); }
+  function clearAll() { emptyHands(); clearItems(); air.clear(); saws.hush(); saws.hush(); for (const nr of [...theirs.keys()]) forget(nr); }
 
   const GRIPS = { fruit: { index: 0.45, big: 0.5, thumb: 0.4, wide: true }, melee: { index: 0.9, big: 0.95, thumb: 0.9 }, molotov: { index: 0.88, big: 0.92, thumb: 0.85 }, grenade: { index: 0.6, big: 0.68, thumb: 0.6 }, disc: { index: 0.9, big: 0.95, thumb: 0.9 }, gun: { index: 0.38, big: 0.9, thumb: 0.85 } };
+  const saws = createSaws(G, { hands, X, W, sound, SPEC: SPEC.jawsaw, SND: X.SND, shapesOf, segSeg, rayWorld, hitN: _hitN, clear, bleed, scar, headOf, mark, handSide, code: (kind) => KINDS.indexOf(kind) });
   const air = createFlight(G, W, X, sound, { items, removeItem, rayWorld, wallSide: _hitN, rayApes, segSeg, shapesOf, clear, bleed, scar, mark, arr });
   return {
-    air, hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
+    air, saws, hands, items, theirs, setUpPads, stepPads, stepItems, stepHands, stepTheirs, addItem, removeItem, clearItems, hold, takeAway, drop, dropBoth, emptyHands, onGrab, onRelease, onMessage,
     rayWorld, clear, shapesOf, segSeg, rayApes, fire, mark, bleed, code, list, setList, clearAll, handSide,
-    handGrip: (h) => { const H = hands[h.source ? handSide(h) : 'L']; return H?.h === h ? GRIPS[H.kind] ?? (SPEC[H.kind].melee ? GRIPS.melee : GRIPS.gun) : null; },
+    handGrip: (h) => { if (saws.helps(h)) return GRIPS.melee; const H = hands[h.source ? handSide(h) : 'L']; return H?.h === h ? GRIPS[H.kind] ?? (SPEC[H.kind].melee ? GRIPS.melee : GRIPS.gun) : null; },
     torchHand: () => (hands.R && !hands.L ? G.hands.find((h) => h.handedness === 'left') ?? null : null),
   };
 }
