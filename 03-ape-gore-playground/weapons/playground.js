@@ -10,7 +10,7 @@
 // each game knows if its own player is Bonegrin and says so with its pose (AW.bone), so there can be more than one.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createSounds } from '../baboon/sounds.js';
+import { createSounds, sharedSounds } from '../baboon/sounds.js';
 import { loadBaboonKit } from '../baboon/monster.js';
 import { createHunt } from '../baboon/hunt.js';
 import { uvWorld } from '../lobby/lobby.js';
@@ -70,8 +70,8 @@ export function createArmory(G) {
   const root = new THREE.Group();
   root.name = 'PlaygroundWeapons';
   G.world.add(root);
-  const { SND, buf, sound, work } = createSounds(G, { later: true });
-  weaponSounds(buf, SND);
+  const { SND, buf, sound } = createSounds(G);
+  sharedSounds('weapons', SND, (S) => weaponSounds(buf, S));
   const W = createWeapons(G), duel = G.duel, me = duel.me;
   root.add(W.root);
   const roster = () => G.NET.roster?.() ?? null, myNr = () => roster()?.me ?? 0, players = () => roster()?.players ?? [0];
@@ -193,7 +193,6 @@ export function createArmory(G) {
   }
   const onRelease = (h, teleporting = false) => arms.onRelease(h, teleporting) || (hunt?.onRelease(h) ?? false);
   function step(dt) {
-    work();
     const r = roster(), key = r ? `${G.NET.state?.room}:${r.me}` : '';
     if (key !== roomKey) {   // into a room: what lies where there
       if (roomKey !== null) reset();

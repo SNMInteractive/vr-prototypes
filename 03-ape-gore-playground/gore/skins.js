@@ -9,6 +9,9 @@
 // and after that only the part that changed is sent again.
 import * as THREE from 'three';
 import { HIDDEN } from './batch.js';
+import { fewer } from '../look/speed.js';
+
+const FAR = 4, KEEP = 0.3, OFF = 0.012;   // m from the eyes: beyond it an ape is drawn with KEEP of its triangles (each part's edges stay, so the seams do)
 
 const ATTRS = { position: 3, normal: 3, color: 3, tone: 3, toneUv: 2, skinIndex: 4, skinWeight: 4 };
 const _m = new THREE.Matrix4(), _c = new THREE.Vector3(), _p = new THREE.Vector3();
@@ -23,6 +26,34 @@ export function createSkins(D) {
   let whole = null;            // the shape all untouched apes share: { key, geo }
 
   // part skins are marked by index.html buildApePiece (p.skins); each mesh's bones are its own skeleton's
+  // a part's skin with fewer triangles: worked out once for each of the ten, as the game loads. A stained copy keeps it
+  function thin(geo) {
+    const u = geo.userData;
+    if (!u.shared || u.thin !== undefined || !geo.index) return;
+    u.thin = null;
+    fewer(geo, KEEP, OFF).then((ix) => { if (ix) u.thin = { ix, was: geo.index.array }; }).catch(() => {});
+  }
+  const same8 = (a, b) => { if (a.length !== b.length) return false; for (let i = 0, d = Math.max(1, a.length >> 4); i < a.length; i += d) if (a[i] !== b[i]) return false; return true; };
+  // the whole ape with those, sharing all its points
+  function low(parts, geo) {
+    let n = 0, some = false;
+    const of = parts.map((s) => { const t = s.geo.userData.thin, ok = t && s.geo.index && same8(t.was, s.geo.index.array); some ||= ok; const ix = ok ? t.ix : null; n += ix ? ix.length : s.ni; return ix; });
+    if (!some) return null;
+    const idx = new geo.index.array.constructor(n);
+    let k = 0;
+    parts.forEach((s, j) => { const ix = of[j]; if (ix) for (let i = 0; i < ix.length; i++) idx[k++] = s.v0 + ix[i]; else { const f = geo.index.array; for (let i = 0; i < s.ni; i++) idx[k++] = f[s.i0 + i]; } });
+    const g = new THREE.BufferGeometry();
+    for (const a in ATTRS) g.setAttribute(a, geo.attributes[a]);
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    return g;
+  }
+  const forget = (S) => { if (S.own) S.geo.dispose(); if (S.own && S.low) S.low.dispose(); S.low = undefined; };
+  function shape(S, eye) {     // near or far?
+    const d = S.mesh.boundingSphere.center.distanceTo(eye);
+    S.off = S.off ? d > FAR * 0.88 : d > FAR;
+    if (S.off && S.low === undefined && S.parts.every((s) => s.geo.userData.thin !== null)) S.low = S.own ? low(S.parts, S.geo) : (whole.low ??= low(S.parts, S.geo));
+    S.mesh.geometry = (S.off && S.low) || S.geo;
+  }
   const keyOf = (parts) => parts.map((s) => s.geo.id + ':' + s.nb).join();
   function build(parts) {      // one shape out of all the parts'
     let nv = 0, ni = 0, base = 0;
@@ -48,13 +79,13 @@ export function createSkins(D) {
 
   function make(ape, pieces, S = null) {
     const parts = [];
-    for (const p of pieces) for (const m of p.skins) parts.push(partOf(p, m));
+    for (const p of pieces) for (const m of p.skins) { parts.push(partOf(p, m)); thin(m.geometry); }
     const nb = parts.reduce((a, s) => a + s.nb, 0), key = keyOf(parts), fresh = parts.every((s) => s.geo.userData.shared);
     let geo, own = !fresh;
     if (fresh && whole?.key === key) { geo = whole.geo; let v = 0, i = 0, b = 0; for (const s of parts) { s.v0 = v; s.i0 = i; s.base = b; v += s.nv; i += s.ni; b += s.nb; for (const k in ATTRS) { s.seen[k] = s.geo.attributes[k]; s.vers[k] = s.geo.attributes[k].version; } } }
     else { geo = build(parts); if (fresh && !whole) whole = { key, geo }; else own = true; }
     if (!S) { S = { ape, mesh: null, wounds: null, holes: null }; apes.set(ape, S); }
-    else if (S.own) S.mesh.geometry.dispose();
+    else forget(S);
     if (S.skel) S.skel.dispose();
     const skel = new THREE.Skeleton(Array(nb).fill(stub), Array(nb).fill(stub.matrixWorld));
     skel.update = () => {};    // (pose() does it, once a frame)
@@ -64,7 +95,7 @@ export function createSkins(D) {
       S.mesh.boundingSphere = new THREE.Sphere();
       root.add(S.mesh);
     }
-    S.mesh.geometry = geo;
+    S.mesh.geometry = S.geo = geo; S.low = undefined;
     S.mesh.bindMode = 'detached';
     S.mesh.bind(skel, _m.identity());
     Object.assign(S, { parts, own, skel, count: pieces.length, byPiece: new Map(parts.map((s) => [s.p, s])), woundsOld: true });
@@ -84,9 +115,9 @@ export function createSkins(D) {
         const a = g.attributes[k];
         if (a === s.seen[k] && a.version === s.vers[k]) continue;
         if (a !== s.seen[k] && a.version === 0 && same(a.array, s.seen[k].array)) { s.seen[k] = a; s.vers[k] = 0; continue; }   // (a copy, not changed yet)
-        if (!S.own) { S.mesh.geometry = S.mesh.geometry.clone(); S.own = true; }
-        fill(S.mesh.geometry, s, k);
-        const to = S.mesh.geometry.attributes[k];
+        if (!S.own) { S.geo = S.geo.clone(); S.own = true; S.low = undefined; }
+        fill(S.geo, s, k);
+        const to = S.geo.attributes[k];
         to.addUpdateRange(s.v0 * ATTRS[k], s.nv * ATTRS[k]);
         to.needsUpdate = true;
       }
@@ -194,7 +225,7 @@ export function createSkins(D) {
   }
 
   function drop(S) {
-    if (S.own) S.mesh.geometry.dispose();
+    forget(S);
     S.mesh.removeFromParent();
     for (const W of [S.wounds, S.holes]) if (W) { W.geometry.dispose(); W.removeFromParent(); }
     S.skel.dispose();
@@ -203,7 +234,7 @@ export function createSkins(D) {
   }
   // once a frame, after everything has moved
   const now = new Map();
-  function sync() {
+  function sync(eye) {
     now.clear();
     for (const b of D.bodies) if (b.pieces?.[0]?.skins) { const l = now.get(b.ape); if (l) l.push(...b.pieces); else now.set(b.ape, b.pieces.slice()); }
     for (const S of [...apes.values()]) if (!now.has(S.ape)) drop(S);
@@ -215,7 +246,7 @@ export function createSkins(D) {
       if (S.woundsOld || ((S.wounds || S.holes) && S.woundSkel !== S.skel)) drawWounds(S);
     }
     for (const b of D.bodies) if (b.pieces && !b.obj.visible) for (const p of b.pieces) { const s = apes.get(b.ape)?.byPiece.get(p); if (s) s.shown = false; }
-    for (const S of apes.values()) pose(S);
+    for (const S of apes.values()) { pose(S); if (eye) shape(S, eye); }
   }
   return { apes, sync, root, weigh, HIDDEN };
 }

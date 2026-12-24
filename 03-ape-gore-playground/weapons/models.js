@@ -395,7 +395,7 @@ export function weaponSounds(buf, SND) {
   SND.shing = buf(0.9, (t) => { const e = Math.min(1, t * 40) * Math.exp(-t * 5.5); return e * (Math.sin(TAU * (1850 * t + 260 * t * t)) * 0.4 + Math.sin(TAU * (2790 * t + 300 * t * t)) * 0.28 + Math.sin(TAU * 4130 * t) * 0.12 * Math.exp(-t * 6)); }, 0.5);
   // the molotov: its rag catching, the bottle breaking (a handful of glassy pings), the fire taking hold, burning
   const pings = (n, spread, lo, hi, dec, seed) => { const g = []; let q = seed; const rn = () => ((q = (q * 9301 + 49297) % 233280) / 233280); for (let i = 0; i < n; i++) g.push([rn() ** 1.7 * spread, lo + rn() * (hi - lo), dec * (0.7 + rn() * 0.8), 0.4 + rn() * 0.6]); return g; };
-  const ring = (g, t) => { let v = 0; for (const [t0, f, d, a] of g) { const u = t - t0; if (u > 0 && u * d < 9) v += Math.sin(TAU * f * u) * Math.exp(-u * d) * a * Math.min(1, u * 4000); } return v; };
+  const ring = (g, t) => { let v = 0; for (let i = 0; i < g.length; i++) { const p = g[i], u = t - p[0], f = p[1], d = p[2], a = p[3]; if (u > 0 && u * d < 9) v += Math.sin(TAU * f * u) * Math.exp(-u * d) * a * Math.min(1, u * 4000); } return v; };
   const gl = pings(26, 0.32, 1900, 5600, 34, 7), po = pings(9, 0.3, 180, 620, 70, 3);
   SND.light = buf(0.45, (t) => ring(po, t) * 0.6 + Math.sin(TAU * (90 * t + 160 * t * t)) * Math.sin(Math.PI * Math.min(1, t / 0.4)) ** 2 * 0.5, 0.6);
   SND.glass = buf(0.75, (t) => ring(gl, t) * 0.4 + Math.sin(TAU * (260 * t - 300 * t * t)) * Math.exp(-t * 38) * 0.8, 0.9);
