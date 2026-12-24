@@ -1273,10 +1273,15 @@ async function arenaChecks(browser) {
     }
     await X.press('right', 'a-button', 1); await X.press('right', 'a-button', 0);
     const torch = G.flashlight.on; G.setFlashlight(true);
-    return { gap, torch: torch || G.flashlight.on };
+    const on = G.flashlight.on, H = [...G.spatter.hosts.values()].find((h) => h.dress && h.shown()), marks = () => G.spatter.pics.get(H)?.todo.length ?? -1;
+    for (let i = 0; i < 90 && marks() !== 0; i++) await X.frames(2);   // (what he has on him from the start gets painted)
+    const start = marks(), c = H?.ball().center.clone().addScaledVector(d, 0.9);
+    if (H) G.spatter.shower(c, 1);
+    return { gap, torch: torch || on, tris: M.geometry.index.count / 3, start, more: marks() };
   });
   ok(as.gap.every((g) => g < 0.3), `Bonegrin's hands reach where yours are (the knuckles ${as.gap.join(' and ')} m from the controller)`);
   ok(!as.torch, 'Bonegrin cannot switch the flashlight on');
+  ok(as.tris > 70000 && as.start === 0 && as.more > 3, `close up he is drawn smooth (${as.tris} triangles), and blood lands on him (${as.more} marks)`);
   // Bonegrin grabs A with both hands and pulls: A is torn apart, 1 point
   await heard();
   await A.evaluate((s) => X.head(s[0], 0, s[1], [s[2], s[3]]), spot);
