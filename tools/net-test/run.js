@@ -1989,6 +1989,10 @@ async function limitChecks(browser) {
     const near = (cols) => { for (let i = 0; i < 20000; i++) { const p = new V(rnd(-30, 30), rnd(-0.5, 5), rnd(-30, 30)), n = P.boxes.near(cols, p.x, p.z); for (const c of cols) if (p.x >= c.min.x && p.x <= c.max.x && p.z >= c.min.z && p.z <= c.max.z && !n.includes(c)) missed++; } };
     near(P.colliders); near(P.G.lobby.colliders); near(P.colliders);
     out.missed = missed;
+    // nor one that a ball (your body, a hand) only touches from outside
+    let grazed = 0;
+    for (let i = 0; i < 20000; i++) { const p = new V(rnd(-10, 10), rnd(-0.5, 5), rnd(-10, 10)), n = P.boxes.near(P.colliders, p.x, p.z), q = new V(); for (const c of P.colliders) if (q.copy(p).clamp(c.min, c.max).distanceTo(p) < 0.35 && !n.includes(c)) grazed++; }
+    out.grazed = grazed;
     // every dummy torn into all its parts, and thrown up
     for (let k = 0; k < 200; k++) {
       const b = P.bodies.find((x) => x.ape && x.pieces.length > 1 && x.ape.joints.some((j) => j.intact && x.pieces.includes(j.a) && x.pieces.includes(j.b)));
@@ -2019,6 +2023,21 @@ async function limitChecks(browser) {
   });
   console.log('  limits', JSON.stringify(r));
   const L = await A.evaluate(() => window.__proto.LIMITS);
+  // what is not worked out again because it didn't move (look/speed.js) is where three.js would put it
+  const off = await A.evaluate(() => {
+    const G = window.__proto.G, M = G.camera.matrixWorld.constructor, bad = [];
+    G.scene.updateMatrixWorld();
+    const go = (o, up) => {
+      if (!o.visible) return;
+      const m = o.matrixAutoUpdate && !Object.hasOwn(o, 'updateMatrix') ? new M().compose(o.position, o.quaternion, o.scale) : o.matrix.clone();
+      m.premultiply(up);
+      if (o.matrixWorldAutoUpdate && m.elements.some((v, i) => Math.abs(v - o.matrixWorld.elements[i]) > 2e-3)) bad.push(o.name || o.type);
+      for (const c of o.children) go(c, o.matrixWorld);
+    };
+    go(G.scene, new M());
+    return bad;
+  });
+  ok(r.grazed === 0 && off.length === 0, `nor one that a ball only touches; everything is where it should be (${off.slice(0, 5)})`);
   ok(r.missed === 0, 'the box finder misses no wall, floor or box');
   ok(r.gibs === L.gibs && r.meshes === L.gibs && r.drops <= L.drops && r.drops > L.drops * 0.8, `300 bits of meat and 8000 drops use ${r.meshes} and ${r.drops} slots, over and over`);
   ok(r.parts >= 40 && r.most <= L.loose, `of ${r.parts} parts thrown up at once, ${r.most} are worked out in full (at most ${L.loose})`);

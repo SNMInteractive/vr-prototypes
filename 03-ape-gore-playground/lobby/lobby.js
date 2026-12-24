@@ -78,7 +78,7 @@ export function uvWorld(geo, tile = 1) {
 export function buildLobby(G) {
   const group = new THREE.Group();
   group.name = 'Lobby';
-  G.scene.add(group);
+  G.scene.add(group); G.doze(group);
   const colliders = [];
   const surface = createSurface({ box: [MODE.x0 - 0.6, -0.4, STORE.z0 - 0.6, STORE.x1 + 0.6, STORE.h + 0.5, LOBBY.z1 + 0.6], cell: 0.3, glow: true, foot: { color: 0x33261a, height: 0.4, amount: 0.7 } });
   const mat = surface.mat, two = { side: THREE.DoubleSide };
@@ -365,6 +365,7 @@ export function buildLobby(G) {
       add(new THREE.BoxGeometry(s * 1.02, s * 0.82, s * 0.18), MAT.gold, x, s * 0.4, z);
     }
   }
+  G.mergeStill?.(treeParts);   // (44 meshes, one draw for each colour)
   // the tree's collider: the pot, then a box inside each layer of branches, narrower as it goes up
   round(TREE.x, TREE.z, 0.4, 0, 0.55);
   for (const [r, y0, y1] of [[0.72, 0.55, 1.15], [0.55, 1.15, 1.75], [0.4, 1.75, 2.35], [0.24, 2.35, 2.9]]) round(TREE.x, TREE.z, r, y0, y1);

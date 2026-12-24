@@ -22,6 +22,8 @@ import { loadMonsterKit, HAND_LEN, TAIL_STRIKE } from './monster.js';
 import { MONSTERS, monsterOf } from './monsters.js';
 import { createHunt } from './hunt.js';
 import { createSounds } from './sounds.js';
+import { build, oneByOne } from '../look/pieces.js';
+import { TEX } from '../look/textures.js';
 import { createHud, createRing } from './hud.js';
 import { createWhip, whipMiss, whipFrom, WHIP } from './whip.js';
 import { buildLair } from './lair.js';
@@ -52,10 +54,11 @@ const ease = (k) => 1 - (1 - k) ** 3;
 
 export async function createBaboonGame(G) {
   const kits = await Promise.all(MONSTERS.map((m) => loadMonsterKit(m, G.envMap)));   // by nr
-  const maps = [buildLair(G.scene), buildCrypt(G.scene)];
+  await oneByOne([TEX.bark, TEX.cliff, TEX.cloth, TEX.mud, TEX.planks, TEX.stone, TEX.flags]);   // (in pieces, look/pieces.js: you are still playing somewhere else)
+  const maps = [await build(() => buildLair(G.scene)), await build(() => buildCrypt(G.scene))];
   let map = maps[0];   // the one you're on
   for (const m of maps) {
-    m.bakeSun(G.renderer);   // the moon's shadows; again when the models below are in
+    await build(() => m.bakeSun(G.renderer));   // the moon's shadows; again when the models below are in
     // skull piles and stone statues show up when their models are in; colliders are there from the start
     m.nav = createNav(m, AI0.radius);
     Promise.all([m.loadPiles(), m.loadStatues()]).then(() => { m.bakeSun(G.renderer); m.nav.build(); });
@@ -65,6 +68,8 @@ export async function createBaboonGame(G) {
   stage.name = 'BaboonStage';
   stage.visible = false;
   G.scene.add(stage);
+  for (const m of maps) G.doze(m.group);
+  G.doze(stage);
   const here = {   // the map you're on, for the parts that don't care which (hunt.js, scanner.js)
     group: stage, get MAT() { return map.MAT; }, get colliders() { return map.colliders; }, get safe() { return map.safe; },
     groundAt: (...a) => map.groundAt(...a), inSafe: (...a) => map.inSafe(...a),

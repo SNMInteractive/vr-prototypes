@@ -57,6 +57,9 @@ import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
 import { createWallet } from './wallet.js';
 import { buildLobby, uvWorld } from './lobby/lobby.js';
 import { createSurface, watchFrameRate, FX } from './look/surface.js';
+import { quickMatrices, doze, placeAll, createLods, createPace, mergeStill, fewer } from './look/speed.js';
+import { makeSounds } from './baboon/sounds.js';
+import { sendTextures } from './look/pieces.js';
 import { TEX } from './look/textures.js';
 import { createAir, createBeams } from './look/fx.js';
 import { loadTorch, TORCH_IN_FIST, TORCH_MATS } from './look/torch.js';
@@ -149,6 +152,7 @@ if (URLQ.get('gore') === 'full') settings.goreLow = false;
 const TEST_SCENE = URLQ.get('scene') === 'goretest';   // one torn limb end + one body wound to inspect
 
 // ---------- Renderer / scene ----------
+quickMatrices();
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -246,7 +250,7 @@ scene.add(lamp);
 // The playground lives in `world`; the baboon map (baboon/) has its own group and colliders, and
 // `colliders` points at the list of the map you're on.
 const world = new THREE.Group();
-scene.add(world);
+scene.add(world); doze(world);
 const playgroundColliders = [];   // { min: Vector3, max: Vector3 }
 let colliders = playgroundColliders;
 // its light and textures: look/ (shared by all the maps). One lamp hangs in the middle; the wet floor mirrors it.
@@ -308,41 +312,46 @@ const _q = new THREE.Vector3();
 // The ground: a big slab whose top is the floor (y = 0) on every map. Anything inside it, or that got under
 // it, always goes straight back up to exactly the top, never out the bottom or a side (Shady, Dec 12: "not
 // higher, not lower"). So nothing floats over the floor, sinks into it or falls through it.
+const boxes = createBoxFinder();   // the boxes near a point (gore/limits.js)
 function isGround(c) {
   if (c.ground === undefined) c.ground = Math.abs(c.max.y) < 0.01 && c.max.y - c.min.y >= 0.4 && c.max.x - c.min.x >= 2 && c.max.z - c.min.z >= 2;
   return c.ground;
 }
 const overGround = (c, p) => p.x >= c.min.x && p.x <= c.max.x && p.z >= c.min.z && p.z <= c.max.z;
+const lods = createLods();   // what is drawn simpler far off (look/speed.js)
 // Push a sphere (center p, radius r) out of every collider. Returns { push, normal } or null.
 function resolveSphere(p, r) {
-  const push = new THREE.Vector3();
-  let normal = null;
-  const c = p.clone();
-  for (const b of colliders) {
+  const near = r < boxes.pad - 0.25, hit = pushOut(near ? boxes.near(colliders, p.x, p.z) : colliders, p, r);
+  return near && hit && hit.push.length() > 0.25 ? pushOut(colliders, p, r) : hit;   // (pushed further than the boxes near it reach)
+}
+const _rsC = new THREE.Vector3(), _rsN = new THREE.Vector3();
+function pushOut(list, p, r) {
+  let normal = null, push = null;
+  const c = _rsC.copy(p), n = _rsN;
+  for (const b of list) {
     _q.copy(c).clamp(b.min, b.max);
     const d = c.distanceTo(_q);
-    let n, depth;
+    let depth;
     if (isGround(b) && overGround(b, c) && c.y < b.max.y + r) {   // on, in or under the ground: up to its top
-      n = new THREE.Vector3(0, 1, 0);
+      n.set(0, 1, 0);
       depth = b.max.y + r - c.y;
     } else if (d > 1e-6) {
       if (d >= r) continue;
-      n = c.clone().sub(_q).divideScalar(d);
+      n.copy(c).sub(_q).divideScalar(d);
       depth = r - d;
     } else {
       // center inside the box: exit through the nearest face
-      const faces = [
-        [c.x - b.min.x, -1, 0, 0], [b.max.x - c.x, 1, 0, 0],
-        [c.y - b.min.y, 0, -1, 0], [b.max.y - c.y, 0, 1, 0],
-        [c.z - b.min.z, 0, 0, -1], [b.max.z - c.z, 0, 0, 1],
-      ].sort((a, b2) => a[0] - b2[0]);
-      const f = faces[0];
-      n = new THREE.Vector3(f[1], f[2], f[3]);
-      depth = f[0] + r;
+      let f = c.x - b.min.x; n.set(-1, 0, 0);
+      if (b.max.x - c.x < f) { f = b.max.x - c.x; n.set(1, 0, 0); }
+      if (c.y - b.min.y < f) { f = c.y - b.min.y; n.set(0, -1, 0); }
+      if (b.max.y - c.y < f) { f = b.max.y - c.y; n.set(0, 1, 0); }
+      if (c.z - b.min.z < f) { f = c.z - b.min.z; n.set(0, 0, -1); }
+      if (b.max.z - c.z < f) { f = b.max.z - c.z; n.set(0, 0, 1); }
+      depth = f + r;
     }
     c.addScaledVector(n, depth);
-    push.addScaledVector(n, depth);
-    if (!normal || n.y > normal.y) normal = n;  // prefer the most floor-like normal
+    (push ??= new THREE.Vector3()).addScaledVector(n, depth);
+    if (!normal || n.y > normal.y) (normal ??= new THREE.Vector3()).copy(n);  // prefer the most floor-like normal
   }
   return normal ? { push, normal } : null;
 }
@@ -2184,7 +2193,7 @@ function rip(b, hA, hB) {
 
 // ---------- Physics ----------
 // If point p is inside a collider, return the shallowest way out of the deepest box it is in.
-const _pn = new THREE.Vector3(), boxes = createBoxFinder();
+const _pn = new THREE.Vector3();
 function pointInCollider(p, out) {
   let best = 0;
   for (const c of boxes.near(colliders, p.x, p.z)) {
@@ -6078,7 +6087,7 @@ function teleport(pos, yaw) {
 // To bring it back: ROULETTE_ON = true. (The net test turns it on for its own checks.)
 const ROULETTE_ON = !!window.__rouletteOn;
 const G = {
-  rouletteOn: ROULETTE_ON,
+  rouletteOn: ROULETTE_ON, lods, fewer, mergeStill, doze,
   NET, CLEAN, batches, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, feel, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
   marks,
   toneMat, splitTone, furLambert, stainHand, handStain, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
@@ -6103,7 +6112,7 @@ function loadBaboon() {
     const onAll = { push: (...c) => { for (const x of game.maps) x.colliders.push(...c); } };   // (it stands on each of its maps)
     makeMapButton(game.stage, m.button, Math.atan2(m.spawn.x - m.button.x, m.spawn.z - m.button.z), 'LOBBY', 'BACK TO THE LIGHT', 0xd8a040, () => setMap('lobby'), onAll);
     baboonGame = game;
-    return [game.stage, ...game.maps.map((x) => x.group)].reduce((p, g) => p.then(() => prewarmShaders(g)), Promise.resolve()).then(() => game);   // its shaders built before you arrive
+    return [game.stage, ...game.maps.map((x) => x.group)].reduce((p, g) => p.then(() => prewarmShaders(g)), Promise.resolve()).then(() => sendTextures(renderer, game.stage, ...game.maps.map((x) => x.group))).then(() => game);   // its shaders built before you arrive
   });
   return baboonLoading;
 }
@@ -6111,7 +6120,7 @@ function loadBaboon() {
 function loadArena() {
   arenaLoading ??= import('./arena/game.js').then((m) => m.createArenaGame(G)).then((game) => {
     arenaGame = game;
-    return prewarmShaders(game.root).then(() => prewarmShaders(batches.root)).then(() => game);
+    return prewarmShaders(game.root).then(() => prewarmShaders(batches.root)).then(() => sendTextures(renderer, game.root)).then(() => game);
   });
   return arenaLoading;
 }
@@ -6126,7 +6135,7 @@ function loadRoulette() {
 // the playground's weapons (weapons/playground.js): made when you first go there
 function loadArmory() {
   armoryReset = () => armory?.reset();
-  armoryLoading ??= import('./weapons/playground.js').then((m) => m.createArmory(G)).then((a) => prewarmShaders(a.root).then(() => prewarmShaders(batches.root)).then(() => {
+  armoryLoading ??= import('./weapons/playground.js').then((m) => m.createArmory(G)).then((a) => prewarmShaders(a.root).then(() => prewarmShaders(batches.root)).then(() => sendTextures(renderer, world, a.root)).then(() => {
     armory = a;
     if (currentMap === 'playground') armoryHooks();
     return a;
@@ -6284,8 +6293,9 @@ function frameError(e, what) {
 }
 function run(steps, dt) { for (const step of steps) { try { step(dt); } catch (e) { frameError(e, step.name); } } }
 
+const pace = createPace(renderer);   // a refresh rate the headset can keep (look/speed.js)
 const loose = createLoose({ bodies, eye: (v) => camera.getWorldPosition(v), slow: () => !FX.value });   // how many torn parts are worked out in full (gore/limits.js)
-window.__proto.loose = loose;
+window.__proto.loose = loose; window.__proto.pace = pace; window.__proto.lods = lods;
 const lodged = [];   // parts stuck in another body (stepStabs: lodge) move after everything else has, so they don't lag
 const STEPS = [
   function you(dt) { if (renderer.xr.isPresenting) stepYou(dt); else stepPreview(dt); },
@@ -6313,7 +6323,7 @@ const STEPS = [
   stepMapButtons, stepModePickers,
   function lobbyStep(dt) { if (currentMap === 'lobby') lobby.step(dt); },
   function airStep(dt) { if (currentMap === 'playground') { worldBeam.step(dt); worldAir(dt, camera.getWorldPosition(_apePos)); } },
-  function rateStep(dt) { watchFrameRate(dt, renderer.xr.isPresenting); },
+  function rateStep(dt) { pace.step(dt); watchFrameRate(dt, renderer.xr.isPresenting); },
   function gameStep(dt) { mapGame()?.step(dt); },
   function punchStep(dt) { punching.step(dt); },
   function netStep(dt) { NET.step?.(dt); },
@@ -6321,14 +6331,16 @@ const STEPS = [
   function fleshStep(dt) { flesh.step(dt); },
   function lodgedStep(dt) { stepLodged(lodged, dt); },
   function stretchStep(dt) { for (const b of bodies) if (b.rag) applyStretch(b, dt); },
-  function feelStep() { goreSounds.work(1.5); feel.step(); },   // (last: all that could be felt this frame has been)
+  function feelStep() { goreSounds.work(1.5); makeSounds(1.5); feel.step(); },   // (last: all that could be felt this frame has been)
 ];
 const DRAW = [
-  function skinsDraw() { SKIN_TICK++; /* (bones are posed for this frame now) */ scene.updateMatrixWorld(); skins.sync(); },
+  function skinsDraw() { SKIN_TICK++; /* (bones are posed for this frame now) */ placeAll(scene); skins.sync(camera.getWorldPosition(_goreEye)); },
   function spatterDraw() { spatter.draw(); },
   function goreDraw() { batches.sync(camera.getWorldPosition(_goreEye)); },
+  function lodsDraw() { lods.begin(camera); },   // (until lodsDone)
   function mirrorsDraw() { scene.matrixWorldAutoUpdate = false; renderMirrors(); },   // (updated above, for the mirrors and both eyes)
   function pictureDraw() { scene.matrixWorldAutoUpdate = false; try { renderer.render(scene, camera); } finally { scene.matrixWorldAutoUpdate = true; } },
+  function lodsDone() { lods.end(); },
 ];
 const mapGame = () => (currentMap === 'baboon' ? baboonGame : currentMap === 'arena' ? arenaGame : currentMap === 'roulette' ? rouletteGame : currentMap === 'playground' ? armory : null);
 renderer.setAnimationLoop(() => {

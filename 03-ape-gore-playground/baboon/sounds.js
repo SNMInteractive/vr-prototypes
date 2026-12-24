@@ -3,13 +3,28 @@
 // (baboon/game.js), the Arena (arena/) and the playground's weapons; weapons/models.js adds the weapons' sounds to SND.
 import * as THREE from 'three';
 
-export function createSounds(G, { monster = true, later = false } = {}) {
+// The sounds are made a little every frame instead of all at once (silent until then), so nothing stops: makeSounds(ms) in
+// the frame loop. The newest mode's come first, and one that is played before its turn is next.
+const jobs = [];   // { b: the buffer, make(until): some of it, true when it is done }
+const ready = new Map();   // the sets that every mode shares, made once
+export function makeSounds(ms) {
+  if (!jobs.length) return;
+  const until = performance.now() + ms;
+  while (jobs.length && jobs[0].make(until)) jobs.shift();
+}
+// SND gets the set called `name`; fill(SND) makes it the first time
+export function sharedSounds(name, SND, fill) {
+  if (!ready.has(name)) { const set = {}; fill(set); ready.set(name, set); }
+  return Object.assign(SND, ready.get(name));
+}
+
+export function createSounds(G, { monster = true } = {}) {
   // ---------- sound: made from tones (no files) ----------
   // Shady (Dec 12): "remove the windy sounds ... when going into the Bonegrin mode". The roar, breath, sting
   // and whoosh had filtered noise in them (a hiss, like wind); they are tones now. Only the steps and the
   // bonk keep a few ms of noise for their attack (a knock, not a hiss).
   const ctx = G.listener.context;
-  const jobs = [];
+  let mine = 0;
   const buf = (sec, fn, peak = 0) => {   // peak: scaled to this loudest sample (0: as made)
     const b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * sec), ctx.sampleRate), d = b.getChannelData(0);
     let lp = 0, lp2 = 0, m = 0, i = 0;
@@ -23,11 +38,9 @@ export function createSounds(G, { monster = true, later = false } = {}) {
       if (peak && m > 0) for (let k = 0; k < d.length; k++) d[k] *= peak / m;
       return true;
     };
-    if (later) jobs.push(make); else make(Infinity);
+    jobs.splice(mine++, 0, { b, make });
     return b;
   };
-  // later: the sounds are made a little every frame instead of all at once (silent until then), so nothing stops
-  const work = (ms = 1.5) => { if (!jobs.length) return; const until = performance.now() + ms; while (jobs.length && jobs[0](until)) jobs.shift(); };
   const TAU = 2 * Math.PI;
   function footfall(seed, o) {
     let r = seed * 9301 + 49297;
@@ -45,7 +58,7 @@ export function createSounds(G, { monster = true, later = false } = {}) {
       slapLp += (n - slapLp) * 0.09; slapLp2 += (slapLp - slapLp2) * 0.09;
       v += slapLp2 * 5.5 * o.slap * atk * Math.exp(-t * (o.light ? 55 : 42));
       // dirt and grit: short ringing ticks
-      for (const [g0, a, f] of grains) { const u = t - g0; if (u > 0 && u < 0.012) v += o.grit * 0.09 * a * Math.sin(TAU * f * u) * Math.exp(-u * 500); }
+      for (let i = 0; i < grains.length; i++) { const p = grains[i], u = t - p[0], a = p[1], f = p[2]; if (u > 0 && u < 0.012) v += o.grit * 0.09 * a * Math.sin(TAU * f * u) * Math.exp(-u * 500); }
       // a scuff on some takes: the foot sliding a little as the weight comes on
       if (scuff > 0.3) { const u = t - 0.03; if (u > 0 && u < 0.08) v += slapLp * 0.6 * Math.sin(Math.PI * u / 0.08) * (scuff - 0.3); }
       // the wet squelch of the mud: a quick falling "plop"
@@ -54,7 +67,7 @@ export function createSounds(G, { monster = true, later = false } = {}) {
       return v;
     }, 0.8);
   }
-  const SND = !monster ? {} : {
+  const SND = !monster ? {} : sharedSounds('monster', {}, (S) => Object.assign(S, {
     // A heavy foot coming down on mud (Shady, Dec 14: "make a better sound for the footstep"; before that the
     // old boom was "metallic and loud"): a weighty body thump, the soft slap of the sole, a little crunch of
     // dirt and grit under it and a short wet squelch as it settles. Four takes, picked at random, so a walk
@@ -121,7 +134,7 @@ export function createSounds(G, { monster = true, later = false } = {}) {
     // a round starts: a low dissonant hit and a boom, no hiss
     sting: buf(1.6, (t) => 0.75 * ((Math.sin(TAU * 110 * t) + Math.sin(TAU * 116.5 * t) + 0.6 * Math.sin(TAU * 55 * t) + 0.25 * Math.sin(TAU * 233 * t) * Math.exp(-t * 2)) * Math.exp(-t * 1.6) * 0.35
       + Math.sin(TAU * (48 * t - 8 * t * t)) * Math.exp(-t * 6) * 0.6)),
-  };
+  }));
   const pool = [];
   for (let i = 0; i < 8; i++) {
     const a = new THREE.PositionalAudio(G.listener);
@@ -134,6 +147,9 @@ export function createSounds(G, { monster = true, later = false } = {}) {
   // ref: full volume within this many metres (roars carry, steps stay close)
   function sound(name, pos, vol = 1, rate = 1, ref = 5) {
     if (ctx.state !== 'running') return;
+    const b = SND[name], take = Array.isArray(b) ? b[(Math.random() * b.length) | 0] : b;   // (steps come in several takes)
+    const at = jobs.findIndex((j) => j.b === take);
+    if (at >= 0) { jobs.unshift(...jobs.splice(at, 1)); return; }   // (not made yet: it is next)
     for (let i = 0; i < pool.length && pool[poolNext].isPlaying; i++) poolNext = (poolNext + 1) % pool.length;   // (a silent one if there is one: steps and shots don't cut a cry short)
     const a = pool[poolNext];
     poolNext = (poolNext + 1) % pool.length;
@@ -141,11 +157,10 @@ export function createSounds(G, { monster = true, later = false } = {}) {
     a.setRefDistance(ref);
     a.position.copy(pos);
     a.updateMatrixWorld();
-    const b = SND[name];
-    a.setBuffer(Array.isArray(b) ? b[(Math.random() * b.length) | 0] : b);   // (steps come in several takes)
+    a.setBuffer(take);
     a.setPlaybackRate(rate * (0.9 + Math.random() * 0.2));
     a.setVolume(vol);
     a.play();
   }
-  return { SND, buf, sound, work };
+  return { SND, buf, sound };
 }

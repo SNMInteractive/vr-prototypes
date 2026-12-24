@@ -50,35 +50,40 @@ export function createLoose(D) {
 }
 
 // Which boxes are near a point, without going through all of the map's. The floor of the map is cut into squares, each
-// with the boxes that reach over it; boxes as big as a room are looked at every time.
-const CELL = 0.75, WIDE = 160;
+// with the boxes that reach over it or come within PAD of it, in the map's own order; boxes as big as a room are in
+// every square.
+const CELL = 0.75, WIDE = 160, PAD = 0.6;
 export function createBoxFinder() {
-  let from = null, count = -1, age = 0, x0 = 0, z0 = 0, nx = 0, nz = 0, cells = [], none = [];
+  let from = null, count = -1, sum = 0, age = 0, x0 = 0, z0 = 0, nx = 0, nz = 0, cells = [], none = [];
+  const sumOf = (boxes) => { let t = 0; for (const { min: a, max: b } of boxes) t += a.x * 3 + a.y * 5 + a.z * 7 + b.x * 11 + b.y * 13 + b.z * 17; return t; };
   function build(boxes) {
-    from = boxes; count = boxes.length; age = 0;
-    const small = [];
+    from = boxes; count = boxes.length; sum = sumOf(boxes); age = 0;
+    const small = [], order = new Map();
     none = [];
     let x1 = -Infinity, z1 = -Infinity;
     x0 = z0 = Infinity;
-    for (const c of boxes) {
-      if (((c.max.x - c.min.x) / CELL + 1) * ((c.max.z - c.min.z) / CELL + 1) > WIDE) { none.push(c); continue; }
+    boxes.forEach((c, i) => {
+      order.set(c, i);
+      if (((c.max.x - c.min.x) / CELL + 1) * ((c.max.z - c.min.z) / CELL + 1) > WIDE) { none.push(c); return; }
       small.push(c);
-      x0 = Math.min(x0, c.min.x); z0 = Math.min(z0, c.min.z); x1 = Math.max(x1, c.max.x); z1 = Math.max(z1, c.max.z);
-    }
+      x0 = Math.min(x0, c.min.x - PAD); z0 = Math.min(z0, c.min.z - PAD); x1 = Math.max(x1, c.max.x + PAD); z1 = Math.max(z1, c.max.z + PAD);
+    });
     nx = small.length ? Math.floor((x1 - x0) / CELL) + 1 : 0; nz = small.length ? Math.floor((z1 - z0) / CELL) + 1 : 0;
     cells = new Array(nx * nz).fill(none);
     for (const c of small) {
-      const a = Math.floor((c.min.x - x0) / CELL), b = Math.floor((c.max.x - x0) / CELL), d = Math.floor((c.min.z - z0) / CELL), e = Math.floor((c.max.z - z0) / CELL);
+      const a = Math.floor((c.min.x - PAD - x0) / CELL), b = Math.floor((c.max.x + PAD - x0) / CELL), d = Math.floor((c.min.z - PAD - z0) / CELL), e = Math.floor((c.max.z + PAD - z0) / CELL);
       for (let i = a; i <= b; i++) for (let k = d; k <= e; k++) {
         const n = i * nz + k;
         if (cells[n] === none) cells[n] = none.slice();
         cells[n].push(c);
       }
     }
+    for (const l of cells) if (l !== none) l.sort((a, b) => order.get(a) - order.get(b));
   }
   return {
-    // once a frame: a box may have been added, or moved when its model came in
-    step(dt) { if ((age += dt) > 1) from = null; },
+    pad: PAD,
+    // once a frame. Now and then: has a box been moved? (some are when their model comes in)
+    step(dt) { if ((age += dt) > 1) { age = 0; if (from && sumOf(from) !== sum) from = null; } },
     near(boxes, x, z) {
       if (boxes !== from || boxes.length !== count) build(boxes);
       const i = Math.floor((x - x0) / CELL), k = Math.floor((z - z0) / CELL);

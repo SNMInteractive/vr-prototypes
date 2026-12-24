@@ -13,7 +13,9 @@
 import * as THREE from 'three';
 import { loadBaboonKit } from '../baboon/monster.js';
 import { createHunt } from '../baboon/hunt.js';
-import { createSounds } from '../baboon/sounds.js';
+import { createSounds, sharedSounds } from '../baboon/sounds.js';
+import { build, oneByOne } from '../look/pieces.js';
+import { TEX } from '../look/textures.js';
 import { createCries } from './cries.js';
 import { createHud } from '../baboon/hud.js';
 import { COATS } from '../net/remote-apes.js';
@@ -43,9 +45,12 @@ export async function createArenaGame(G) {
   root.name = 'Arena';
   root.visible = false;
   G.scene.add(root);
-  const lobby = buildArenaLobby(root, [{ name: 'THE BONE PIT', picture: 'assets/arena/pit.jpg' }, { name: 'THE MEATWORKS', picture: 'assets/arena/meatworks.jpg' }]);
-  const maps = [buildPit(root), buildMeatworks(root)];
-  for (const m of maps) if (m.bakeSun) { m.bakeSun(G.renderer); m.loadModels.then(() => m.bakeSun(G.renderer)); }   // its shadows; again when the statues are in
+  await oneByOne([TEX.cloth, TEX.flags, TEX.planks, TEX.stone, TEX.rock, TEX.sand, TEX.belt, TEX.brick, TEX.concrete, TEX.crate, TEX.steel, TEX.stripe, TEX.tile, TEX.tread]);   // (in pieces, look/pieces.js: you are still playing somewhere else)
+  const lobby = await build(() => buildArenaLobby(root, [{ name: 'THE BONE PIT', picture: 'assets/arena/pit.jpg' }, { name: 'THE MEATWORKS', picture: 'assets/arena/meatworks.jpg' }]));
+  const maps = [await build(() => buildPit(root)), await build(() => buildMeatworks(root))];
+  for (const m of [lobby, ...maps]) G.doze(m.group);
+  G.doze(root);
+  for (const m of maps) if (m.bakeSun) { await build(() => m.bakeSun(G.renderer)); m.loadModels.then(() => m.bakeSun(G.renderer)); }   // its shadows; again when the statues are in
   const areas = [lobby, ...maps];
   let area = lobby;
   G.makeMapButton(lobby.group, lobby.button.pos, lobby.button.yaw, 'LOBBY', 'LEAVE THE ARENA', 0xd8a040, () => G.setMap('lobby'), lobby.colliders);
@@ -53,9 +58,9 @@ export async function createArenaGame(G) {
   if (G.NET.addTerminal) G.NET.addTerminal(term); else (G.NET.terminalQueue ??= []).push(term);   // (net.js may still be loading)
 
   const { SND, buf, sound } = createSounds(G);
-  weaponSounds(buf, SND);
+  sharedSounds('weapons', SND, (S) => weaponSounds(buf, S));
   const makeCries = createCries(G.listener.context, SND);
-  const W = createWeapons(G);
+  const W = await build(() => createWeapons(G));
   root.add(W.root);
   const { say, step: stepBanner, hide: hideHud, redOut } = createHud(G);
 
