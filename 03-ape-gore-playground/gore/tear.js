@@ -488,7 +488,7 @@ export function createTearing(D) {
         T.yt = Math.min(T.hi, T.yt + d); T.yb = Math.max(T.lo, T.yb - d * 0.8); T.run += d; moved = true;
         if (T.run > T.next) { T.run = 0; T.next = rnd(...T_.stitch); T.hold = rnd(...T_.hold); stitch(T, clamp(0.3 + over * 1.5 + T.v * 0.4, 0, 1)); }
       }
-      if (T.hands) for (const h of T.hands) D.pulse(h, clamp((T.hold > 0 ? 0.2 : 0.4) + T.v * 0.3, 0, 1), 18);
+      if (T.hands) for (const h of T.hands) D.feel.rub(h, 'skin', clamp(0.35 + Math.max(0, over) * 1.2 + T.v * 0.35, 0, 1), T.hold > 0 ? 0 : 0.05 + T.v * 0.4);   // held by a stitch it trembles; giving, thread after thread runs by
     }
     shape(T, held || !!T.auto || (T.net && T.net.age < 0.8), b, dt);
     if (moved) stainTo(T);
@@ -506,8 +506,9 @@ export function createTearing(D) {
   function stitch(T, k) {   // a few threads give
     const y = Math.random() < 0.55 ? T.yt : T.yb, p = T.pieces.find((q) => q.side === 'L' && (y > 0.535) === (q.kind === 'head')) ?? T.pieces[0];
     p.node.localToWorld(bend(p.peel.side, 0, y, rnd(-0.08, 0.1), _v).sub(p.kit.center));   // (at the end of the rip, on the flesh)
-    D.playSound('tearstep', _v, 0.45 + 0.5 * k, 0.8 + 0.35 * Math.random() + 0.15 * k);
-    if (T.hands) for (const h of T.hands) D.pulse(h, 0.6 + 0.4 * k, 35);
+    D.playSound('tearstep', _v, 0.45 + 0.5 * k, 0.85 + 0.25 * Math.random() + 0.15 * k);
+    if (p.kind === 'torso' && Math.random() < 0.15 + 0.2 * k) { D.playSound('crunch', _v, 0.35 + 0.3 * k, 1.35, 0.03); if (T.hands) for (const h of T.hands) D.feel.play(h, 'snap', 0.5 * k); }   // a rib lets go
+    if (T.hands) for (const h of T.hands) D.feel.play(h, 'stitch', k);
     D.emitBlood(_v, _v2.set(rnd(-0.5, 0.5), 0.3, 1).applyQuaternion(p.node.getWorldQuaternion(_q)).normalize(), 12 + 16 * k, 1.4 + 0.7 * k, 0.9);
     // it wells out over the skin on both sides of the rip and runs down
     for (const q of T.pieces) {

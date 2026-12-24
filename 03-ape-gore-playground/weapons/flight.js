@@ -68,6 +68,10 @@ export function createFlight(G, W, X, sound, A) {
     const f = SPEC[it.kind].flies;
     it.fly = false;
     if (SPEC[it.kind].boom) { it.p.addScaledVector(d, Math.max(0, t - 0.08)); it.rest = true; if (mine(it)) boom(it); else it.gone = true; return; }
+    // what it leaves there, seen once it is pulled out (look/marks.js); this runs on every screen
+    const met = _p.copy(it.p).addScaledVector(d, t);
+    if (it.kind === 'disc') { _v.crossVectors(d, UP).normalize().multiplyScalar(0.08); G.marks.slash(_q.copy(met).add(_v), _e.copy(met).sub(_v), side); }
+    else G.marks.bullet(met, d, it.kind === 'bolt' ? 0.007 : 0.012);
     it.p.addScaledVector(d, t + f.wall - f.tip);
     it.rest = true; it.live = false; it.t = 0;
     const at = _p.copy(it.p).addScaledVector(d, f.tip - f.wall);

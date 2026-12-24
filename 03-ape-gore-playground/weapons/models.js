@@ -379,7 +379,6 @@ export function weaponSounds(buf, SND) {
   SND.pick = buf(0.2, (t) => { const u = t - 0.07; return (Math.sin(TAU * 620 * t) * Math.exp(-t * 60) + (u > 0 ? Math.sin(TAU * 1150 * u) * Math.exp(-u * 55) : 0)) * 0.45; });
   SND.swing = buf(0.2, (t) => { const u = t / 0.2; return Math.sin(Math.PI * u) ** 2 * Math.sin(TAU * (150 * t + 420 * t * t)) * 0.5; });   // a low tone rising: the blade's weight, not air
   SND.clang = buf(0.6, (t) => (Math.sin(TAU * 1270 * t) * 0.5 + Math.sin(TAU * 1913 * t) * 0.35 + Math.sin(TAU * 2740 * t) * 0.25) * Math.exp(-t * 11) * Math.min(1, t * 2000), 0.6);
-  SND.cut = buf(0.3, (t) => Math.sin(TAU * (130 * t - 130 * t * t)) * Math.exp(-t * 24) + (t > 0.02 ? Math.sin(TAU * (620 * (t - 0.02) - 1500 * (t - 0.02) ** 2)) * Math.exp(-(t - 0.02) * 26) * 0.5 : 0), 0.85);
   SND.slice = buf(0.34, (t) => (Math.sin(TAU * (900 * t - 1100 * t * t)) * Math.exp(-t * 34) * 0.55 + Math.sin(TAU * (210 * t - 190 * t * t)) * Math.exp(-t * 20)) * Math.min(1, t * 1500), 0.85);   // clean through: a bright glide over a wet drop
   SND.shing = buf(0.9, (t) => { const e = Math.min(1, t * 40) * Math.exp(-t * 5.5); return e * (Math.sin(TAU * (1850 * t + 260 * t * t)) * 0.4 + Math.sin(TAU * (2790 * t + 300 * t * t)) * 0.28 + Math.sin(TAU * 4130 * t) * 0.12 * Math.exp(-t * 6)); }, 0.5);
   // the molotov: its rag catching, the bottle breaking (a handful of glassy pings), the fire taking hold, burning
