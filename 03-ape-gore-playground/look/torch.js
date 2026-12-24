@@ -7,10 +7,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 const LENGTH = 0.145;   // m (17 cm before the hands got smaller)
 // the torch in a fist (grip space: a rod held in the fist runs along its -z, out past the thumb and index finger)
 export const TORCH_IN_FIST = new THREE.Vector3(0, 0, 0.01);
-// The model's glass is a dish sunk ~1.7 cm into the octagonal head (centre x -0.393, edge x -0.46 at r 0.16, head
-// axis at y 0.245, z 0, in model units). A flat disc out at the rim floated in front of it (Shady, Dec 13: "there
-// is space"), so the lit glass is a thin bowl laid 0.005 units over it, inside the model's frame. [r, -x]
-const GLASS = [[0, 0.393], [0.02, 0.393], [0.04, 0.394], [0.06, 0.401], [0.08, 0.411], [0.10, 0.422], [0.12, 0.431], [0.14, 0.448], [0.158, 0.458]];
+// The model's glass is a bumpy dish sunk ~1.7 cm into the octagonal head (axis at y 0.245, z 0, in model units). The lit
+// glass is a thin bowl inside the model's frame, laid 0.004 units over the dish's highest bumps at each radius: a flat
+// disc at the rim floated in front of it (Shady, Dec 13: "there is space"), and a bowl at the dish's average depth sat
+// mostly under the bumps, so the lens looked dark with a few bright spots when you looked into it. [r, -x of the bumps]
+const GLASS = [[0, 0.401], [0.02, 0.402], [0.04, 0.408], [0.06, 0.417], [0.08, 0.428], [0.10, 0.443], [0.12, 0.464], [0.14, 0.476], [0.158, 0.492]];
 const AXIS_Y = 0.245;
 
 // facing: 1 looking straight into the beam, 0 from the side or behind
@@ -47,7 +48,7 @@ void main() {
 });
 
 // the glare: a quad turned to the eye, a little in front of the glass so the torch's rim doesn't cut it. It is
-// about 9 cm round in your own hand and grows with distance, so a torch across the map still shines at you.
+// about 12 cm in radius in your own hand and grows with distance, so a torch across the map still shines at you.
 const glareMat = new THREE.ShaderMaterial({
   name: 'TorchGlare', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true, uniforms: THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
   vertexShader: /* glsl */`
@@ -62,7 +63,7 @@ void main() {
 	vA = 0.22 * smoothstep( 0.15, 0.8, f ) + 0.68 * smoothstep( 0.8, 0.985, f );
 	vec4 mvPosition = viewMatrix * w;
 	float d = length( mvPosition.xyz );
-	float r = min( 0.065 + 0.05 * d, 0.7 ) * ( 0.55 + 0.45 * smoothstep( 0.5, 0.97, f ) );
+	float r = min( 0.09 + 0.07 * d, 0.8 ) * ( 0.55 + 0.45 * smoothstep( 0.5, 0.97, f ) );
 	mvPosition.xyz *= 1.0 - min( 0.035, d * 0.3 ) / max( d, 0.001 );
 	mvPosition.xy += position.xy * 2.0 * r;
 	gl_Position = projectionMatrix * mvPosition;
@@ -77,7 +78,7 @@ void main() {
 	float r = length( vU );
 	if ( r > 1.0 ) discard;
 	float a = atan( vU.y, vU.x ), edge = ( 1.0 - r ) * ( 1.0 - r );
-	float core = exp( -r * r * 26.0 ), halo = 0.34 * exp( -r * 3.2 );
+	float core = exp( -r * r * 22.0 ), halo = 0.5 * exp( -r * 2.6 );
 	float rays = 0.3 * exp( -r * 3.6 ) * pow( 0.5 + 0.5 * cos( a * 6.0 + 0.6 ), 14.0 ) + 0.16 * exp( -r * 4.4 ) * pow( 0.5 + 0.5 * cos( a * 10.0 + 2.0 ), 10.0 );
 	vec3 c = ( vec3( 1.0, 0.96, 0.86 ) * core + vec3( 1.0, 0.8, 0.52 ) * ( halo + rays ) * edge ) * vA;
 	#ifdef USE_FOG
@@ -109,7 +110,7 @@ export function loadTorch() {
     m.traverse((o) => { if (o.isMesh) { o.material.side = THREE.FrontSide; if (o.material.normalMap) o.material.normalScale.set(0.5, 0.5); } });
     const box = new THREE.Box3().setFromObject(m), c = box.getCenter(new THREE.Vector3());
     m.position.copy(c).negate();
-    const geo = new THREE.LatheGeometry(GLASS.map(([r, x]) => new THREE.Vector2(r, x + 0.005)), 24);
+    const geo = new THREE.LatheGeometry(GLASS.map(([r, x]) => new THREE.Vector2(r, x + 0.004)), 24);
     geo.rotateZ(Math.PI / 2);   // lathe axis +y -> model -x (the lens end)
     geo.translate(0, AXIS_Y, 0);
     m.add(new THREE.Mesh(geo, glassMat));

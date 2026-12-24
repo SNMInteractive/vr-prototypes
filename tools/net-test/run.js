@@ -26,6 +26,7 @@
 // BONEGRIN_ONLY=1: only how the computer Bonegrin moves: its limp, its speed, its hands on the ground.
 // ROULETTE_ONLY=1: only the Russian roulette den (IWER too).
 // LIMITS_ONLY=1: only how much gore may move at once (gore/limits.js): slots used again, torn parts coming to rest.
+// TORCH_ONLY=1: only another player's flashlight.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). MORE_ONLY=1: only the later twelve (IWER too; =a and =b: a half of them each).
 // FRUIT_ONLY=1: only the fruit there (IWER too).
 const { chromium } = require('playwright');
@@ -188,6 +189,23 @@ async function goreChecks(A, B) {
   ok(await until(B, () => window.__proto.duel.me.dead), 'B is dead at once');
   ok(await until(A, () => window.__proto.bodies.some((x) => x.ape?.id >= 700000 && x.ape.dead)), 'A sees B\'s body drop');
   ok(await until(B, () => !window.__proto.duel.me.dead && window.__proto.duel.me.hp === 100), 'B is back a few seconds later');
+}
+
+// look/torch.js: B holds a lit flashlight; A sees it in B's hand, its glass bright from the front and nothing of it from behind
+async function torchChecks(A, B) {
+  await B.evaluate(() => { const G = window.__net.G, h = G.hands.find((x) => x.handedness === 'right') ?? G.hands[1]; window.__netSendAlways = true; window.__torch = h;
+    G.setFlashlight(true, true); G.scene.attach(h.grip); h.grip.matrixAutoUpdate = true; h.grip.position.set(1, 1.3, 3); h.grip.quaternion.identity(); h.grip.updateMatrixWorld(true); });
+  const nr = await B.evaluate(() => window.__net.net.myNr);
+  const seen = await A.waitForFunction((n) => { const t = window.__net.remotes.players.get(n)?.torch; return t?.visible && Math.hypot(t.position.x - 1, t.position.y - 1.3, t.position.z - 2.99 - 0.02) < 0.03; }, nr, { timeout: 20000 }).then(() => true, () => false);
+  ok(seen, 'A sees the flashlight in B\'s hand');
+  if (!seen) return;
+  // how bright the middle of the picture is, A's eye 0.6 m from the torch: in the beam, beside it, behind it
+  const lum = await A.evaluate((n) => { const G = window.__net.G, r = G.renderer, V = G.camera.position.constructor, t = window.__net.remotes.players.get(n).torch, gl = r.getContext(), px = new Uint8Array(4), at = t.children[1].getWorldPosition(new V());
+    return [[0, 0, -0.6], [-0.6, 0, 0], [0, 0, 0.75]].map((o) => { const c = G.camera.clone(); c.layers.set(0); c.position.set(...o).add(at); c.lookAt(at); c.updateMatrixWorld(true); r.render(G.scene, c);
+      gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return Math.min(px[0], px[1], px[2]); }); }, nr);
+  ok(lum[0] > 235 && lum[1] < 150 && lum[2] < 150, `its glass is bright when it points at A, not from beside or behind it (${lum.join(', ')} of 255)`);
+  await B.evaluate(() => { window.__net.G.setFlashlight(false, true); });
+  ok(await A.waitForFunction((n) => !window.__net.remotes.players.get(n).torch.visible, nr, { timeout: 20000 }).then(() => true, () => false), 'switched off, it is gone from B\'s hand');
 }
 
 // gore/cut.js, the eyes and a shotgun's blast: what A does, B sees, and so does someone who comes later
@@ -1629,6 +1647,7 @@ async function limitChecks(browser) {
   const st = async (p) => p.evaluate(() => ({ room: window.__net.net.room, players: window.__net.net.players, nr: window.__net.net.myNr }));
   console.log('A', await st(A), 'B', await st(B));
   ok((await st(A)).players === 2 && (await st(B)).players === 2, 'both in the public room');
+  if (process.env.TORCH_ONLY) { await torchChecks(A, B); await browser.close(); return; }
   if (process.env.GORE_ONLY) { await goreChecks(A, B); await browser.close(); return; }
   if (process.env.CUTS_ONLY) { await cutChecks(A, B); await browser.close(); return; }
   if (process.env.SMOOTH_ONLY) { await smoothness(A, B); await browser.close(); return; }
