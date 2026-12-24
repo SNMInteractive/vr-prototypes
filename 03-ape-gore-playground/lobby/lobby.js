@@ -379,7 +379,7 @@ export function buildLobby(G) {
   }
 
   // ---- the dye station (east wall): a shelf of paint buckets. Dip a hand in one: your coat takes that colour ----
-  const SHELF = { x: LOBBY.x1 - 0.42, z0: -5.0, z1: -1.0, y: 0.78 };
+  const SHELF = { x: LOBBY.x1 - 0.42, z0: -5.0, z1: -1.0, y: 0.42 };   // (low enough to look into the buckets: your eyes are 0.49 m up)
   box2(SHELF.x - 0.35, SHELF.y - 0.08, SHELF.z0, SHELF.x + 0.35, SHELF.y, SHELF.z1, MAT.wood);
   for (const z of [SHELF.z0 + 0.06, SHELF.z1 - 0.06]) for (const dx of [-0.29, 0.29]) box(SHELF.x + dx, (SHELF.y - 0.08) / 2, z, 0.08, SHELF.y - 0.08, 0.08, MAT.woodDark, false);
   box2(SHELF.x - 0.3, 0.12, SHELF.z0, SHELF.x + 0.3, 0.16, SHELF.z1, MAT.woodDark, false);

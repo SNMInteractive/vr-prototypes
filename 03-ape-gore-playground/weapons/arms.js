@@ -474,7 +474,7 @@ export function createArms(G, W, sound, X) {
   }
   // What a blade, a bolt or a broken bone leaves in the skin of a living player (gore/holes.js), for whoever sees it.
   // c: how a blade lay (stepBlade). -> true: it paints its own blood round it
-  const fine = (v) => [v.x, v.y, v.z].map((x) => Math.round(x * 1000) / 1000), _hp = new THREE.Vector3(), LOW = -0.42;   // m below the eyes: the belly
+  const fine = (v) => [v.x, v.y, v.z].map((x) => Math.round(x * 1000) / 1000), _hp = new THREE.Vector3(), LOW = -0.33;   // m below the eyes: the belly
   function headOf(nr) { const p = nr === myNr() ? null : G.NET.remote?.(nr); return p ? _hp.copy(p.head.position).add(p.group.position) : G.camera.getWorldPosition(_hp); }
   function scar(nr, kind, at, d, c, mine) {
     const sp = SPEC[kind], g = X.flesh?.GUN[kind], key = nr === myNr() ? 'me' : nr;
@@ -526,6 +526,7 @@ export function createArms(G, W, sound, X) {
     if (live && sp.club) X.flesh?.club(H, sp, H.prev.a, H.prev.b, _ba, _bb, speed);
     else if (live) X.flesh?.blade(H, sp, H.prev.a, H.prev.b, _ba, _bb, _sw, speed, dt);
     if (speed > sp.speed[0]) {
+      H.steps = (H.steps ?? 0) + 1;
       const k = THREE.MathUtils.clamp((speed - sp.speed[0]) / (sp.speed[1] - sp.speed[0]), 0, 1), base = sp.dmg[0] + (sp.dmg[1] - sp.dmg[0]) * k;
       const strike = (shapes, key) => {   // the blade's path this frame against one ape
         let best = null;
@@ -534,8 +535,8 @@ export function createArms(G, W, sound, X) {
           for (const s of shapes) { const d = segSeg(_ca, _cb, s.a, s.b) - s.r - (sp.club?.r ?? 0); if (d < 0.02 && (!best || (s.part === 'head' && best.part !== 'head'))) best = { part: s.part, at: _c1.clone(), into: _c2.clone().sub(_c1).normalize(), edge: _cb.clone().sub(_ca).normalize() }; }
           if (best) break;
         }
-        const cooling = best && now - (H.hits.get(key) ?? -9) < sp.cool;
-        if (best) H.hits.set(key, now);      // (one swing, one cut: it has to come out of them before it cuts again)
+        const was = H.hits.get(key), cooling = best && was && (now - was.t < sp.cool || (was.n === H.steps - 1 && now - was.t < 1));   // (not out of them since: the same cut, also when a frame took long)
+        if (best) H.hits.set(key, { t: now, n: H.steps });      // (one swing, one cut: it has to come out of them before it cuts again)
         if (cooling) return null;
         if (best) { G.feel.play(H.h, sp.club ? 'chop' : 'slice', 0.4 + 0.6 * k); if (sp.club) G.punchFx(best.at, _v.copy(_sw).normalize().clone(), 0.5 + 0.5 * k, best.part === 'head'); else { G.playSound('slice', best.at, 1); if (k > 0.6) G.playSound('crunch', best.at, 0.5, 1.1, 0.02); } }
         return best;

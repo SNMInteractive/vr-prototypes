@@ -150,7 +150,7 @@ export function createFire(G, X) {
     if (!me.on) return;
     for (const h of G.hands) if (h.source) flame(_o.copy(h.pos).setY(h.pos.y + 0.03), 0.1, h.source.handedness === 'left' ? 3 : 4);
     G.camera.getWorldDirection(_d).setY(0).normalize();
-    flame(_o.copy(_p).addScaledVector(_d, 0.24).setY(_p.y - 0.56), 0.2, 5);
+    flame(_o.copy(_p).addScaledVector(_d, 0.24).setY(_p.y - 0.4), 0.2, 5);
   }
   const SIZE = { torso: 0.3, head: 0.26, upperarm: 0.19, forearm: 0.17, hand: 0.14 };
   let burning = false;
@@ -206,7 +206,7 @@ export function createFire(G, X) {
       const p = G.NET.remote?.(nr);
       if (!p?.group.visible || !(p.aw & AW.burn) || X.untouchable(nr)) continue;
       const g = p.group.position, h = p.head.position;
-      flame(_o.set(h.x + g.x, h.y + g.y - 0.02, h.z + g.z), 0.24, nr); flame(_o.set(h.x + g.x, h.y + g.y - 0.5, h.z + g.z), 0.32, nr + 40);
+      flame(_o.set(h.x + g.x, h.y + g.y - 0.02, h.z + g.z), 0.24, nr); flame(_o.set(h.x + g.x, h.y + g.y - 0.38, h.z + g.z), 0.32, nr + 40);
       for (const S of ['L', 'R']) if (p.hands?.[S]) flame(_o.copy(p.hands[S]).add(g), 0.14, nr + (S === 'L' ? 80 : 120));
     }
     strawT += dt;

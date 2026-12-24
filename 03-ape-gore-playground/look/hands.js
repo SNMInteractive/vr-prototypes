@@ -1,5 +1,5 @@
 // Smaller hands for the ape (Shady, Dec 22: "make the model hand smaller"). The models' hands are 30 cm from the
-// wrist to the fingertips on an ape whose eyes are 80 cm off the floor. Here they are made smaller as the models
+// wrist to the fingertips on an ape whose eyes were 80 cm off the floor (49 cm since Dec 24). Here they are made smaller as the models
 // load, yours, the other players' and the dummies' alike, so a torn-off hand is the size of the hand it was.
 //
 // Everything is drawn in towards the middle of the palm, the point the controller holds: weapons, the watch and
