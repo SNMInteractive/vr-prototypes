@@ -3248,7 +3248,7 @@ function stepRagdoll(b, dt) {
   const spit = b.spit && !stand && R.links.includes(b.spit.L) && b.spit.L !== b.primary?.ragLink ? b.spit : null;   // on a blade (weapons/flesh.js)
   const held = spit ? spit.L : b.primary ? b.heldLink : lodge ?? stand?.L;
   if (b.sleeping && !held && !b.stabPins) return;
-  const lift = b.primary && !spit && !lodge && !stand ? ragLift(b, dt) : (b.lift = null);
+  const lift = (spit || b.primary) && !lodge && !stand ? ragLift(b, dt) : (b.lift = null);
   for (const L of R.links) L.kin = L === held;
   if (held) {
     if (stand) _m.copy(wounds.rock(b, dt));
@@ -3257,7 +3257,7 @@ function stepRagdoll(b, dt) {
     else _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
     _m.decompose(_kx, _kq, _rs);
     if (b.primary && b.secondary && !spit) betweenHands(b, held, dt); else b.hang = null;
-    if (lift) _kx.add(lift);
+    if (lift && !spit) _kx.add(lift);   // (on a blade the weapon itself comes up with it: weapons/arms.js keepOut)
     if (!lodge && !stand) holdAboveGround(held.samples, _kx, _kq);
     if (spit) spit.pushed(_rs.subVectors(_kx, spit.x));   // (against the floor the blade goes further in)
     _kx0.copy(held.x); _kq0.copy(held.q);
@@ -3399,6 +3399,15 @@ function stepRagdoll(b, dt) {
       L.v.multiplyScalar(ld); L.w.multiplyScalar(ad).clampLength(0, RAG.maxSpin);
       if (held) L.v.sub(held.v).clampLength(0, RAG.maxSpeed).add(held.v);
     }
+  }
+  if (spit) {   // a body on your blade never goes under the ground (Shady, Dec 23), however hard you push it down: it stays on top and the weapon comes up
+    let up = 0;
+    for (const L of R.links) for (const sp of L.samples) {
+      _rh.copy(sp).applyQuaternion(L.q).add(L.x);
+      for (const c of colliders) if (isGround(c) && overGround(c, _rh)) up = Math.max(up, c.max.y - _rh.y);
+    }
+    up = Math.min(up - 0.004, 8 * dt);
+    if (up > 0) { for (const L of R.links) L.x.y += up; lift.y = Math.min(1.2, lift.y + up); }
   }
   if (impact < -1 && clock.elapsedTime - (b.lastSound ?? -1) > 0.15) {   // thud on hard landings
     b.lastSound = clock.elapsedTime;
@@ -5906,6 +5915,7 @@ function armoryHooks() {
   HOOKS.onRelease = armory.onRelease;
   HOOKS.handGrip = armory.handGrip;
   HOOKS.torchHand = armory.torchHand;
+  HOOKS.keepOut = armory.keepOut;
 }
 // Bonegrin mode's map (it has more than one: baboon/game.js switches when the wheel picks another)
 function monsterMap(m) {
@@ -5953,6 +5963,7 @@ function applyMap(name, game) {
     HOOKS.onRelease = game.onRelease;
     HOOKS.handGrip = game.handGrip;
     HOOKS.torchHand = game.torchHand;
+    HOOKS.keepOut = game.keepOut ?? null;
     HOOKS.noRespawn = game.noRespawn ?? null;
     HOOKS.stabbing = game.stabbing ?? null;
   } else {
@@ -5961,6 +5972,7 @@ function applyMap(name, game) {
     HOOKS.onRelease = null;
     HOOKS.handGrip = null;
     HOOKS.torchHand = null;
+    HOOKS.keepOut = null;
     HOOKS.noRespawn = null;
     HOOKS.stabbing = null;
     HOOKS.carried = false;
@@ -6109,6 +6121,7 @@ function stepYou(dt) {
   const wrists = !playerForm;   // as the baboon (or any other form) there is no watch or tuning panel on your wrists
   if (wrists) pollTuningInput(dt);
   rig.updateMatrixWorld(true);
+  if (HOOKS.keepOut && !playerForm) for (const h of hands) if (h.source) HOOKS.keepOut(h, dt);   // (the weapon in it stops on the floor and walls: weapons/solid.js)
   for (const h of hands) if (h.source) { trackHand(h, dt); stepHandPose(h, dt); }
   checkRips(dt);
   camera.updateMatrixWorld();

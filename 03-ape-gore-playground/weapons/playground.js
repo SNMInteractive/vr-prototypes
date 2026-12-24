@@ -91,6 +91,7 @@ export function createArmory(G) {
     root, colliders: () => G.colliders, pads: () => pads, place: () => 0, padWait: PAD, lie: LIE, open: () => !me.dead, live: () => !me.dead,
     myNr, players, foes: () => players().filter((nr) => nr !== myNr()), label, big: (nr) => isBone(nr), lost: (nr, S) => !!hunt?.lost.get(nr)?.[S], safe: untouchable, dummies: () => [],
     flesh: G.flesh, fire, say: duel.say, send, use: (H) => { if (H.kind !== 'fruit') return false; stepFruit(H); return true; },
+    loseArm: (S) => { if (!me.dead && !(me.safe > 0)) hunt?.loseArm(S); },
     takeHit: (v, from, n, part, kind, dir, d) => { if (v === myNr()) duel.takeHit({ n, p: part, s: 0, w: kind, a: d.a, d: arr(dir) }, from); },
   });
   arms.setUpPads(pads, root);
@@ -108,7 +109,7 @@ export function createArmory(G) {
       coatOf: (nr) => (nr === myNr() ? G.myColor : G.NET.remote?.(nr)?.color ?? 0x4f5f73),
       monsterNr: () => 0, monsters: () => players().filter((nr) => nr !== myNr() && isBone(nr)), dummies: () => G.bodies,
       hunting: () => active() && !me.dead, isDead: (nr) => untouchable(nr) || isBone(nr), iAmDead: () => me.dead,
-      hurt: () => { armT = 0; me.hp = Math.max(1, me.hp - BONE.arm); me.hurt = 0; duel.flash(0.5); },
+      hurt: (cut) => { armT = 0; if (cut) return; me.hp = Math.max(1, me.hp - BONE.arm); me.hurt = 0; duel.flash(0.5); },
       die: (by) => { if (!me.dead) duel.fall(by, 'RIPPED YOU APART'); },
       onKilled: (nr) => { duel.prune(4); if (nr !== myNr()) duel.vanish(nr); },
     });
@@ -228,6 +229,7 @@ export function createArmory(G) {
     else if (arms.onMessage(d, from)) return;
     else if (d.k === 'eat') bite(_mth.fromArray(d.a));
     else if (d.k === 'grown') hunt?.clearLost(from);
+    else if (d.k === 'limb' && d.cut) { if (d.v === from) hunt?.onMessage(d, from); }
     else if (isBone(from) || was.has(from)) hunt?.onMessage(d, from);   // only Bonegrin picks apes up and tears them
   }
   function reset() { arms.clearItems(); fire.clear(); for (const p of pads) p.t = p === fruitPad && !hunt ? Infinity : 0; if (!hunt?.on) hunt?.clearLost(myNr()); }   // (what you hold stays in your hand)
@@ -239,7 +241,7 @@ export function createArmory(G) {
     reset(); arms.clearAll(); roomKey = null;
   }
   return {
-    root, pads, step, afterNet, onMessage, onGrab, reset, leave, onRelease, handGrip: arms.handGrip, torchHand: arms.torchHand,
+    root, pads, step, afterNet, onMessage, onGrab, reset, leave, onRelease, handGrip: arms.handGrip, torchHand: arms.torchHand, keepOut: arms.keepOut,
     punch: {   // your fists (gore/punch.js): the others here, through gore/duel.js
       on: () => active() && !me.dead && !hunt?.on, foes: () => players().filter((nr) => nr !== myNr()), shapes: arms.shapesOf, clear: arms.clear, hit: duel.punch,
     },

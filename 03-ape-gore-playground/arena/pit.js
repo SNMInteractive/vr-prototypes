@@ -291,7 +291,8 @@ export function buildPit(parent) {
   });
   for (const s of [-1, 1]) { P('molotov', s * 21.8, 0, s * 4.6); P('axe', s * 22, CELL.top, 0); fruit.push(V(s * 22.6, 0, -s * 4.6)); }   // the cells, and their roof
   P('shotgun', 11.2, 2.6, 0); P('shotgun', -11.2, 2.6, 0);             // on the bridges
-  P('shotgun', 0, 0.8, 2.2); P('axe', 0, 0.8, -2.2);                   // at the altar
+  P('shotgun', 0, 0.8, 2.2); P('axe', 0, 0.8, -2.2);
+  P('bloodglass', 2.3, 0.8, 0); P('bloodglass', -2.3, 0.8, 0);         // the best sword where everyone can see you take it                   // at the altar
   fruit.push(V(11.2, 0, 1.9), V(-11.2, 0, -1.9));                      // under the bridges
   // the later weapons (Shady, Dec 23: "add moreeeee weapons"): where, and what lies there on each of the four sides
   for (const [x, z, ...kinds] of [[7.1, -2.5, 'smg', 'crossbow', 'smg', 'rifle'], [13.9, -6.9, 'spear', 'bat', 'spear', 'bat'], [9.1, -6.9, 'cleaver', 'grenade', 'cleaver', 'grenade'],
