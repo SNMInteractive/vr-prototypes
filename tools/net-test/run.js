@@ -165,7 +165,7 @@ async function goreChecks(A, B) {
     h.pos.copy(h.grip.position);
     P.grab(h); const first = [h.eye?.organ, !!h.held], from = p.node.worldToLocal(h.grip.position.clone()), out = from.clone(), S = [...P.hold.parts.values()].find((x) => x.p === p), webs = S?.webs.filter((w) => w.a === 'heart' || w.b === 'heart') ?? [];
     let way = 0;
-    while (!h.held && way < 0.3) { way += 0.006; p.node.localToWorld(h.grip.position.copy(from)).addScaledVector(out.copy(p.openCaps[0].n).transformDirection(p.node.matrixWorld), way); h.grip.updateMatrixWorld(true); await new Promise((r) => requestAnimationFrame(r)); }
+    while (!h.held && way < 0.3) { way += 0.006; p.node.localToWorld(h.grip.position.copy(from)).addScaledVector(out.copy(p.openCaps[0].n).transformDirection(p.node.matrixWorld), way); h.grip.updateMatrixWorld(true); h.pos.copy(h.grip.position); await new Promise((r) => requestAnimationFrame(r)); }
     await new Promise((r) => requestAnimationFrame(r));
     const name = h.held?.organ?.name, snapped = webs.filter((w) => w.torn).length; h.grip.position.y = 1.2; h.grip.updateMatrixWorld(true); return { name, first, way, webs: webs.length, snapped }; });
   ok(took.name === 'heart@torso_L', `A's hand takes the heart out of the half ${JSON.stringify(took)}`);
