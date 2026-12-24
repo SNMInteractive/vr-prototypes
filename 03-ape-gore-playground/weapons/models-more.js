@@ -21,6 +21,18 @@ export function moreModels({ part, blade, cyl, bx, extruded, C }) {
   };
 
   return {
+    bloodglass() {   // a long shard of black glass chipped along its back, its edge lit red from inside; a ribcage for a guard, a spine for a grip
+      const rows = [], glow = [], N = 16, mid = (u) => 0.012 * Math.sin(u * 3.3), half = (u) => 0.031 - 0.011 * u - 0.012 * Math.max(0, u - 0.8) / 0.2;
+      for (let i = 0; i <= N; i++) { const u = i / N, y = 0.1 + 0.7 * u, m = mid(u), w = half(u), chip = i % 3 === 1 ? 0.0075 : i % 3 === 2 ? -0.002 : 0; rows.push([y, m - w + chip, m + w, 0.0085 - 0.004 * u, 0.5]); glow.push([y, m + w - 0.0075, m + w + 0.0035, 0.0046 - 0.0016 * u, 0.4]); }
+      rows.push([0.872, 0.011, 0.0135, 0.0008, 0.5]); glow.push([0.876, 0.011, 0.0145, 0.0012, 0.4]);
+      const metal = [blade(rows, 0x16121a, 0x2a2030), part(bx(0.05, 0.03, 0.026), 0x23252a, 0, 0.088, 0), part(cyl(0.02, 0.016, 0.022, 8), 0x23252a, 0, -0.112, 0)];
+      const matte = [part(cyl(0.0125, 0.0125, 0.18, 8), CORD, 0, -0.012, 0)];
+      for (let i = 0; i < 8; i++) matte.push(part(cyl(0.0182, 0.0162, 0.0145, 7), BONE, 0, -0.088 + i * 0.0215, 0), part(bx(0.012, 0.009, 0.01), BONE, -0.021, -0.09 + i * 0.0215, 0, 0, 0, 0.5));
+      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) matte.push(part(new THREE.TorusGeometry(0.036 + i * 0.011, 0.0055 - i * 0.0007, 5, 8, PI * 0.62), BONE, s * 0.018, 0.098 - i * 0.012, 0, 0, s > 0 ? 0 : PI, -0.55 - i * 0.16));
+      const red = [blade(glow, 0xff2a18, 0xff5a34)];
+      for (let i = 0; i < 4; i++) red.push(part(bx(0.0022, 0.05 + 0.02 * (i % 2), 0.0175 - 0.0012 * i), 0xd01410, mid(0.12 + i * 0.2) - 0.004 + 0.004 * (i % 2), 0.19 + i * 0.14, 0, 0, 0, i % 2 ? 0.35 : -0.3));   // cracks with the light in them
+      return { metal, matte, glow: red.concat(ball(0.0105, 0xff2a18, 0, -0.128, 0)) };
+    },
     cleaver() {   // a butcher's cleaver as big as your head, a bite out of its edge, a hole to hang it by
       const out = [[-0.03, 0.095], [0.082, 0.1], [0.094, 0.15], [0.096, 0.205], [0.081, 0.22], [0.098, 0.237], [0.1, 0.3], [0.094, 0.345], [0.02, 0.36], [-0.034, 0.345]];
       const s = new THREE.Shape(out.map(([x, y]) => new THREE.Vector2(x, y))), h = new THREE.Path();

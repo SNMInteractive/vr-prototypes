@@ -86,7 +86,7 @@ export async function createArenaGame(G) {
     hunting: () => fighting() && game.bg === myNr() && !me.dead,
     isDead: untouchable,
     iAmDead: () => me.dead,
-    hurt: () => { me.hp = Math.max(1, me.hp - HP.arm); me.hurtT = 0; me.by = game.bg; flashRed(0.5); },
+    hurt: (cut) => { if (cut) return; me.hp = Math.max(1, me.hp - HP.arm); me.hurtT = 0; me.by = game.bg; flashRed(0.5); },
     die: (by) => { if (!me.dead) fall(by, 'RIPPED YOU APART'); },
     onKilled: (nr, by) => { pruneCorpses(); if (isMaster()) score(by, nr); },
     onBecome: () => {},
@@ -102,7 +102,7 @@ export async function createArenaGame(G) {
     root, SND, colliders: () => area.colliders, pads: () => area.pads, place: () => areas.indexOf(area), padWait: T.pad, lie: T.lie,
     open: () => game.ph !== 'end', live: () => game.ph !== 'end', myNr, players, foes, label, say, send,
     big: (nr) => nr === game.bg, lost: (nr, S) => !!hunt.lost.get(nr)?.[S], safe: untouchable, dummies: () => (area === lobby ? lobby.dummies : []),
-    flesh: G.flesh, fire, takeHit: weaponHit, use: (H) => { if (H.kind !== 'fruit') return false; stepFruitInHand(H); return true; },
+    flesh: G.flesh, fire, takeHit: weaponHit, loseArm: (S) => { if (fighting() && !me.dead && !(me.safeT > 0)) hunt.loseArm(S); }, use: (H) => { if (H.kind !== 'fruit') return false; stepFruitInHand(H); return true; },
   });
   const { hands, items, addItem, removeItem, clearItems, takeAway, dropBoth, emptyHands, clear, mark } = arms;
   for (const A of areas) arms.setUpPads(A.pads, A.group);
@@ -515,6 +515,7 @@ export async function createArenaGame(G) {
     else if (arms.onMessage(d, from)) return;
     else if (d.k === 'died') { if (area !== lobby) onDied(d, from); }
     else if (d.k === 'eat') { sound('eat', _v.fromArray(d.a), 1.4, 1, 3); if (isMaster() && game.fr?.n === d.n) eaten(from); }
+    else if (d.k === 'limb' && d.cut) { if (area !== lobby && d.v === from) hunt.onMessage(d, from); }
     else if (area !== lobby && from === game.bg) hunt.onMessage(d, from);   // only Bonegrin picks apes up and tears them
   }
 
@@ -599,7 +600,7 @@ export async function createArenaGame(G) {
       hit: (who, m, at, dir, h) => { if (who.hit) { who.hit(m.n); W.spray(at, dir, 0xc8a452, 8); } else stabPlayer({ v: who, n: m.n, p: m.p, s: 0 }, at, dir, h, 'fist'); },
     },
     noRespawn: () => active && area !== lobby,   // (the left stick would be a way out of every fight)
-    handGrip: arms.handGrip, torchHand: arms.torchHand, pose,
+    handGrip: arms.handGrip, torchHand: arms.torchHand, keepOut: arms.keepOut, pose,
     mats: W.mats,
     get iAmBaboon() { return hunt.on; },
     debug: { ...arms, game, me, hunt, T, HP, SND, W, lobby, maps, vote, setPhase, takeHit, goTo, eaten, fires: fire, get area() { return area; } },
