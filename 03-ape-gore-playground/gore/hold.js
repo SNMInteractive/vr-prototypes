@@ -8,8 +8,9 @@
 //
 // All webs of all bodies are one shape and one draw, written new only while something moves.
 import * as THREE from 'three';
+import { LIMITS } from './limits.js';
 
-const MAX_WEBS = 72, PER_PART = 16, PER_ORGAN = 4;
+const MAX_WEBS = LIMITS.webs, PER_PART = 16, PER_ORGAN = 4;
 const ROWS = 8, COLS = 4, NV = ROWS * COLS;
 export const HOLD = {
   give: { heart: 0.12, brain: 0.085, liver: 0.13, any: 0.11 },   // m your hand goes before it comes out
