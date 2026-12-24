@@ -177,6 +177,9 @@ export function createArms(G, W, sound, X) {
   // hand and body are placed already, so nothing here pushes or pulls you (index.html stepYou)
   const solid = createSolid(), _pq = new THREE.Quaternion(), _pp = new THREE.Vector3();
   function keepOut(h, dt) {
+    // (no news of where your real hand is, the headset lost sight of it: from where it was, not from where it gave way to)
+    if (h.gaveWay?.on && h.grip.matrix.equals(h.gaveWay.to)) { h.grip.matrix.copy(h.gaveWay.from).decompose(h.grip.position, h.grip.quaternion, h.grip.scale); h.grip.matrixWorldNeedsUpdate = true; h.grip.updateMatrixWorld(true); }
+    if (h.gaveWay) h.gaveWay.on = false;
     const H = hands[handSide(h)];
     if (H?.h !== h || !W.has(H.kind) || H.kind === 'fruit') return;
     H.two = null;
@@ -202,9 +205,12 @@ export function createArms(G, W, sound, X) {
   }
   function put(h, p, q) {   // the hand you see goes here (world)
     const up = h.grip.parent;
+    const gave = (h.gaveWay ??= { from: new THREE.Matrix4(), to: new THREE.Matrix4(), on: false });
+    gave.from.copy(h.grip.matrix); gave.on = true;
     up.worldToLocal(h.grip.position.copy(p));
     if (q) h.grip.quaternion.copy(up.getWorldQuaternion(_pq).invert().multiply(q));
     h.grip.matrix.compose(h.grip.position, h.grip.quaternion, h.grip.scale);
+    gave.to.copy(h.grip.matrix);
     h.grip.matrixWorldNeedsUpdate = true;
     h.grip.updateMatrixWorld(true);
   }

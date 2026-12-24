@@ -16,7 +16,7 @@ const HOLLOW = { torso: true, belly: true, head: true, skull: true };
 const MAX_PIECES = 26;       // parts one ape can be in
 const rnd = (a, b) => a + Math.random() * (b - a), clamp = THREE.MathUtils.clamp;
 
-// D: scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, spreadPoints, addStrand, emitBlood,
+// D: scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, rebuildRag, spreadPoints, addStrand, emitBlood,
 // gush(wound, how much, blade's speed), spawnGib, playSound, cutSeam, bodyOfPiece, findPiece, nearestPiece, flesh (the meat material), EYE_MAT, BLEED_TIME, crater(p, cap, group)
 // an eye cut open: the white wall, the dark red lining, clear jelly with a little blood in it
 const EYE_IN = [[0, 0.78, 0.72, 0.66], [0.7, 0.7, 0.6, 0.54], [1.0, 0.2, 0.03, 0.03], [1.7, 0.16, 0.05, 0.05], [3.5, 0.3, 0.2, 0.18], [9, 0.38, 0.29, 0.26]];
@@ -431,7 +431,7 @@ export function createCutting(D) {
     if ((big || skull) && !ape.dead) D.wounds.kill(body);
     else if (!ape.dead && !quiet) ape.hurt = (ape.hurt ?? 0) + 0.5;
     const list = D.splitApe(body);
-    if (list.length === 1 && list[0] === body) { body.rag = D.buildRag(body, body.rag); }
+    if (list.length === 1 && list[0] === body) { for (const [h, p] of held) h.piece = p; D.rebuildRag(body); }   // (only a sliver came off)
     for (const nb of list) { nb.wounds = nb.pieces.flatMap((q) => q.wounds); if (nb.wounds.length && !quiet) nb.bleed = D.BLEED_TIME; }
     if (!quiet) fx(done, list, op, big);
     if (big && !ape.gutsOut) spill(done, quiet);

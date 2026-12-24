@@ -292,6 +292,31 @@ async function cutChecks(A, B) {
   await B.waitForFunction(() => window.__proto.bodies.find((x) => x.ape?.id === 2) !== window.__before, null, { timeout: 8000 }).catch(() => {});
   s = await same();
   ok(s && s[0].length === 7 && s[2][0].includes('head_L:') && !/head_L:\d+e/.test(s[2][0]) && /head_R:\d+e/.test(s[2][0]), 'someone joining later gets the same pieces and the empty socket');
+  // a blade that takes only a sliver off: the ragdoll is made anew, and the hand (or the dummy itself) goes on moving it
+  const nick = await A.evaluate(async () => {
+    const P = window.__proto, V = P.G.camera.position.constructor, wait = (n) => new Promise((r) => { const f = () => (n-- > 0 ? requestAnimationFrame(f) : r()); f(); }), of = (id) => P.bodies.find((b) => b.ape?.id === id && b.pieces.some((p) => p.kind === 'torso'));
+    // the tip of a hand, from the side where that is no more than a sliver
+    const shave = (b) => { const R = b.rag, p = b.pieces.find((q) => q.name === 'hand_L'), g = p.kit.meshes[0].geo.attributes.position, v = new V(); let best = null;
+      for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) if (x || y || z) { const n = new V(x, y, z).normalize(), min = new V(9, 9, 9), max = new V(-9, -9, -9); let top = -9, k = 0; for (let i = 0; i < g.count; i++) top = Math.max(top, v.fromBufferAttribute(g, i).dot(n));
+        for (let i = 0; i < g.count; i++) if (v.fromBufferAttribute(g, i).dot(n) > top - 0.003) { min.min(v); max.max(v); k++; } const size = max.sub(min).length(); if (k > 3 && (!best || size < best.size)) best = { size, n, d: top - 0.002 }; }
+      P.cutting.cut({ d: b.ape.id, p: ['hand_L'], n: best.n, q: best.n.clone().multiplyScalar(best.d), a: new V(best.n.y, best.n.z, best.n.x).cross(best.n).normalize(), lo: -1, hi: 1, v: new V(0, 0.1, 0), k: 0 });
+      return !P.bodies.includes(b) ? 'cut off' : b.rag !== R || 'missed'; };
+    // one in the hand
+    const h = P.hands[0], T = of(1), t = T.pieces.find((p) => p.name === 'torso_L');
+    window.__net.G.scene.attach(h.grip); h.source = { handedness: 'left', gamepad: { buttons: [{ value: 0 }], axes: [0, 0, 0, 0] } }; h.grip.matrixAutoUpdate = true;
+    const put = (v) => { h.grip.position.copy(v); h.grip.updateMatrixWorld(true); h.grip.getWorldPosition(h.pos); };
+    put(t.node.getWorldPosition(new V())); P.grab(h); const at = h.pos.clone(); at.y += 0.5; put(at); await wait(20);
+    const out = { held: h.held === T, nick: shave(T) }; await wait(3);
+    const y = T.rag.linkByPiece.get(h.piece).x.y; await wait(60);
+    out.fell = +(y - T.rag.linkByPiece.get(h.piece).x.y).toFixed(3); out.link = T.rag.links.includes(T.heldLink);
+    P.release(h); h.source = null;
+    // one that limps away
+    P.resetDummies(); await wait(3); const L = of(1), q = L.pieces.find((p) => p.name === 'torso_R'); P.reacting.hit(L, q, new V(0, 0, 0.1), new V(0, 0, 1), { pain: 0.9 }); await wait(30);
+    out.walks = !!L.drive; out.nick2 = shave(L); await wait(2); out.drives = !L.drive || L.rag.links.includes(L.drive.L); out.on = !!L.drive;
+    return out; });
+  console.log('  nick', JSON.stringify(nick));
+  ok(nick.held && nick.nick === true && nick.link && Math.abs(nick.fell) < 0.1, `a body in your hand stays in it when a blade takes a sliver off (${nick.fell} m)`);
+  ok(nick.walks && nick.nick2 === true && nick.drives && nick.on, 'and one that limps away goes on limping');
 }
 
 // A's head goes round a 1 m circle at 2 m/s; B records where it sees A's head every frame. A smooth
