@@ -66,7 +66,7 @@ export function createWounds(D) {
     if (!spot) return;
     lethal(S.T, S.tp, S.hole, S.n, spot);
     D.send({ k: 'k', d: S.T.ape.id, p: S.tp.name, h: D.mm(S.hole), n: D.mm(S.n), s: spot });
-    if (S.W?.primary) { D.pulse(S.W.primary, 1, 260); }
+    if (S.W?.primary) { D.feel.play(S.W.primary, 'kill'); }
     D.NET.ownBody?.(S.T);   // it falls the way it falls here, for everyone
   }
   const GUSH = { heart: [95, 3.4, 0.7], throat: [80, 2.7, 1.3], brain: [55, 2.3, 1.2] };
@@ -80,7 +80,8 @@ export function createWounds(D) {
     D.emitBlood(_t, _v.copy(_a).setY(_a.y + 0.6).normalize(), count * 0.5, speed * 0.7, 0.5);
     for (let i = 0; i < (spot === 'brain' ? 3 : 2); i++) D.spawnGib(_t, _v.copy(_a).multiplyScalar(rnd(1, 2)).add(_v2.set(rnd(-0.5, 0.5), rnd(0.3, 1), rnd(-0.5, 0.5))));
     D.playSound('crunch', _t, 1.3, spot === 'throat' ? 1.15 : 0.85);
-    D.playSound('squish', _t, 0.9, 0.6);
+    D.playSound('suck', _t, 0.9, 0.7, 0.06);
+    D.playSound('drip', _t, 0.6, 0.9, 0.5);
     if (spot === 'heart') D.playSound('heart', _t, 1.2, 0.8);
     kill(T, _v.copy(_a).multiplyScalar(-0.9));
   }
@@ -140,7 +141,7 @@ export function createWounds(D) {
     for (const p of T.pieces) if (p.kind === 'torso') box.union(p.kit.box.clone().translate(_v.subVectors(p.kit.center, tp.kit.center)));
     D.guts.pour(tp.node, hole, n, box, { count: 3, len: 1.15, wide: 0.022, secs: 2.4, quiet });
     tp.node.localToWorld(_t.copy(hole));
-    if (!quiet) D.playSound('tearstep', _t, 1.1, 0.7);
+    if (!quiet) D.playSound('rip', _t, 0.8, 0.8);
     if (!ape.dead && ape.fade == null) ape.fade = theirs ? 6 : 2.8;   // (the player who did it says when it dies)
     T.sleeping = false;
   }
