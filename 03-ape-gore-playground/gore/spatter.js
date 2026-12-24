@@ -21,6 +21,7 @@ const CLEAN = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat); 
 export { CLEAN };
 export const SPLAT = 0, RUN = 1, SPRAY = 2, SOAK = 3, BRUISE = 4;
 export const SPAN = 180;       // s, the green layer's whole range (toneMat reads how old the blood is from it)
+const MIPS = 8;                // frames between two makings of a picture's smaller copies
 const BRUISES = 40;             // how many come up at once
 
 // ---------- where a skin is: its triangles, by the 4 cm cube they lie in ----------
@@ -132,6 +133,23 @@ void main() {
   const less = veil.material.uniforms.uLess.value;
   veil.frustumCulled = false; dryer.add(veil); dryer.matrixWorldAutoUpdate = false;
 
+  // The blood a kind of monster always has on it (addHost dress): hundreds of marks, so they are painted once, into a
+  // picture of their own, while nobody looks. Every such monster then starts from a copy of that
+  const coats = new Map();                     // its marks -> { rt, todo, fresh, done }
+  const copy = new THREE.Mesh(veil.geometry, new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    vertexShader: 'in vec3 position; void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }', uniforms: { from: { value: null } }, fragmentShader: 'precision highp float; uniform sampler2D from; out vec4 col; void main() { col = texelFetch( from, ivec2( gl_FragCoord.xy ), 0 ); }' })), copier = new THREE.Scene();
+  copy.frustumCulled = false; copier.add(copy); copier.matrixWorldAutoUpdate = false;
+  function coatOf(H) {
+    let c = coats.get(H.dress);
+    if (!c) {
+      const rt = picture(H.size), p = H.parts[0].p;
+      rt.texture.generateMipmaps = false; rt.texture.minFilter = THREE.LinearFilter;
+      coats.set(H.dress, c = { rt, todo: H.dress.map((m) => ({ ...m, p, seed: Math.random() })), fresh: true, done: false });
+    }
+    return c;
+  }
+
   // ---------- one picture for each bloody ape ----------
   const pics = new Map(), spare = [];          // ape -> { rt, mat, todo }
   // (a monster's is bigger and has the red layer only: old blood, no bruises)
@@ -140,7 +158,8 @@ void main() {
   function warm() {
     const g = D.renderer, rt = g.getRenderTarget(), p = picture();
     geo.setDrawRange(0, 3);
-    g.setRenderTarget(p); g.render(scene, cam); g.render(dryer, cam); g.setRenderTarget(rt);
+    copy.material.uniforms.from.value = CLEAN;
+    g.setRenderTarget(p); g.render(scene, cam); g.render(dryer, cam); g.render(copier, cam); g.setRenderTarget(rt);
     spare.push(p);
   }
   function picOf(ape) {
@@ -149,7 +168,7 @@ void main() {
     const S = ape.host ? null : D.skins().apes.get(ape);
     if (!S && !ape.host) return null;
     const rt = ape.size ? picture(ape.size) : spare.pop() ?? picture();
-    e = { rt, mat: S ? S.mesh.material.userData.bloody(rt.texture) : null, todo: [], fresh: true, dry: 0, left: DRY, born: now - 1 };
+    e = { rt, mat: S ? S.mesh.material.userData.bloody(rt.texture) : null, todo: [], fresh: true, coat: ape.dress ? coatOf(ape) : null, mips: 0, dry: 0, left: DRY, born: now - 1 };
     e.at = (S ? [e.mat] : ape.mats).map((m) => m.userData.bloodNow).filter(Boolean);
     pics.set(ape, e);
     if (S) S.mesh.material = e.mat; else for (const m of ape.mats) m.userData.bloodMap.value = rt.texture;
@@ -184,30 +203,60 @@ void main() {
   const old = new THREE.Color();
   function draw() {
     let e = null, dry = false;
-    for (const x of pics.values()) if (stamp(x) > 0.97) { x.born += SPAN / 2; for (const u of x.at) u.value = stamp(x); if (!x.fresh) { begin(x); less.set(0, 0.5, 0, 0); D.renderer.render(dryer, cam); end(); } return; }
+    for (const x of pics.values()) if (stamp(x) > 0.97) { x.born += SPAN / 2; for (const u of x.at) u.value = stamp(x); if (!x.fresh) { begin(x); smaller(x, true); less.set(0, 0.5, 0, 0); D.renderer.render(dryer, cam); end(); } return; }
+    const g = D.renderer;
+    for (const x of pics.values()) if (x.coat?.done) {   // its own blood, all at once
+      begin(x); wipe(x); smaller(x, true);
+      copy.material.uniforms.from.value = x.coat.rt.texture; x.coat = null;
+      g.render(copier, cam); end();
+      return;
+    }
     for (const [ape, x] of pics) {
       if (x.todo.length && (!e || x.todo.length > e.todo.length)) e = x;
       if (ape.host && x.dry > DRY / 160 && !e) { e = x; dry = true; }
     }
-    if (!e) return;
+    if ((!e || tick % 2) && !D.low()) for (const c of coats.values()) if (!c.done) {
+      const n = strokes(c);
+      begin(c); wipe(c); ink(c, n); g.render(scene, cam); end();
+      c.done = !c.todo.length;
+      return;
+    }
+    if (!e) {   // nothing new: what was painted last is not in the smaller copies yet
+      for (const x of pics.values()) if (x.mips) { begin(x); geo.setDrawRange(0, 0); smaller(x, true); g.render(scene, cam); end(); return; }
+      return;
+    }
     if (e.todo.length) dry = false;
+    const n = strokes(e);
+    begin(e);
+    smaller(e, wipe(e));
+    ink(e, n);
+    if (dry) { e.dry = 0; less.set(1.02 / 255, 0, 1.02 / 255, 0); g.render(dryer, cam); } else { brush.uniforms.uNow.value = stamp(e); g.render(scene, cam); }
+    end();
+  }
+  // as many of the marks that wait as fit into one go
+  function strokes(e) {
     let n = 0;
     while (e.todo.length && n < TRIS - 400) {
       const m = stroke(e.todo[0], n);
       if (m >= TRIS && n > 0) break;   // (it doesn't fit any more: whole, next time)
       n = m; e.todo.shift();
     }
-    brush.uniforms.wide.value = (e.rt.width > SIZE ? 1 : 1.6) / e.rt.width;
-    const g = D.renderer;
-    begin(e);
-    if (e.fresh) { e.fresh = false; g.getClearColor(old); const a = g.getClearAlpha(); g.setClearColor(0x000000, 0); g.clear(true, false, false); g.setClearColor(old, a); }
-    if (n) {
-      geo.setDrawRange(0, n * 3);
-      for (const k in at) { at[k].clearUpdateRanges(); at[k].addUpdateRange(0, n * 3 * at[k].itemSize); at[k].needsUpdate = true; }
-    } else geo.setDrawRange(0, 0);
-    if (dry) { e.dry = 0; less.set(1.02 / 255, 0, 1.02 / 255, 0); g.render(dryer, cam); } else { brush.uniforms.uNow.value = stamp(e); g.render(scene, cam); }
-    end();
+    return n;
   }
+  function ink(e, n) {
+    brush.uniforms.wide.value = (e.rt.width > SIZE ? 1 : 1.6) / e.rt.width;
+    geo.setDrawRange(0, n * 3);
+    if (n) for (const k in at) { at[k].clearUpdateRanges(); at[k].addUpdateRange(0, n * 3 * at[k].itemSize); at[k].needsUpdate = true; }
+  }
+  function wipe(e) {
+    if (!e.fresh) return false;
+    const g = D.renderer, a = g.getClearAlpha();
+    e.fresh = false; g.getClearColor(old); g.setClearColor(0x000000, 0); g.clear(true, false, false); g.setClearColor(old, a);
+    return true;
+  }
+  // The smaller copies of a picture (for further off) cost far more than a few marks do, so they are made anew every few
+  // frames while blood runs, and once it stands still
+  function smaller(e, sure) { const t = e.rt.texture; t.generateMipmaps = sure || ++e.mips >= MIPS; if (t.generateMipmaps) e.mips = 0; }
   const was = { rt: null, xr: false, auto: true };
   function begin(e) { const g = D.renderer; was.rt = g.getRenderTarget(); was.xr = g.xr.enabled; was.auto = g.autoClear; g.xr.enabled = false; g.autoClear = false; g.setRenderTarget(e.rt); }
   function end() { const g = D.renderer; g.setRenderTarget(was.rt); g.xr.enabled = was.xr; g.autoClear = was.auto; }
@@ -429,13 +478,14 @@ void main() {
     H.ball = () => { const m = meshes[0]; sphere.center.setFromMatrixPosition(m.skeleton ? m.skeleton.bones[middle].matrixWorld : m.matrixWorld); return sphere; };
     H.boneOf = (geo, i) => owner.get(geo).best[i];
     hosts.set(key, H);
+    if (H.dress) coatOf(H);
     return H;
   }
   function removeHost(key) { const H = hosts.get(key); if (H) { drop(H); hosts.delete(key); } }
   function wash() { for (const H of hosts.values()) drop(H); }
   function step(dt) {
     tick++; now += dt;
-    for (const H of hosts.values()) if (H.dress && !D.low() && H.shown() && !pics.has(H)) { const e = picOf(H), p = H.parts[0].p; for (const m of H.dress) e.todo.push({ ...m, p, seed: Math.random() }); }
+    for (const H of hosts.values()) if (H.dress && !D.low() && H.shown() && !pics.has(H)) picOf(H);
     for (const e of pics.values()) for (const u of e.at) u.value = stamp(e);
     stepBruises(dt);
     for (const [ape, e] of pics) if (ape.host) { if (ape.dress) e.left = DRY; else e.dry += dt; if ((e.left -= dt) < 0 || !ape.shown()) drop(ape); }   // (dead or gone: a clean body comes back)
