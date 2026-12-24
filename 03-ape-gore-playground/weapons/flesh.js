@@ -401,6 +401,7 @@ export function createFlesh(D) {
         const s = S.get(tp) ?? { t: 0, need: 0, last: t, rest: 0, fx: 0, gash: 0, look: 0 };
         S.set(tp, s);
         s.last = t;
+        if (T.drive) T.bladeAt = D.react.now;   // (it can't walk off with that in it)
         if (s.rest > t) continue;
         load = 1;
         s.t += dt;
@@ -419,7 +420,7 @@ export function createFlesh(D) {
           const u = N.clone().cross(skin).normalize(), small = ROUND[tp.kind] < 0.1;
           if (u.lengthSq() > 0.5) wound(T, [note(2, tp, hole, skin, u, small ? 0.05 : 0.13, small ? 0.008 : 0.013)], go, 0.6);
           D.wounds.stabbed(T, tp, hole, skin, 0.7, go);
-          if (T.pinned && !T.ape.dead) T.spasm = Math.max(T.spasm ?? 0, 0.5);
+          if ((T.pinned || T.drive) && !T.ape.dead) T.spasm = Math.max(T.spasm ?? 0, 0.5);
         }
         const L = T.pinned ? null : T.rag?.linkByPiece.get(tp);
         if (L) { T.sleeping = false; L.v.multiplyScalar(Math.exp(-dt * 7)).add(_v.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(9 * dt)); D.NET.ownBody?.(T); }
@@ -453,7 +454,7 @@ export function createFlesh(D) {
     wound(T, [note(3, tp, hole, n, u.normalize(), 0.052, 0.006)], axis, k);
     D.wounds.stabbed(T, tp, hole, n, 0.5 + 0.5 * k, axis);
     D.feel.play(H.h, k > 0.5 ? 'stabbone' : 'stab', k);
-    const L = T.pinned ? null : T.rag?.linkByPiece.get(tp);
+    const L = T.pinned || T.drive ? null : T.rag?.linkByPiece.get(tp);
     if (L) { T.sleeping = false; L.v.addScaledVector(axis, Math.min(2, 0.4 * speed)); }
     F.in = { tp, hole, n, s: 0, out: false, last: null, pin: { L: null, r: new THREE.Vector3(), at: new THREE.Vector3(), vel: new THREE.Vector3(), fmax: CUT.pull } };
   }
@@ -525,8 +526,9 @@ export function createFlesh(D) {
     S.t ??= 0;
     const hole = S.tp.node.localToWorld(_at.copy(S.hole)), depth = _v.subVectors(b, hole).dot(_ax), side = _v.addScaledVector(_ax, -depth).length();
     // off its feet: the blade is through it and moves away sideways. Anything lying about comes along at once
-    if (T.pinned && depth > CUT.carry && side > CUT.lift && T.rag) { D.ragFromNodes(T); T.pinned = false; T.stand = null; T.sleeping = false; }
-    const mine = T.rag && !T.pinned && !T.netHeld && !(T.primary && T.primary.ragLink === T.rag.linkByPiece.get(S.tp)) && (!T.spit || T.spit === S.carry?.spit);
+    if (T.drive) T.bladeAt = D.react.now;   // (it can't walk off with that in it)
+    if ((T.pinned || T.drive) && depth > CUT.carry && side > CUT.lift && T.rag) { D.ragFromNodes(T); T.pinned = false; T.stand = null; T.drive = null; T.sleeping = false; }
+    const mine = T.rag && !T.pinned && !T.drive && !T.netHeld && !(T.primary && T.primary.ragLink === T.rag.linkByPiece.get(S.tp)) && (!T.spit || T.spit === S.carry?.spit);
     const going = S.t < CUT.entry && !S.carry;   // (the push that brought it in goes on: the body's own weight holds it against the point)
     S.t += S.carry ? 0 : dt;
     if (going && T.rag && !T.pinned) for (const K of T.rag.links) { const w = K.v.dot(_ax); if (w > 0) K.v.addScaledVector(_ax, -w * (1 - Math.exp(-dt * 90))); }
@@ -546,7 +548,7 @@ export function createFlesh(D) {
     _p.copy(b).addScaledVector(_ax, -S.s);
     if (S.last) S.pin.vel.subVectors(_p, S.last).divideScalar(Math.max(dt, 1e-3)); else S.pin.vel.set(0, 0, 0);
     S.last = (S.last ?? new THREE.Vector3()).copy(_p);
-    if (T.pinned || T.netHeld) return;
+    if (T.pinned || T.drive || T.netHeld) return;
     const L = T.rag?.linkByPiece.get(S.tp), pc = L?.parts.find((q) => q.piece === S.tp);
     if (!pc) { F.in = null; return; }
     S.pin.L = L; S.pin.r.copy(S.hole).add(pc.off); S.pin.at.copy(_p);
@@ -717,7 +719,7 @@ export function createFlesh(D) {
     F.cut.set(ape, t);
     if (t - was < CUT.again) return;
     const k = clamp((speed - sp.speed[0]) / (sp.speed[1] - sp.speed[0]), 0, 1), at = tp.node.localToWorld(hole.clone());
-    D.blow({ T, tp, hole }, H.h, d, k, C.power);
+    D.blow({ T, tp, hole, n }, H.h, d, k, C.power);
     wet(at, 0.15 + (C.smash && k > C.smash ? 0.85 : 0.55) * k);
     if (C.nails) {
       const list = [], way = d.clone().applyQuaternion(tp.node.getWorldQuaternion(_rq).invert());
@@ -751,6 +753,7 @@ export function createFlesh(D) {
     for (const b of D.bodies) {
       if (b.ape !== ape || !b.rag || b.pinned || b.netHeld) continue;
       let any = false;
+      if (b.drive) { const L = b.drive.L; if (L.x.distanceTo(p) < r && v(L).length() > 2.2) { D.react.stop(b); L.kin = false; } }   // (off its hands: it gets going again where it lands)
       for (const L of b.rag.links) if (!L.kin && L.x.distanceTo(p) < r) { L.v.add(v(L)).clampLength(0, 11); any = true; }
       if (any) { b.sleeping = false; if (!b.primary) D.NET.ownBody?.(b); }
     }
@@ -872,7 +875,7 @@ export function createFlesh(D) {
   const mine = (by) => by === (D.NET.roster?.()?.me ?? 0);
   function suffer(b, t, by, dt, dead) {
     if (b.ape.dead) return;
-    if (b.pinned && Math.random() < dt * 3.5) { _v.set(rnd(-1, 1), 0, rnd(-1, 1)).normalize(); D.wounds.startRock(b, _v, rnd(0, 0.5)); }
+    if ((b.pinned || b.drive) && Math.random() < dt * 3.5) { _v.set(rnd(-1, 1), 0, rnd(-1, 1)).normalize(); D.wounds.startRock(b, _v, rnd(0, 0.5)); }
     b.spasm = Math.max(b.spasm ?? 0, 0.5);
     if (t < dead || (!mine(by) && t < dead + 1.5)) return;
     D.wounds.kill(b);

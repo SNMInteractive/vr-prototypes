@@ -21,7 +21,7 @@ export const LIMITS = {
 
 // D: bodies, eye(out) -> where you look from, slow() -> has the frame rate dropped?
 // Once a frame: b.thrift = true for the torn bodies beyond the limit. The nearest ones to you come first, and what is
-// in a hand, on a blade or stuck in something is always worked out in full.
+// in a hand, on a blade or stuck in something is always worked out in full, and so is a dummy that moves by itself.
 export function createLoose(D) {
   const eye = new THREE.Vector3(), list = [];
   const state = { full: 0, thrift: 0 };
@@ -33,7 +33,7 @@ export function createLoose(D) {
       if (!b.rag) continue;
       b.thrift = false;
       if (b.sleeping || b.netHeld || (b.pinned && !b.stand)) continue;
-      if (b.primary || b.secondary || b.lodge || b.spit || b.stabPins || b.pinned) { room -= b.rag.links.length; state.full++; continue; }
+      if (b.primary || b.secondary || b.lodge || b.spit || b.stabPins || b.pinned || b.drive) { room -= b.rag.links.length; state.full++; continue; }
       list.push(b);
     }
     if (!list.length) return;

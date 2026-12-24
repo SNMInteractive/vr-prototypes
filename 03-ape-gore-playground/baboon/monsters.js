@@ -7,7 +7,7 @@ import * as THREE from 'three';
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 export const MONSTERS = [
-  { nr: 0, id: 'bonegrin', name: 'BONEGRIN', price: 0, url: 'assets/baboon.glb', line: 'BIG, LOUD, SEES FAR', color: 0xd02020, voice: 1, ai: {}, body: {} },
+  { nr: 0, id: 'bonegrin', name: 'BONEGRIN', price: 0, url: 'assets/baboon.glb', line: 'BIG, LOUD, SEES FAR', color: 0xd02020, voice: 1, ai: {}, body: { smooth: true, fine: { tiles: 26, deep: 0.5 } } },   // (skin.js: a finer mesh, creases in the skin)
   {
     nr: 1, id: 'gravetail', name: 'GRAVETAIL', price: 250, url: 'assets/gravetail.glb', line: 'HEARS ALL. TAIL KILLS', color: 0x4a9a8a, voice: 0.8,
     // one eye hangs on its chest: it sees less, and hears you much further off
