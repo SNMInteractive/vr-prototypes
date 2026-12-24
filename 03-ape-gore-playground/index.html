@@ -75,6 +75,7 @@ import { createTearing } from './gore/tear.js';
 import { createOrgans } from './gore/organs.js';
 import { createGuts } from './gore/guts.js';
 import { createWounds } from './gore/wounds.js';
+import { createReact } from './gore/react.js';
 import { createDuel } from './gore/duel.js';
 import { createPunch } from './gore/punch.js';
 import { createGoreSounds, LAYERS } from './gore/sounds.js';
@@ -2000,7 +2001,7 @@ function attachHand(b, h) {
     _m.compose(L.x, L.q, _s.set(1, 1, 1));
     h.offset.copy(h.grip.matrixWorld).invert().multiply(_m);
   } else h.offset.copy(h.grip.matrixWorld).invert().multiply(b.obj.matrixWorld);
-  b.pinned = false;
+  b.pinned = false; b.drive = null;
   b.sleeping = false;
 }
 
@@ -3384,14 +3385,18 @@ function stepRagdoll(b, dt) {
   const lodge = !b.primary && b.lodge ? R.linkByPiece.get(b.lodge.p) : null;
   if (b.lodge && !b.primary && !lodge) b.lodge = null;
   const stand = b.pinned ? b.stand : null;   // rocking on its spot from a stab (gore/wounds.js)
+  const drive = b.primary || lodge || b.pinned ? null : b.drive;   // a living dummy that moves by itself (gore/react.js)
   const spit = b.spit && !stand && R.links.includes(b.spit.L) && b.spit.L !== b.primary?.ragLink ? b.spit : null;   // on a blade (weapons/flesh.js)
-  const held = spit ? spit.L : b.primary ? b.heldLink : lodge ?? stand?.L;
+  const held = spit ? spit.L : b.primary ? b.heldLink : lodge ?? stand?.L ?? drive?.L;
+  if (drive?.still) return;
   if (b.sleeping && !held && !b.stabPins) return;
+  const pins = drive && !spit && drive.pins.length ? (b.stabPins ? b.stabPins.concat(drive.pins) : drive.pins) : b.stabPins;
   const lift = (spit || b.primary) && !lodge && !stand ? ragLift(b, dt) : (b.lift = null);
   for (const L of R.links) L.kin = L === held;
   if (held) {
     if (stand) _m.copy(wounds.rock(b, dt));
     else if (spit) _m.compose(spit.x, spit.q, _rs.set(1, 1, 1));
+    else if (drive) _m.copy(reacting.matrix(drive));
     else if (lodge) _m.multiplyMatrices(b.lodge.tp.node.matrixWorld, b.lodge.rel);
     else _m.multiplyMatrices(b.primary.grip.matrixWorld, b.primary.offset);
     _m.decompose(_kx, _kq, _rs);
@@ -3403,7 +3408,7 @@ function stepRagdoll(b, dt) {
   }
   const sec = spit && b.primary ? b.primary : b.secondary, soft = sec && sec.ragLink && sec.ragLink !== held && R.links.includes(sec.ragLink) ? sec : null;
   if (b.spasm > 0) wounds.shudder(b, dt);
-  const N = b.thrift ? RAG.thrift : RAG.sub, h = dt / N, g = P.gravity;
+  const N = drive && held === drive.L ? 5 : b.thrift ? RAG.thrift : RAG.sub, h = dt / N, g = P.gravity;   // (a dummy that moves by itself has only light limbs to solve)
   let impact = 0, touched = false;
   for (let s = 0; s < N; s++) {
     for (const L of R.links) {
@@ -3423,7 +3428,7 @@ function stepRagdoll(b, dt) {
       _rs.copy(L.x).add(_ra).sub(soft.pos);
       ragPositional(null, null, L, _ra, _rs, 1 / RAG.holdK, h);
     }
-    if (b.stabPins) for (const pin of b.stabPins) {   // a bone stuck in this body pulls its hole along, up to pin.fmax newtons
+    if (pins) for (const pin of pins) {   // a bone stuck in this body pulls its hole along, up to pin.fmax newtons (and a living one its own hands)
       const L = pin.L;
       if (L.kin) continue;
       _ra.copy(pin.r).applyQuaternion(L.q);
@@ -3431,12 +3436,12 @@ function stepRagdoll(b, dt) {
       ragPull(L, _ra, _rs, 1 / RAG.holdK, h, pin.fmax * h * h);
     }
     for (const C of R.cols) {   // arms against torso and head
-      const T = C.T, L = C.L, most = RAG.maxShove * h;
+      const T = C.T, L = C.L, most = RAG.maxShove * h, tight = drive?.hugs && drive.hugs === L.parts[0].piece.side ? 0.76 : 1;   // (an arm pressed to a wound lies closer than the round shape of the body)
       C.over = Math.max(0, (C.over ?? 0) - most);
       for (const sp of C.samples) {
         _rb.copy(sp).applyQuaternion(L.q);
         const pl = _re.copy(L.x).add(_rb).sub(T.x).applyQuaternion(_rtq.copy(T.q).conjugate()).sub(C.c);
-        const k = _rf.copy(pl).divide(C.r).length();
+        const k = _rf.copy(pl).divide(C.r).length() / tight;
         if (k >= 1 || k < 0.15) continue;
         _rt.copy(pl).divideScalar(k).add(C.c).applyQuaternion(T.q);   // nearest-ish surface point, from T's centre
         _rs.copy(L.x).add(_rb).sub(T.x).sub(_rt);
@@ -3521,7 +3526,7 @@ function stepRagdoll(b, dt) {
         if (w > 1e-12) { _rp.copy(_rd).multiplyScalar(dv / w); L.v.addScaledVector(_rp, L.invM); _rn.crossVectors(_ra, _rp); L.w.add(ragInvI(L, _rn, _ri)); }
       }
     }
-    if (b.stabPins) for (const pin of b.stabPins) {   // damp the stuck bone's pull (like the second hand's spring)
+    if (pins) for (const pin of pins) {   // damp the stuck bone's pull (like the second hand's spring)
       const L = pin.L;
       if (L.kin) continue;
       _ra.copy(pin.r).applyQuaternion(L.q);
@@ -4045,6 +4050,7 @@ function ripApe(b, hA, hB, pA, pB, opts = {}) {
     if (!A || !B || A === B || !wa || !wb) continue;
     tearStrands(j, A, B, wa, once);
   }
+  if (!opts.remote) for (const j of torn) if (!b.ape.dead) { const p = [j.a, j.b].find((q) => bodyOf(q)?.pieces.some((x) => x.kind === 'torso')), w = p?.wounds.at(-1); if (w) reacting.lost(bodyOf(p), p, w.pts[0], w.n); }   // (it feels that: gore/react.js)
   wounds.ripped(b.ape, torn, !!opts.quiet);   // it is dead now, and the guts come out of a body torn in half (gore/wounds.js)
   if (cut) afterCut(b, parts, held, opts);
   return true;
@@ -4288,7 +4294,7 @@ function stepStabs(dt) {
     _stabP.copy(_stabT).addScaledVector(_stabA, -S.s);   // where the hole should be: on the bone, S.s back from its tip
     if (S.lastPin) S.pin.vel.subVectors(_stabP, S.lastPin).divideScalar(dt); else S.pin.vel.set(0, 0, 0);
     S.lastPin = (S.lastPin ?? new THREE.Vector3()).copy(_stabP);
-    if (T.pinned) continue;   // a standing dummy doesn't move: the bone stays in until it comes out or tears out
+    if (T.pinned || T.drive) { T.bladeAt = reacting.now; continue; }   // a standing dummy doesn't move: the bone stays in until it comes out or tears out
     const L = T.rag.linkByPiece.get(S.tp), pc = L?.parts.find((q) => q.piece === S.tp);
     if (!L || !pc) { stabs.splice(i, 1); continue; }
     S.pin.L = L;
@@ -4307,7 +4313,7 @@ function stepStabs(dt) {
     }
     W.bladesOff = false;
     const sure = W.primary || stabs.time - (W.thrownAt ?? -9) < 3;   // in a hand or thrown: it looks every frame; the others take turns (a look is slow)
-    const free = !W.primary && !W.netHeld && !W.pinned && !W.sleeping && !W.lodge;
+    const free = !W.primary && !W.netHeld && !W.pinned && !W.drive && !W.sleeping && !W.lodge;
     const can = (W.primary || free) && !stabs.some((S) => S.W === W) && !W.lodge && stabs.time >= (W.stabCool ?? 0);
     for (const p of W.pieces) {
       if (!p.blades) continue;
@@ -4335,6 +4341,7 @@ function netGore(d, from, quiet = false) {
   if (d.k === 't') { const p = findPiece(d.d, d.p), b = p && bodyOfPiece(p); if (b && !(b.primary && b.secondary)) tearing.fromNet(b, d.y); }
   else if (d.k === 'o' || d.k === 'b') organs.fromNet(d, quiet);
   else if (d.k === 'k' || d.k === 'g') wounds.fromNet(d, quiet);
+  else if (d.k === 'r') reacting.fromNet(d);   // a dummy was hurt (gore/react.js)
   else if (d.k === 'f') punching.fromNet(d);   // a punch at a dummy (gore/punch.js)
   else duel.fromNet(d, from);
 }
@@ -4382,7 +4389,8 @@ const hold = createHold({ scene, bodies, emitBlood, playSound, goreDetail, close
 const organs = createOrgans({ hold, scene, bodies, tunnels, batches, indexTip, canRip: () => HOOKS.canRip(), flesh: () => flesh, startRock: (...a) => wounds.startRock(...a), makeBody, removeBody, attachHand, addStrand, spreadPoints, emitBlood, playSound, feel, pulse, bodyOfPiece, findPiece, organWet, now: goreNow, send: sendGore,
   closed: organsClosed });
 organs.prepare((APE_KIT?.pieces.find((p) => p.name === 'torso_L').organs ?? []).filter((o) => o.organ === 'heart').map((o) => o.geo));
-const wounds = createWounds({ bodies, kit: () => APE_KIT, NET, emitBlood, playSound, feel, pulse, spawnGib, addDecal, stabWound, ragFromNodes, bodyOfPiece, findPiece, bladeWorld, guts, now: goreNow, send: sendGore, mm, BLEED_TIME, gravity: () => P.gravity });
+const reacting = createReact({ bodies, colliders: () => colliders, camera, blood, NET, tearing, playSound, ragFromNodes, findPiece, bodyOfPiece, send: sendGore, BLEED_TIME, on: () => currentMap === 'playground' });   // living dummies clutch their wounds, limp and crawl away (gore/react.js)
+const wounds = createWounds({ react: reacting, bodies, kit: () => APE_KIT, NET, emitBlood, playSound, feel, pulse, spawnGib, addDecal, stabWound, ragFromNodes, bodyOfPiece, findPiece, bladeWorld, guts, now: goreNow, send: sendGore, mm, BLEED_TIME, gravity: () => P.gravity });
 
 const holes = createHoles({ mat: HOLE_MAT, spatter, skins, emitBlood, flesh: () => flesh });   // bullet holes, also in living players (gore/holes.js)
 
@@ -4400,11 +4408,11 @@ const marks = createMarks(scene, world);   // what shots and blades leave on wal
 
 // cutting a body anywhere (gore/cut.js)
 const dying = createDying({ bodies, batches, spatter, emitBlood, playSound, eyeMat: EYE_MAT, kit: () => APE_KIT });   // eyes and mouths (gore/dying.js)
-const cutting = createCutting({ scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, buildRag, ragFromNodes, unstretch, spreadPoints, addStrand, emitBlood, gush, spawnGib, playSound, cutSeam, bodyOfPiece, findPiece,
+const cutting = createCutting({ react: reacting, scene, batches, tearing, organs, wounds, guts, NET, apeCap, stainNear, trimPastCut, splitApe, afterCut, buildRag, ragFromNodes, unstretch, spreadPoints, addStrand, emitBlood, gush, spawnGib, playSound, cutSeam, bodyOfPiece, findPiece,
   flesh: M.flesh, EYE_MAT, BLEED_TIME, crater: tunnels.crater });
 
 // what weapons do to bodies (weapons/): on every map that has weapons
-const flesh = createFlesh({ spatter, bodies, NET, wounds, cutting, tunnels, ragFromNodes, ripApe, bodyOfPiece, findPiece, emitBlood, playSound, feel, pulse, spawnGib, BLOOD_STAIN, BLEED_TIME, woundMat: M.wound, blow: (...a) => punching.blow(...a), send: sendGore, tell: (msg) => NET.onStab?.(msg) });
+const flesh = createFlesh({ spatter, bodies, NET, wounds, react: reacting, cutting, tunnels, ragFromNodes, ripApe, bodyOfPiece, findPiece, emitBlood, playSound, feel, pulse, spawnGib, BLOOD_STAIN, BLEED_TIME, woundMat: M.wound, blow: (...a) => punching.blow(...a), send: sendGore, tell: (msg) => NET.onStab?.(msg) });
 
 // Once at load, out of sight: a body torn slowly and then all the way, so the first real one doesn't make the game
 // stop for a moment (shapes cut up and kept, code compiled).
@@ -4450,8 +4458,9 @@ function resetDummies() {
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
   armoryReset?.();
+  reacting.clear();
   if (TEST_SCENE) spawnTestScene();
-  else DUMMY_SPOTS.forEach(([x, y, z], i) => (APE_KIT ? spawnApe : spawnDummy)(x, y, z, i));
+  else DUMMY_SPOTS.forEach(([x, y, z], i) => { const b = (APE_KIT ? spawnApe : spawnDummy)(x, y, z, i); if (b?.ape) b.ape.lives = true; });   // (lives: it reacts to what is done to it, gore/react.js)
 }
 resetDummies();
 
@@ -4478,7 +4487,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB?.kind === 'torso' && pA.kind === 'torso' && tearing.auto(b, 0.34)) return;   // (it tears by itself)
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt, real) => stepLocomotion(dt, real), stepSnapTurn: () => stepSnapTurn(), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return blood.live; } };
+window.__proto = { reacting, feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt, real) => stepLocomotion(dt, real), stepSnapTurn: () => stepSnapTurn(), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return blood.live; } };
 window.__proto.marks = marks;
 Object.assign(window.__proto, { boxes, LIMITS, prints, hold });
 
@@ -6078,14 +6087,14 @@ const G = {
   netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
   prewarm: (o) => prewarmShaders(o), makeMirror, makeMapButton, indexTip, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
   punchFx: (...a) => punching.fx(...a),
-  respawn, netGore, wounds, holdHalves, flesh, spareLight, weaponPose: () => (currentMap === 'arena' ? arenaGame?.pose() : currentMap === 'roulette' ? rouletteGame?.pose() : currentMap === 'playground' ? armory?.pose() : 0) ?? 0, get duel() { return duel; },
+  respawn, netGore, wounds, reacting, holdHalves, flesh, spareLight, weaponPose: () => (currentMap === 'arena' ? arenaGame?.pose() : currentMap === 'roulette' ? rouletteGame?.pose() : currentMap === 'playground' ? armory?.pose() : 0) ?? 0, get duel() { return duel; },
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   setArea, useMonsterMap: (m) => { if (currentMap === 'baboon') { monsterMap(m); applyEnv(); } }, wallet: createWallet(),
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } }, COSMETICS, dressApe,
 };
 const duel = createDuel(G, { STAB, bladeWorld, bloody: wounds.bloody, skinAt, stabWound, wounds, send: sendGore });   // stabbing other players (gore/duel.js)
-const punching = createPunch({ hands, camera, flesh, wounds, dying, spatter, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, send: sendGore, place: () => mapGame()?.punch ?? null, jumps: () => HOOKS.jumps,
+const punching = createPunch({ react: reacting, hands, camera, flesh, wounds, dying, spatter, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, send: sendGore, place: () => mapGame()?.punch ?? null, jumps: () => HOOKS.jumps,
   busy: (h) => !!(h.held || h.eye || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)
 let baboonGame = null, baboonLoading = null, armory = null, armoryLoading = null, arenaGame = null, arenaLoading = null, rouletteGame = null, rouletteLoading = null, mapBusy = false;
 function loadBaboon() {
@@ -6280,6 +6289,7 @@ window.__proto.loose = loose;
 const lodged = [];   // parts stuck in another body (stepStabs: lodge) move after everything else has, so they don't lag
 const STEPS = [
   function you(dt) { if (renderer.xr.isPresenting) stepYou(dt); else stepPreview(dt); },
+  function reactStep(dt) { reacting.step(dt); },
   function limitsStep(dt) { boxes.step(dt); loose.step(); },
   function bodiesStep(dt) {
     lodged.length = 0;
