@@ -141,7 +141,7 @@ export function createWounds(D) {
     w.spurt = 0.6;
     const box = new THREE.Box3();
     for (const p of T.pieces) if (p.kind === 'torso') box.union(p.kit.box.clone().translate(_v.subVectors(p.kit.center, tp.kit.center)));
-    D.guts.pour(tp.node, hole, n, box, { count: 3, len: 1.15, wide: 0.022, secs: 2.4, quiet });
+    D.guts.pour(tp.node, hole, n, box, { count: 3, len: 1.15, wide: 0.022, secs: 7, push: 0.6, quiet });
     tp.node.localToWorld(_t.copy(hole));
     if (!quiet) D.playSound('rip', _t, 0.8, 0.8);
     if (!ape.dead && ape.fade == null) ape.fade = theirs ? 6 : 2.8;   // (the player who did it says when it dies)
@@ -159,7 +159,7 @@ export function createWounds(D) {
       for (const m of inside) m.removeFromParent();
       if (p.midFace) p.midFace.organs = p.midFace.organs.filter((m) => !inside.includes(m));
       p.node.updateWorldMatrix(true, false);
-      D.guts.pour(p.node, _v.set(0, mid.y, mid.z).sub(p.kit.center).clone(), cap.n, p.kit.box, { count: 2, len: 1.35, wide: 0.034, secs: 1.9, push: 0.8, quiet });
+      D.guts.pour(p.node, _v.set(0, mid.y, mid.z).sub(p.kit.center).clone(), cap.n, p.kit.box, { count: 2, len: 1.35, wide: 0.034, secs: 6, push: 0.5, quiet });
     }
   }
 

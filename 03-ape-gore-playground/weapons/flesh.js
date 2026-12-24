@@ -338,7 +338,7 @@ export function createFlesh(D) {
           toLocal(tp, _A, _ax);
           const h = through(tp.kit, _o, _d, len);
           if (!h) continue;
-          const cooling = t - (F.cut.get(tp) ?? -9) < CUT.again;
+          const cooling = t - (F.cut.get(tp) ?? -9) < (sp.again ?? CUT.again);
           F.cut.set(tp, t);
           if (cooling) continue;
           const t0 = h.in === Infinity ? 0 : h.in, t1 = h.out > t0 ? h.out : len;
@@ -485,7 +485,7 @@ export function createFlesh(D) {
     let to = s + slip * dt + (C.push ?? 0);
     C.push = 0;
     to = Math.min(to, len);
-    S.s = to;
+    S.s = to; S.len = len;
     C.x.addScaledVector(_la, s - to);
     // onto the blade's line, if it was taken a little beside it
     _h.copy(r).applyQuaternion(C.q).add(C.x);
@@ -504,7 +504,7 @@ export function createFlesh(D) {
     // where that puts it
     C.spit.x.copy(C.x).applyQuaternion(_bq).add(b); C.spit.q.copy(_bq).multiply(C.q);
     C.spit.pushed = (v) => { C.push = clamp(v.dot(_h.subVectors(b, H.fleshA)) / Math.max(1e-3, b.distanceTo(H.fleshA)), -0.2, 0.2) * -1; };
-    T.spit = C.spit;
+    T.spit = C.spit; C.T = T;
     T.sleeping = false;
     D.NET.ownBody?.(T);
     // wet noises and blood on the way
@@ -554,6 +554,19 @@ export function createFlesh(D) {
     (T.stabPins ??= []).push(S.pin);
     T.sleeping = false;
     D.NET.ownBody?.(T);
+  }
+  // the part of a body that sits on this blade as far as it goes, as points in the weapon's own frame (arms.js keepOut):
+  // it can't go deeper on, so it stops the blade where it lands. Not that far on yet, the blade goes through it instead
+  // how far the body on it has to be held up to stay out of the ground (index.html stepRagdoll)
+  const liftOf = (H) => H.flesh?.in?.carry?.T?.lift ?? null;
+  const onIt = [];
+  function onBlade(H) {
+    const S = H.flesh?.in, C = S?.carry;
+    if (!C || S.s < (S.len ?? Infinity) - 0.02) return null;
+    onIt.length = 0;
+    const sp = SPEC[H.kind], k = H.mesh.getWorldScale(_q).x || 1, tip = sp.line ? [...sp.line[1]] : [sp.tip ?? sp.edge ?? 0.01, sp.blade[1]];
+    for (const s of C.L.samples) { _p.copy(s).applyQuaternion(C.q).add(C.x).divideScalar(k); onIt.push(_p.x + tip[0], _p.y + tip[1], _p.z); }
+    return onIt;
   }
   function pullOut(H, F, T, torn) {
     const S = F.in;
@@ -873,5 +886,5 @@ export function createFlesh(D) {
     if (jobs.length) jobs.shift()();                       // (an explosion's work, spread over a few frames)
     burning = Math.max(0, burning - dt);
   }
-  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, gash, remakes, bleeds, near, shot, blade, saw, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
+  return { bodies, joined, ray, club, impale, slice, explode, part: (d, p) => D.findPiece(d, p), exitOf, through, addShape, hole, gash, remakes, bleeds, near, shot, blade, saw, onBlade, liftOf, letGo, leave, lodged, retake, sever, whereCut, finish, ignite, char, suffer, fromNet, step, fresh, get lit() { return burning > 0; }, CUT, GUN };
 }

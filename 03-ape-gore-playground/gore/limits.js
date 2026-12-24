@@ -13,6 +13,7 @@ export const LIMITS = {
   stains: 600,      // blood on floors and walls
   marks: 110,       // bullet holes and blade marks on the map (look/marks.js)
   gibs: 40,         // bits of meat
+  webs: 72,         // thin skins between the organs of open bodies (gore/hold.js)
   loose: 26,        // moving parts of torn bodies worked out in full (a whole body is 8 or so)
   looseSlow: 14,    // the same when the frame rate has dropped (look/surface.js: the cheaper mode)
   rest: 0.05,       // s between looks for whether the bone of a part that nobody threw goes into a body (a thrown one looks every frame)

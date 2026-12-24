@@ -22,6 +22,9 @@ export const CUT = { solid: 7, lung: 8, brain: 9, tube: 10, bone: 11, gristle: 1
 // what is inside an organ, by the name of its material in ape-organs.glb
 export const insideOf = (tissue = '') => (/heart/i.test(tissue) ? MEAT.across : /brain/i.test(tissue) ? CUT.brain : /lung/i.test(tissue) ? CUT.lung : /bone/i.test(tissue) ? CUT.bone
   : /cartilage/i.test(tissue) ? CUT.gristle : /gut|intestine|colon|stomach|bladder|gall|trachea/i.test(tissue) ? CUT.tube : CUT.solid);
+// how much each organ shines, added to MEAT.organ (-0.4 .. 0.4): the liver like wet glass, the lungs dull and spongy
+const GLOSS = [[/liver|spleen|gall/i, 0.34], [/kidney|bladder/i, 0.22], [/lung/i, -0.32], [/stomach|pancreas/i, 0.02], [/intestine|colon|gut/i, 0.12], [/brain|cerebell/i, -0.12]];
+export const organTile = (tissue = '') => MEAT.organ + (GLOSS.find(([k]) => k.test(tissue))?.[1] ?? 0);
 export const EDGE = 14;          // mm, see gk.y
 const TILE = 1 / 0.16;           // the drawings are 16 cm wide; shapes give their uv in metres
 const SIZE = 768, LAYERS = 6;
@@ -116,6 +119,7 @@ const COLOUR = `
     gCol = textureGrad( organMap, vGuv, gDx, gDy ).rgb * mix( 0.86 + 0.28 * gC.a, 1.0, gFar );
     gHeight = 0.5 + 0.2 * gC.a;
   }
+  float gGloss = gOrgan ? gT - 6.0 : 0.0;   // (each organ its own shine: GLOSS)
   gFilm = gT < 2.5 ? 1.0 : gT < 3.5 ? 0.4 : gT < 4.5 ? 0.75 : gOrgan ? gOn.z : 1.0;
   gSss = gT < 1.5 ? vec3( 1.0, 0.24, 0.2 ) : gT < 2.5 ? vec3( 0.9, 0.55, 0.3 ) : gT < 4.5 ? vec3( 0.6, 0.42, 0.32 ) : vec3( 1.0, 0.4, 0.34 );
   float gFlat = 0.0;
@@ -179,13 +183,17 @@ const COLOUR = `
     if ( gT > 1.5 ) {
       vec2 gFu = vec2( 0.93, 1.21 );
       float gFn = textureGrad( goreMap, vec3( vGuv * gFu + 0.37, 0.0 ), gDx * gFu, gDy * gFu ).a, gThin = smoothstep( 0.36, 0.56, gWn * 0.5 + gFn * 0.5 + 0.16 * ( 0.5 - gHeight ) );
-      gCol = mix( gCol, gCol * vec3( 0.74, 0.25, 0.22 ) + vec3( 0.022, 0.0, 0.0005 ), 0.3 + 0.6 * gThin );
+      gCol = mix( gCol, gCol * vec3( 0.74, 0.25, 0.22 ) + vec3( 0.022, 0.0, 0.0005 ), gOrgan ? 0.14 + 0.5 * gThin : 0.3 + 0.6 * gThin );
       gBlood = max( gBlood, 0.72 * smoothstep( 0.5, 0.6, gFn * 0.62 + gWn * 0.38 + 0.1 * ( 0.5 - gHeight ) ) );
     }
     gBlood = max( gBlood, gWash * ( gT < 2.5 ? 0.92 : gOrgan ? 0.55 : gT < 4.5 ? 0.6 : 0.7 ) );
   }
+  // blood runs down and stands in what faces up, the deeper in the body the more of it
+  float gUp = dot( normalize( vNormal ) * ( gl_FrontFacing ? 1.0 : - 1.0 ), ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
+  if ( goreLow < 0.5 ) gBlood = max( gBlood, smoothstep( 0.25, 0.85, gUp ) * smoothstep( 0.34, 0.6, 0.75 * vGk.y + 0.5 * ( 1.0 - vGk.z ) + 0.55 * ( 0.62 - gHeight ) + ( gOrgan ? 0.16 : 0.1 ) ) * ( gT > 6.5 ? 0.4 : 0.95 ) );
   gCol = mix( gCol, gCol * vec3( 0.36, 0.05, 0.05 ) + vec3( 0.03, 0.0003, 0.0008 ), gBlood * ( 0.8 + 0.2 * gHeight ) );
-  gFilm = mix( gFilm, 1.15, gBlood );
+  gFilm = mix( gFilm * ( 1.0 + 2.2 * gGloss ), 1.15, gBlood );
+  if ( gT > 6.5 ) { gFilm *= 0.4; gFlat = max( gFlat, 0.7 ); }   // (what a blade laid open is smooth: no glitter in the light)
   gFlat = max( gFlat, gBlood * 0.75 );
   float gOpen = 1.0 - clamp( vGk.y, 0.0, 1.0 );
   gCol *= mix( vec3( 0.13, 0.055, 0.06 ), vec3( 1.0 ), gOpen * gOpen );
@@ -239,7 +247,7 @@ export function meatShader(mat) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>' + FRAG)
       .replace('#include <map_fragment>', COLOUR)
-      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix( mix( 0.62, 0.36, gHeight ), 0.16, gBlood * 0.8 ) + gFar * 0.1;`)
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix( mix( 0.62, 0.36, gHeight ), 0.16, gBlood * 0.8 ) + gFar * 0.1 - gGloss * 0.45 * ( 1.0 - gBlood );`)
       .replace('#include <normal_fragment_maps>', NORMAL)
       .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
         'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', DIRECT))

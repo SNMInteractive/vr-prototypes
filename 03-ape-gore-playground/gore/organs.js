@@ -3,7 +3,7 @@
 // heart beat you can keep the heart living and make it pump more blood").
 //
 // The organs a split body shows (index.html openFace) can be grabbed one by one: vessels hold them for a
-// moment, then snap, and the organ is a thing of its own in your hand: wet, soft (the trigger squeezes blood out
+// moment, then snap (gore/hold.js), and the organ is a thing of its own in your hand: wet, soft (the trigger squeezes blood out
 // of it), it can be thrown and it slaps on the floor. The heart stays whole, in the left half, and goes on
 // beating for a while. In your hand you feel each beat: squeeze with it and it stays alive, beats harder and pumps
 // more blood with every beat you hit in a row; miss, or stop, and it slows down and dies. Four even squeezes
@@ -100,6 +100,7 @@ export function createOrgans(D) {
     const E = h.eye;
     h.eye = null;
     if (!E) return false;
+    if (E.organ) { D.hold.drop(E.p, E.organ); tugs.splice(tugs.indexOf(E), 1); return true; }
     E.h = null;
     return true;
   }
@@ -230,6 +231,7 @@ export function createOrgans(D) {
     const box = new THREE.Box3(), at = meshes[0], nest = at.parent;
     for (const m of meshes) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox); }
     const mid = box.getCenter(new THREE.Vector3());
+    if (!isEye) D.hold.free(p, name);
     at.updateWorldMatrix(true, false);
     const root = new THREE.Group(), soft = new THREE.Group();
     at.matrixWorld.decompose(root.position, root.quaternion, _v2);
@@ -276,10 +278,37 @@ export function createOrgans(D) {
     }
     return b;
   }
+  // ---------- pulling one out (gore/hold.js: what holds it) ----------
+  // It comes along a little, the skins round it stretch and snap one by one, and then you have it.
+  const tugs = [];       // { p, organ, h, from: where the hand took hold (the part's frame), cap, snd }
+  function tugAt(o, h) {
+    o.p.node.updateWorldMatrix(true, false);
+    tugs.push((h.eye = { p: o.p, organ: o.name, h, cap: o.cap, from: o.p.node.worldToLocal(h.pos.clone()), snd: 0 }));
+    D.hold.tug(o.p, o.name, _v.set(0, 0, 0));
+    D.pulse(h, 0.4, 40);
+    D.playSound('squish', h.pos, 0.6, 0.9);
+    return true;
+  }
+  function stepTugs() {
+    for (let i = tugs.length - 1; i >= 0; i--) {
+      const E = tugs[i], { p, h, organ } = E;
+      if (!D.bodyOfPiece(p) || !exposed(p).has(organ)) { if (h.eye === E) h.eye = null; D.hold.drop(p, organ); tugs.splice(i, 1); continue; }
+      _v.subVectors(h.pos, p.node.localToWorld(_v2.copy(E.from)));
+      const len = _v.length(), give = D.hold.giveOf(organ), k = len / give;
+      if (k < 1) {
+        const f = D.hold.HOLD.follow, snaps = D.hold.tug(p, organ, _v.multiplyScalar(f + (0.9 - f) * k * k));
+        if (snaps) D.pulse(h, 0.7, 35); else D.pulse(h, Math.min(1, 0.08 + k * 0.4), 16);
+        if (len > E.snd + 0.022) { E.snd = len; D.playSound('squish', h.pos, 0.25 + k * 0.4, 0.75 + 0.3 * k); if (k > 0.4) D.emitBlood(h.pos, _v2.set(0, -1, 0), 3, 0.3, 0.5); }
+        continue;
+      }
+      h.eye = null; tugs.splice(i, 1);
+      pluck(p, organ, h, false, E.cap);
+    }
+  }
   function grab(h) {
     const o = pick(h.pos);
     if (!o && grabEye(h)) return true;
-    return o ? pluck(o.p, o.name, h, false, o.cap) : null;
+    return o ? tugAt(o, h) : null;
   }
   function forget(b) { const i = b.heart ? hearts.indexOf(b.heart) : -1; if (i >= 0) hearts.splice(i, 1); }
 
@@ -396,7 +425,7 @@ export function createOrgans(D) {
 
   function step(dt) {
     if (dt <= 0) return;
-    stepEyes(dt);
+    stepEyes(dt); stepTugs();
     for (let i = loose.length - 1; i >= 0; i--) { const b = loose[i]; if (!D.bodies.includes(b)) { loose.splice(i, 1); forget(b); } else stepLoose(b, dt); }
     for (let i = hearts.length - 1; i >= 0; i--) {
       const H = hearts[i];
@@ -418,7 +447,7 @@ export function createOrgans(D) {
   }
   // cut through (gore/cut.js): it is just meat now
   function lose(H) { const i = hearts.indexOf(H); if (i >= 0) hearts.splice(i, 1); H.mesh.removeFromParent(); H.mat.dispose(); if (H.piece.ape) H.piece.ape.heart = null; }
-  function clear() { hearts.length = 0; loose.length = 0; for (const e of pulls) if (e.h) e.h.eye = null; pulls.length = 0; }
+  function clear() { hearts.length = 0; loose.length = 0; for (const e of [...pulls, ...tugs]) if (e.h) e.h.eye = null; pulls.length = tugs.length = 0; }
   const probe = heartMaterial(D.organWet);   // (its shader is built with the others at load)
   // how your fingers close round what you hold
   const grip = (h) => { if (h.eye) return { index: 0.55, big: 0.5, thumb: 0.6 }; const b = h.held; if (b?.kind !== 'organ') return null; const s = triggerOf(h) * 0.3; return { index: 0.32 + s, big: 0.4 + s, thumb: 0.35 }; };
