@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBuilder, seeded, canvas, lam, FACE, scatterBones, splat, clothGeo } from './build.js';
 import { createSurface } from '../look/surface.js';
+import { dressArenaLobby } from './decor.js';
 import { TEX } from '../look/textures.js';
 import { createAir } from '../look/fx.js';
 import { RACKS, rackBoxes, rackPads } from '../weapons/racks.js';
@@ -228,6 +229,7 @@ export function buildArenaLobby(parent, maps) {
   // chains from the beams
   for (const [x, z, n] of [[-3, 0, 7], [2.2, 0.05, 5], [3.1, 4.6, 6]]) for (let i = 0; i < n; i++) put(new THREE.TorusGeometry(0.05, 0.013, 4, 8).scale(0.7, 1.2, 1), M.iron, x, R.h - 0.66 - i * 0.095, z, i % 2 ? Math.PI / 2 : 0);
 
+  dressArenaLobby(B, surface, M, R);
   B.finish();
   const lights = [[0, 3.5, 0, 0xffc890, 24, 15, 1.7], [-3.95, 1.6, -5.4, 0xff8a40, 8, 9, 1.8], [3.95, 1.6, -5.4, 0xff8a40, 8, 9, 1.8], [7, 2.6, 3, 0xffb870, 9, 9, 1.8]];
   surface.bakeVolume(B.colliders, lights);
