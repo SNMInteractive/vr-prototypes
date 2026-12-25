@@ -103,7 +103,7 @@ export function createBuilder(parent, name, surface) {
   // square of so many metres, so what is behind you or past the fog costs nothing; little things stay in one)
   function finish(chunk = 0) {
     for (const [mat, all] of bins) {
-      const squares = new Map(), split = chunk && all.reduce((n, g) => n + g.attributes.position.count, 0) > 9000;
+      const squares = new Map(), split = chunk && !mat.userData.whole && all.reduce((n, g) => n + g.attributes.position.count, 0) > 9000;
       for (const g of all) {
         let k = 0;
         if (split) { g.computeBoundingBox(); g.boundingBox.getCenter(_p); k = `${Math.floor(_p.x / chunk + 0.5)},${Math.floor(_p.z / chunk + 0.5)}`; }
