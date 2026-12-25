@@ -58,7 +58,7 @@ import { dressApe, parseWear, COSMETICS } from './cosmetics.js';
 import { createWallet } from './wallet.js';
 import { buildLobby, uvWorld } from './lobby/lobby.js';
 import { createSurface, watchFrameRate, FX } from './look/surface.js';
-import { quickMatrices, doze, placeAll, createLods, createPace, mergeStill, fewer } from './look/speed.js';
+import { quickMatrices, quickNormals, doze, placeAll, createLods, createPace, mergeStill, fewer } from './look/speed.js';
 import { makeSounds } from './baboon/sounds.js';
 import { sendTextures } from './look/pieces.js';
 import { TEX } from './look/textures.js';
@@ -157,7 +157,7 @@ if (URLQ.get('gore') === 'full') settings.goreLow = false;
 const TEST_SCENE = URLQ.get('scene') === 'goretest';   // one torn limb end + one body wound to inspect
 
 // ---------- Renderer / scene ----------
-quickMatrices();
+quickMatrices(); quickNormals();
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -4524,7 +4524,23 @@ function resetDummies() {
   armoryReset?.();
   reacting.clear();
   if (TEST_SCENE) spawnTestScene();
-  else DUMMY_SPOTS.forEach(([x, y, z], i) => { const b = (APE_KIT ? spawnApe : spawnDummy)(x, y, z, i); if (b?.ape) b.ape.lives = true; });   // (lives: it reacts to what is done to it, gore/react.js)
+  else DUMMY_SPOTS.forEach((_, i) => standDummy(i));
+}
+function standDummy(i) {
+  const b = (APE_KIT ? spawnApe : spawnDummy)(...DUMMY_SPOTS[i], i);
+  if (b?.ape) { b.ape.lives = true; b.ape.again = () => standDummy(i); }   // (lives: it reacts to what is done to it, gore/react.js; again: net/net.js, when it is not the same on two screens)
+}
+// Ape id as it was before anybody touched it: whoever calls this does to it again what was done (net/net.js). false: not now,
+// somebody has hold of it, or something is stuck in it
+function rebuildApe(id) {
+  const all = bodies.filter((b) => (b.organ ?? b.ape)?.id === id), ape = all.find((b) => b.ape)?.ape;
+  if (!ape?.again) return false;
+  if (all.some((b) => b.primary || b.secondary || b.netHeld || b.spit || b.lodge || tearing.tearOf(b))) return false;
+  if (hands.some((h) => h.eye?.p?.ape === ape) || stabs.some((S) => all.includes(S.T) || all.includes(S.W)) || bodies.some((b) => b.lodge?.tp?.ape === ape)) return false;
+  organs.removeOf(id);
+  for (const b of all) if (b.ape) { disposeApe(b); removeBody(b); }
+  ape.again();
+  return true;
 }
 resetDummies();
 
@@ -5121,9 +5137,8 @@ function buildApeTongue(headG, T) {
   let last = null;
   function set(level, dy = 0, dz = 0) {
     const out = THREE.MathUtils.smootherstep(level, 0.18, 0.95);
-    const key = `${out.toFixed(3)} ${dy.toFixed(4)} ${dz.toFixed(4)}`;
-    if (key === last) return;
-    last = key;
+    if (last && Math.abs(out - last[0]) < 0.004 && Math.abs(dy - last[1]) < 2e-4 && Math.abs(dz - last[2]) < 2e-4) return;   // (less than you could see)
+    last = [out, dy, dz];
     for (let i = 0; i <= NS; i++) {
       C[i].copy(restC[i]).lerp(outC[i], out);
       const w = ride(C[i].z);
@@ -6152,7 +6167,7 @@ const G = {
   netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
   prewarm: (o) => prewarmShaders(o), makeMirror, makeMapButton, indexTip, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
   punchFx: (...a) => punching.fx(...a),
-  respawn, netGore, wounds, reacting, holdHalves, flesh, spareLight, weaponPose: () => (currentMap === 'arena' ? arenaGame?.pose() : currentMap === 'roulette' ? rouletteGame?.pose() : currentMap === 'playground' ? armory?.pose() : 0) ?? 0, get duel() { return duel; },
+  respawn, netGore, rebuildApe, wounds, reacting, holdHalves, flesh, spareLight, weaponPose: () => (currentMap === 'arena' ? arenaGame?.pose() : currentMap === 'roulette' ? rouletteGame?.pose() : currentMap === 'playground' ? armory?.pose() : 0) ?? 0, get duel() { return duel; },
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
   setArea, useMonsterMap: (m) => { if (currentMap === 'baboon') { monsterMap(m); applyEnv(); } }, wallet: createWallet(),
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
@@ -6334,6 +6349,7 @@ let frameTime = 1 / 72;   // s the last frame really took (dt is cut off at 0.05
 warmGore();
 spatter.warm();
 batches.room(M.flesh, 110000);   // (several bodies' cut faces)
+for (const m of new Set((APE_KIT?.pieces ?? []).flatMap((k) => k.organs.map((o) => o.mat)))) batches.room(m, 60000);   // (and organs a blade went through: growing a batch while you play is a hitch)
 const _goreEye = new THREE.Vector3();
 const _apePos = new THREE.Vector3(), _apeQuat = new THREE.Quaternion();
 camera.layers.enable(HEAD_LAYER);   // desktop preview shows the ape's head; in VR your own head is hidden

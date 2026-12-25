@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { NOISE } from '../look/textures.js';
+import { oneByOne } from '../look/pieces.js';
 import { shapeOf } from './solid.js';
 import { moreModels } from './models-more.js';
 import { CLEAN, STAIN_PARS, STAIN_COLOR, layout, createMask } from './stain.js';
@@ -249,6 +250,7 @@ export function createWeapons(G) {
   // its shape, for what it runs into (solid.js)
   const shapes = {};
   const shape = (kind) => (kind === 'jawsaw' ? saws.shape() : shapes[kind] ??= shapeOf(Object.values(geo[kind]).filter(Boolean)));
+  oneByOne(Object.keys(geo).map((kind) => () => shape(kind)));   // (a few frames apart: worked out on the first grab, it was a hitch)
 
   // blood on a weapon (stain.js): its own mask from the first drop on, in materials of its own (the same shaders)
   const stained = new Set();

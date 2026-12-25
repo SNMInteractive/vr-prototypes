@@ -22,7 +22,7 @@ export function createFlight(G, W, X, sound, A) {
   const _d = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3(), _e = new THREE.Vector3(), _v = new THREE.Vector3(), _rq = new THREE.Quaternion();
   const mine = (it) => it.live;
   // it lies, sticks or falls from here on, on every screen
-  const tell = (it, b) => X.send({ k: 'dw', i: it.id, w: KINDS.indexOf(it.kind), n: it.ammo, p: arr(it.p), v: arr(it.v), y: 0, b });
+  const tell = (it, b) => X.send({ k: 'dw', i: it.id, w: KINDS.indexOf(it.kind), n: it.ammo, p: arr(it.p), v: arr(it.v), y: 0, b, o: it.nth || undefined });
 
   // sent off: how it is turned, what it sounds like
   function start(it, live) {

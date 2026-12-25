@@ -149,7 +149,7 @@ export function createDuel(G, D) {
   }
   // the body of a player who died: a dummy in their coat where they were, limp, with the wound in it
   function corpse(d, who) {   // who: whose it is ('me' or their number)
-    prune();
+    if (who != null) prune();
     const eye = V(d.a), b = G.spawnApe(eye.x, eye.y - 0.7, eye.z, d.id, { yaw: d.y / 100 + Math.PI, color: d.c });
     b.obj.updateMatrixWorld(true);
     const hp = b.pieces.find((p) => p.name === 'head_L'), y = hp.node.getWorldPosition(_v).y;
@@ -157,7 +157,8 @@ export function createDuel(G, D) {
     let g = 0;
     for (const c of G.colliders) if (c.max.y > g && c.max.y <= eye.y && eye.x > c.min.x && eye.x < c.max.x && eye.z > c.min.z && eye.z < c.max.z) g = c.max.y;
     b.obj.position.y += Math.max(eye.y - 0.02 - y, g + 0.01 - (eye.y - 0.7));
-    G.holes.onto(b, who, d.w || (d.s != null ? 'bone' : null));
+    b.ape.again = () => corpse(d, null);
+    if (who != null) G.holes.onto(b, who, d.w || (d.s != null ? 'bone' : null));
     if (d.w) G.flesh.finish(b, d.w, d.p, V(d.at), V(d.d).lengthSq() > 0.01 ? V(d.d).normalize() : new THREE.Vector3(0, 0, 1));
     else woundIt(b, { a: d.at, d: d.d, p: d.p, s: d.s });
   }

@@ -24,7 +24,7 @@ const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20, roulette: 6 };
 const PUBLIC_ROOMS = 20;                                    // public rooms 1..20: the next one when one is full
-const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7, HANDBLOOD: 8, STAB: 9, GORE: 10 };
+const EV = { POSE: 1, RIP: 2, RESET: 3, STATE_REQ: 4, STATE: 5, RTC: 6, GAME: 7, HANDBLOOD: 8, STAB: 9, GORE: 10, CHECK: 11, FIX_ASK: 12, FIX: 13 };
 const BODY_TIMEOUT = 2;      // s without updates before a body another player moved falls back to local physics
 const THROW_FOLLOW = 10;     // s a released body keeps being sent while it flies (until it lands and sleeps)
 
@@ -230,6 +230,7 @@ export async function startNet(G) {
   const keyOf = (b) => (b.organ ? [b.organ.id, b.organ.name] : [b.ape.id, b.pieces[0].name]);
   const heldHere = (b) => G.hands.some((h) => h.held === b);
   function applyRip(r, quiet) {
+    touched.set(r[0], secs());
     if (r[3] === 3) return !!G.cutting.run(G.cutting.unpack(r), { remote: true, quiet });
     const [d, a, bName, cut] = r;
     const b = findBody(d, a);
@@ -237,6 +238,56 @@ export async function startNet(G) {
     const pA = b.pieces.find((p) => p.name === a), pB = b.pieces.find((p) => p.name === bName);
     if (!pA || !pB) return false;
     return G.ripApe(b, null, null, pA, pB, { remote: true, quiet, cut: !!cut });
+  }
+  // ---------- Is every dummy in the same parts for everyone? ----------
+  // A cut is done here at once and told to the others. Two of them that cross on the way are done in another order on each
+  // screen, and the second may not find its part any more: then an arm is off on one screen and on on the other, for good.
+  // So the room's master now and then says what every ape is in pieces of; whoever has something else, twice in a row and
+  // with nobody at it, asks what was done to it, puts it up new and does the same to it in the master's order.
+  function newLogs() { ripLog = []; goreLog = []; touched.clear(); odd.clear(); given.clear(); }
+  const CHECK_EVERY = 4, QUIET = 2.5;   // s; s an ape has to be left alone before it is compared
+  const touched = new Map(), odd = new Map(), given = new Map();   // ape id -> when it was last cut; what the master had when it differed; what we put right already
+  let checkT = 0;
+  function partsOf() {   // ape id -> [its parts as one number, is it dead]
+    const by = new Map(), out = new Map();
+    for (const b of G.bodies) if (b.ape?.again) { let l = by.get(b.ape.id); if (!l) by.set(b.ape.id, (l = [])); l.push(b.pieces.map((p) => p.name).sort().join('+')); if (b.ape.dead) l.dead = 1; }
+    for (const [id, l] of by) { let h = 7; for (const c of l.sort().join('|')) h = (h * 31 + c.charCodeAt(0)) | 0; out.set(id, [h, l.dead ?? 0]); }
+    return out;
+  }
+  const secs = () => performance.now() / 1000;   // (real time, also when the game runs slow)
+  const quiet = (id) => secs() - (touched.get(id) ?? -99) > QUIET;
+  function stepCheck() {
+    if (secs() - checkT < CHECK_EVERY) return;
+    checkT = secs();
+    if (!net.joined || net.players < 2 || net.map !== 'playground' || client.myRoomMasterActorNr() !== net.myNr) return;
+    const list = [...partsOf()].filter(([id]) => quiet(id)).map(([id, s]) => [id, ...s]);
+    if (list.length) send(EV.CHECK, list);
+  }
+  function onCheck(list, from) {
+    if (net.map !== 'playground' || from !== client.myRoomMasterActorNr()) return;
+    const mine = partsOf();
+    for (const [id, h, dead] of list) {
+      const m = mine.get(id);
+      if (!m || !quiet(id)) continue;
+      if (dead !== m[1]) {   // dead on one screen is dead on all
+        const b = G.bodies.find((x) => x.ape?.id === id && x.pieces.some((p) => p.kind === 'torso')) ?? G.bodies.find((x) => x.ape?.id === id), k = { k: 'k', d: id, p: b.pieces[0].name };
+        if (dead) G.netGore?.(k, from); else NET.onGore(k);
+      }
+      if (m[0] === h || given.get(id) === h) { odd.delete(id); continue; }
+      if (odd.get(id) === h) { odd.delete(id); send(EV.FIX_ASK, id, { targetActors: [from] }); } else odd.set(id, h);
+    }
+  }
+  const posesOf = (ok) => G.bodies.filter((b) => (b.ape || b.organ) && !b.pinned && !b.netHeld && ok(b)).map((b) => [...keyOf(b), ...pose7(b.obj.matrixWorld), 0, ...ragPose(b)]);
+  function onFix(d, from) {
+    if (net.map !== 'playground' || !quiet(d.d) || G.rebuildApe?.(d.d) !== true) return;   // (the next check asks again)
+    given.set(d.d, d.h);
+    for (const [b] of owned) if (!G.bodies.includes(b)) owned.delete(b);
+    ripLog = [...ripLog.filter((r) => r[0] !== d.d), ...d.r];
+    goreLog = [...goreLog.filter((g) => g.d !== d.d), ...d.g];
+    for (const r of d.r) applyRip(r, true);
+    touched.delete(d.d);
+    for (const g of d.g) G.netGore?.(g, from, true);
+    for (const e of d.b) { const b = findBody(e[0], e[1]); if (b) placeBody(b, rootOf(e), true, linksOf(e)); }
   }
   // v: the body's root pose (7, metres); links: its ragdoll's link poses (7 each, see ragNetPose), if sent
   function placeBody(b, v, sleep, links = null) {
@@ -251,8 +302,8 @@ export async function startNet(G) {
   const rootOf = (e) => decode7(e.slice(2, 9));
   const linksOf = (e) => decode7(e, 10);
   const ragPose = (b) => (b.rag ? encode7(G.ragNetPose(b)) : []);
-  NET.onRip = (d, a, b, cut = 0) => { const r = cut ? [d, a, b, 1] : [d, a, b]; ripLog.push(r); send(EV.RIP, r); };
-  NET.onCut = (r) => { ripLog.push(r); send(EV.RIP, r); };   // a blade through a part, anywhere (gore/cut.js)
+  NET.onRip = (d, a, b, cut = 0) => { touched.set(d, secs()); const r = cut ? [d, a, b, 1] : [d, a, b]; ripLog.push(r); send(EV.RIP, r); };
+  NET.onCut = (r) => { touched.set(r[0], secs()); ripLog.push(r); send(EV.RIP, r); };   // a blade through a part, anywhere (gore/cut.js)
   // a bone stabbed in or pulled out, or a part left stuck in a body (index.html stepStabs / netStab)
   NET.onStab = (msg) => send(EV.STAB, { ...msg, t: clock() });
   // a body you move without holding it (a body your stuck bone drags): your updates move it for everyone
@@ -274,7 +325,7 @@ export async function startNet(G) {
     if (m === net.map) return;
     net.map = m;
     net.max = MAX_PLAYERS[m] ?? 8;
-    ripLog = []; goreLog = [];
+    newLogs();
     owned.clear();
     joinRoom(wantCode);   // the same code (or the public rooms) on the other map
   };
@@ -301,7 +352,7 @@ export async function startNet(G) {
     send(EV.HANDBLOOD, bloodOut.slice(0, 60).flatMap((e) => [e[0], e[1], e[2], e[3], e[4], Math.max(1, Math.round(e[5]))]));
     bloodOut = [];
   };
-  NET.onReset = (seed) => { ripLog = []; goreLog = []; owned.clear(); send(EV.RESET, seed); };
+  NET.onReset = (seed) => { newLogs(); owned.clear(); send(EV.RESET, seed); };
 
   function onEvent(code, data, from) {
     if (code === EV.POSE) {
@@ -311,21 +362,28 @@ export async function startNet(G) {
       if (applyRip(data, false)) ripLog.push(data);
     } else if (code === EV.RESET) {
       NET.lookSeed = data;
-      ripLog = []; goreLog = [];
+      newLogs();
       owned.clear();
       G.resetDummies();
     } else if (code === EV.STATE_REQ) {
-      const poses = G.bodies.filter((b) => (b.ape || b.organ) && !b.pinned && !b.netHeld).map((b) => [...keyOf(b), ...pose7(b.obj.matrixWorld), 0, ...ragPose(b)]);
+      const poses = posesOf(() => true);
       send(EV.STATE, { seed: NET.lookSeed, rips: ripLog, gore: goreLog, poses, radio: net.map === 'lobby' ? NET.radioState?.() : undefined }, { targetActors: [from] });
     } else if (code === EV.STATE) {
       NET.lookSeed = data.seed;
       G.resetDummies();
       owned.clear();
-      ripLog = []; goreLog = [];
+      newLogs();
       for (const r of data.rips || []) if (applyRip(r, true)) ripLog.push(r);
       for (const g of data.gore || []) { logGore(g); G.netGore?.(g, from, true); }
       for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, rootOf(e), true, linksOf(e)); }
       if (data.radio) NET.onRadio?.(data.radio);   // the lobby boombox: its track and where it is
+    } else if (code === EV.CHECK) {
+      onCheck(data, from);
+    } else if (code === EV.FIX_ASK) {
+      const s = partsOf().get(data);
+      if (s && quiet(data)) send(EV.FIX, { d: data, h: s[0], r: ripLog.filter((r) => r[0] === data), g: goreLog.filter((g) => g.d === data), b: posesOf((b) => (b.organ ?? b.ape).id === data) }, { targetActors: [from] });
+    } else if (code === EV.FIX) {
+      onFix(data, from);
     } else if (code === EV.RTC) {
       voice.signal(from, data);
     } else if (code === EV.GAME) {
@@ -466,6 +524,7 @@ export async function startNet(G) {
   NET.step = (dt) => {
     flushBlood();
     now += dt;
+    stepCheck();
     remotes.step(dt);
     stepNetBodies();
     voice.step(dt);

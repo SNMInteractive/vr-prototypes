@@ -79,7 +79,20 @@ export function createArms(G, W, sound, X) {
     return it;
   }
   function removeItem(id) { const it = items.get(id); if (it) { it.mesh.removeFromParent(); items.delete(id); } }
-  const clearItems = () => { for (const id of [...items.keys()]) removeItem(id); };
+  const clearItems = () => { for (const id of [...items.keys()]) removeItem(id); claims.clear(); };
+  // Two apes on the same thing within one network delay, and one of them has dropped it again before the other's grab
+  // is heard: it must end up in the same place for everyone. A thing has a turn (0, then one more for every time it is put
+  // down); who took it which turn is kept, the lower number has it, and what the other one did with it since is undone.
+  const claims = new Map();   // id -> [who took it, by turn]
+  function claim(id, turn, nr) {   // -> true: it is theirs
+    const c = claims.get(id) ?? [];
+    if (c[turn] != null && c[turn] < nr) return false;
+    if (c[turn] !== nr) c.length = turn;
+    c[turn] = nr;
+    claims.set(id, c);
+    if (claims.size > 200) claims.delete(claims.keys().next().value);
+    return true;
+  }
   // Falls in fixed steps against the map's boxes, so it lands in the same place for everyone. A molotov that
   // hits something hard enough breaks there (its thrower's game says so: burst).
   const STEP = 1 / 90, LIE_R = 0.05, _n = new THREE.Vector3();
@@ -237,9 +250,11 @@ export function createArms(G, W, sound, X) {
     W.same(it.mesh, H.mesh);
     if (b) { it.in = b; X.flesh.lodged(b, it.mesh); }
     if (H.kind === 'molotov') { it.live = true; thrown(it); }
+    it.nth = H.id != null ? (H.nth ?? 0) + 1 : 0;
+    if (!it.nth) claims.delete(id);
     const f = !b && it.v.length() > (SPEC[H.kind].flies ? 4 : 1.8) && (SPEC[H.kind].flies || SPEC[H.kind].fuse) ? 1 : undefined;   // (put down it just lies there; thrown it flies, or its fuse burns)
     if (f) sendOff(it, true);
-    send({ k: 'dw', i: id, w: KINDS.indexOf(H.kind), n: H.ammo, p, v, y: yaw, b, f });
+    send({ k: 'dw', i: id, w: KINDS.indexOf(H.kind), n: H.ammo, p, v, y: yaw, b, f, o: it.nth || undefined });
   }
   const sendOff = (it, mine) => { if (SPEC[it.kind].flies) air.start(it, mine); else { it.live = mine; it.fuse = SPEC[it.kind].fuse; } };
   const thrown = (it) => { if (it.v.length() > 2) it.spin = 9; };   // (a bottle turns over as it flies)
@@ -260,10 +275,12 @@ export function createArms(G, W, sound, X) {
       hold(h, best.pad.kind, SPEC[best.pad.kind].ammo ?? 0, `p${best.i}`);
       send({ k: 'take', a: X.place(), p: best.i });
     } else {
-      const { id, kind, ammo, mesh, in: body } = best.it;
+      const { id, kind, ammo, mesh, in: body, nth: turn = 0 } = best.it;
       const p = mesh.position.clone(), q = mesh.quaternion.clone();
       removeItem(id);
       const H = hold(h, kind, ammo, `i${id}`, id);
+      H.nth = turn;
+      claim(id, turn, myNr());
       W.same(H.mesh, mesh);
       if (body) {   // it comes along with what it is in, turning into your fist
         h.grip.updateWorldMatrix(true, false);
@@ -271,7 +288,7 @@ export function createArms(G, W, sound, X) {
         placeInHand(H);
         X.flesh?.retake(H, body);
       }
-      send({ k: 'take', i: id });
+      send({ k: 'take', i: id, o: turn || undefined });
     }
     return true;
   }
@@ -286,7 +303,9 @@ export function createArms(G, W, sound, X) {
   function onTake(d, from) {
     const src = d.i != null ? `i${d.i}` : `p${d.p}`, pads = X.pads();
     if (d.i == null && d.a !== X.place()) return;
-    for (const S of ['L', 'R']) if (hands[S]?.src === src && performance.now() - hands[S].at < 1200 && from < myNr()) { takeAway(S); say('TOO SLOW', `${label(from)} HAD IT FIRST`, 1.5); }
+    const turn = d.o ?? 0;
+    if (d.i != null && !claim(d.i, turn, from)) return;   // (somebody had it first, and may have put it down since)
+    for (const S of ['L', 'R']) if (hands[S]?.src === src && (d.i != null ? (hands[S].nth ?? 0) >= turn : performance.now() - hands[S].at < 1200 && from < myNr())) { takeAway(S); say('TOO SLOW', `${label(from)} HAD IT FIRST`, 1.5); }
     if (d.i != null) { const it = items.get(d.i); if (it) { const t = theirs.get(from) ?? {}; t.took = it.mesh; theirs.set(from, t); } removeItem(d.i); }
     else if (pads[d.p]) pads[d.p].t = pads[d.p].wait ?? X.padWait;
   }
@@ -687,16 +706,16 @@ export function createArms(G, W, sound, X) {
   const code = () => KINDS.indexOf(hands.L?.kind ?? '') + 64 * KINDS.indexOf(hands.R?.kind ?? '') + (hands.L?.on ? AW.onL : 0) + (hands.R?.on ? AW.onR : 0);
 
   // ---------- messages ----------
-  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0 && x[1] < 1e6), items: [...items.values()].filter((it) => !it.broke && !it.gone && !it.fly && it.fuse == null).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p), it.in ?? 0]) });
+  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0 && x[1] < 1e6), items: [...items.values()].filter((it) => !it.broke && !it.gone && !it.fly && it.fuse == null).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p), it.in ?? 0, it.nth ?? 0]) });
   function setList(d) {   // you came in while they were at it: what lies where
     (d.pads ?? []).forEach(([i, t]) => { const p = X.pads()[i]; if (p) p.t = t; });
-    for (const [id, w, n, p, b] of d.items ?? []) if (W.has(KINDS[w])) { const it = addItem(id, KINDS[w], n, p, [0, 0, 0]); if (b) { it.in = b; it.wait = 6; } }   // (its body may still be on the way)
+    for (const [id, w, n, p, b, turn] of d.items ?? []) if (W.has(KINDS[w])) { const it = addItem(id, KINDS[w], n, p, [0, 0, 0]); it.nth = turn ?? 0; if (b) { it.in = b; it.wait = 6; } }   // (its body may still be on the way)
   }
   // the one they just let go of (their hand may be seen to open before or after): its blood stays on it
   function bloodied(nr, kind) { const t = theirs.get(nr); return [t?.R?.mesh, t?.L?.mesh, t?.put].find((m) => m?.userData.kind === kind) ?? null; }
   function onMessage(d, from) {   // true: it was one of these
     if (d.k === 'take') onTake(d, from);
-    else if (d.k === 'dw') { if (W.has(KINDS[d.w])) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; W.same(it.mesh, bloodied(from, it.kind)); if (d.b) { it.in = d.b; it.wait = 1.5; X.flesh?.lodged(d.b, it.mesh); } if (it.kind === 'molotov') thrown(it); if (d.f) sendOff(it, false); } }
+    else if (d.k === 'dw') { if (W.has(KINDS[d.w]) && !(d.o && (claims.get(d.i)?.[d.o - 1] ?? from) !== from)) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; it.nth = d.o ?? 0; W.same(it.mesh, bloodied(from, it.kind)); if (d.b) { it.in = d.b; it.wait = 1.5; X.flesh?.lodged(d.b, it.mesh); } if (it.kind === 'molotov') thrown(it); if (d.f) sendOff(it, false); } }
     else if (d.k === 'sh') onShot(d, from);
     else if (d.k === 'hit') onMelee(d, from);
     else if (d.k === 'ws') onStain(d, from);

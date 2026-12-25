@@ -135,8 +135,12 @@ export function cutSkin(geo, n, d, caps, pick, ref, side = 0) {
   // which corners still hang together
   const par = Int32Array.from({ length: weldOf(geo).count }, (_, i) => i), join = (a, b) => { a = find(par, a); b = find(par, b); if (a !== b) par[a] = b; };
   for (let t = 0; t < ix.length; t += 3) {
-    const a = ix[t], b = ix[t + 1], c = ix[t + 2], k = cut.has(t);
-    for (const [p, q] of [[a, b], [b, c], [c, a]]) if (!k || s[p] > 0 === s[q] > 0) join(ids[p], ids[q]);
+    const a = ix[t], b = ix[t + 1], c = ix[t + 2];
+    if (!cut.has(t)) { join(ids[a], ids[b]); join(ids[b], ids[c]); continue; }
+    const x = s[a] > 0, y = s[b] > 0, z = s[c] > 0;
+    if (x === y) join(ids[a], ids[b]);
+    if (y === z) join(ids[b], ids[c]);
+    if (z === x) join(ids[c], ids[a]);
   }
   const comps = new Map(), pos = geo.attributes.position.array;
   for (let i = 0; i < s.length; i++) {
@@ -165,8 +169,8 @@ export function cutSkin(geo, n, d, caps, pick, ref, side = 0) {
   }
   const outs = new Map(main.map((C) => [C, maker(geo)]));
   for (let t = 0; t < ix.length; t += 3) {
+    if (!cut.has(t)) { outs.get(owner.get(find(par, ids[ix[t]]))).tri(ix[t], ix[t + 1], ix[t + 2]); continue; }
     const v = [ix[t], ix[t + 1], ix[t + 2]];
-    if (!cut.has(t)) { outs.get(owner.get(find(par, ids[v[0]]))).tri(...v); continue; }
     for (const up of [1, -1]) outs.get(owner.get(find(par, ids[v.find((i) => s[i] > 0 === up > 0)]))).piece(v, s, up);
   }
   return { loops, parts: main.map((C) => ({ geo: outs.get(C).done(), side: Math.sign(C.loops.reduce((a, l) => a + l[1], 0)), loops: C.loops, root: C === root })) };
@@ -315,10 +319,12 @@ export function cutSolid(geo, n, d, { extra = null, lift = 0.0018, tile = null }
   const O = outlines(geo, n, d), { s, ix } = O;
   const M = { 1: maker(geo), [-1]: maker(geo) };
   for (let t = 0; t < ix.length; t += 3) {
-    const v = [ix[t], ix[t + 1], ix[t + 2]];
+    const a = ix[t], b = ix[t + 1], c = ix[t + 2], up = s[a] > 0;
+    if (s[b] > 0 === up && s[c] > 0 === up) { (up ? M[1] : M[-1]).tri(a, b, c); continue; }   // (nearly all of them: whole, on one side)
+    const v = [a, b, c];
     M[1].piece(v, s, 1); M[-1].piece(v, s, -1);
   }
-  const loops = joinOpen(O.loops, [], n, d).map((L) => thin(L.pts, 0.0006)).filter((p) => p.length > 2), out = {};
+  const loops = joinOpen(O.loops, [], n, d).map((L) => thin(L.pts, 0.0006)).filter((p) => p.length > 2), out = {}, twins = [];
   for (const up of [1, -1]) {
     if (M[up].empty) { out[up] = null; continue; }
     const N = n.clone().multiplyScalar(-up), face = { pos: [], idx: [], uv: [], gk: [] };
@@ -331,8 +337,13 @@ export function cutSolid(geo, n, d, { extra = null, lift = 0.0018, tile = null }
       if (Math.abs(area) < 1e-6) continue;
       if (area < 0) { q.reverse(); ring = [...pts].reverse(); }
       if (tile !== null) {   // an organ's own inside (gore/meat.js CUT)
-        const o = face.pos.length / 3, c = cutFace(q, tile, (i, j) => Math.abs(ring[i].x) < 2e-4 && Math.abs(ring[j].x) < 2e-4);
-        const pic = slices[tile], on = pic && ontoHalf(c);   // (a brain's is painted)
+        // (the other half has the same face, seen from behind: worked out once)
+        const o = face.pos.length / 3, pic = slices[tile], was = twins[li];
+        let c = was?.c, on = was?.on;
+        if (was) c = { P: c.P.map((e) => new THREE.Vector2(e.x, -e.y)), T: c.T.map(([a, b, e]) => [a, e, b]), in: c.in, skip: c.skip };
+        else c = cutFace(q, tile, (i, j) => Math.abs(ring[i].x) < 2e-4 && Math.abs(ring[j].x) < 2e-4);
+        if (pic) on = !was ? ontoHalf(c) : c.skip.includes(true) ? on.map(([a, b]) => [a, -b]) : on;   // (a brain's is painted)
+        twins[li] ??= { c, on };
         c.P.forEach((e, i) => {
           const p = solid(F, e, lift); face.pos.push(p.x, p.y, p.z);
           if (pic) { face.uv.push(...pic(...on[i])); face.gk.push(MEAT.organ, 0, 0, 1); } else { face.uv.push(e.x, e.y); face.gk.push(tile, EDGE - Math.min(EDGE, c.in[i]), 0, 1); }
