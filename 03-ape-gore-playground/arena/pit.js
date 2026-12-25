@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createBuilder, seeded, scatterBones, splat, clothGeo } from './build.js';
 import { createSurface } from '../look/surface.js';
+import { dressPit } from './decor.js';
 import { TEX } from '../look/textures.js';
 import { createAir, createSky } from '../look/fx.js';
 
@@ -229,6 +230,7 @@ export function buildPit(parent) {
   // old blood, bones
   for (let i = 0; i < 30; i++) { const a = rnd() * 6.283, d = 5.4 + rnd() * 23; splat(B, Math.cos(a) * d, Math.sin(a) * d, 1 + rnd() * 1.6, rnd() * 6); }
   for (const [x, z, n] of [[-27.5, -27.5, 12], [27.8, 27.2, 12], [4.8, 15.8, 8], [-16.5, 9.5, 8], [16, -12, 8], [-6.6, -6.2, 6], [1.2, -8, 5], [-22, 1.8, 10], [22, -4.6, 10], [21, 22.6, 7], [-22.6, -21, 7], [2.4, -24, 6], [-2, 22, 6]]) scatterBones(B, M.bone, x, z, n, 1.7, 100 + x);
+  dressPit(B, surface, M, { turn, OUT, HALF, GATE, TOWER, CELL });
   B.finish();
 
   const stepSky = createSky(group, SUN);

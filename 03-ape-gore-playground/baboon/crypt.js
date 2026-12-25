@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { createBuilder, seeded, canvas, scatterBones, splat, clothGeo, skullGeo, boneGeo } from '../arena/build.js';
 import { createSurface } from '../look/surface.js';
+import { dressCrypt } from './decor.js';
 import { TEX } from '../look/textures.js';
 import { createAir, createBeams } from '../look/fx.js';
 import { uvWorld } from '../lobby/lobby.js';
@@ -284,6 +285,7 @@ export function buildCrypt(scene) {
     statues.push({ x, y, z, s, yaw, cols: [e(0.58, 0.64, 0.4), e(0.42, 0.62, 0.96)] });
   }
   statue(0, 0, 3.0, 0, 0.34); statue(-5.5, -18.3, 2.3, 0.2); statue(5.5, -18.3, 2.3, -0.2); statue(-18.2, 20.2, 2.4, 1.4);
+  dressCrypt(B, surface, M, { X, Z0, Z1, H, GAL, flames });
   B.finish();
 
   const SPAWN = V(0, 0, 22), DEN = V(0, 0, -23.8), SAFE = { x: 0, z: 21, r: 5 };

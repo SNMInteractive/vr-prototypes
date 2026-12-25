@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBuilder, seeded, canvas, scatterBones, splat, clothGeo } from '../arena/build.js';
 import { createSurface } from '../look/surface.js';
+import { dressLair } from './decor.js';
 import { TEX } from '../look/textures.js';
 import { createAir, createNight } from '../look/fx.js';
 import { uvWorld } from '../lobby/lobby.js';
@@ -487,6 +488,7 @@ export function buildLair(scene) {
 
   // ---------- the spawn clearing ----------
   box(0, 1.6, 18.6, 0.14, 3.2, 0.14, M.metal, false); box(0, 3.2, 18.9, 0.12, 0.12, 0.7, M.metal, false); put(new THREE.SphereGeometry(0.1, 10, 8), M.lamp, 0, 3.1, 19.2);
+  dressLair(B, surface, M, { free, taken });
   safeRing(group, SAFE);
   B.finish(25);
   for (const m of group.children) if (m.isMesh && (m.material === M.water || m.material === M.trail)) m.renderOrder = m.material === M.water ? 2.5 : 0.5;

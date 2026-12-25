@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { createBuilder, seeded, canvas, scatterBones, splat, FACE } from './build.js';
 import { createSurface } from '../look/surface.js';
+import { dressMeatworks } from './decor.js';
 import { TEX } from '../look/textures.js';
 import { createAir, createBeams } from '../look/fx.js';
 
@@ -311,6 +312,7 @@ export function buildMeatworks(parent) {
   place(sign([{ text: '0 DAYS', size: 110, color: '#c02418' }, { text: 'SINCE THE LAST ACCIDENT', size: 42, color: '#1a1a1a' }], 2.3, 0.85, { bg: '#e8e4d4', border: '#c02418' }), -5, 1.5, Z0 + 0.02, FACE.south);
   place(sign([{ text: 'THE MEATWORKS', size: 90, color: '#ffd77a' }, { text: 'FRESH EVERY DAY', size: 46 }], 3.6, 0.9, { bg: '#5a1410' }), -12, 4.1, Z1 - 0.02, FACE.north);
   newRooms();
+  dressMeatworks(B, surface, M, { X0, X1, Z0, Z1, N0, S1, T, COLD });
   B.finish();
 
   const lights = [[-10, 4.7, 0, 0xdcffec, 34, 20, 1.4], [6, 4.7, 0, 0xdcffec, 26, 16, 1.5], [16.3, 4.6, 0, 0x8accff, 30, 17, 1.4], [0, 1.9, 0, 0xff3a20, 8, 9, 1.6]];

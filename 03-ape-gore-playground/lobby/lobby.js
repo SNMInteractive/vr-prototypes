@@ -21,6 +21,7 @@ import { TEX, seeded } from '../look/textures.js';
 import { createAir } from '../look/fx.js';
 import { buildBoombox } from './boombox.js';
 import { buildStore } from './store.js';
+import { dressLobby } from './decor.js';
 import { buildMonsterStore } from './monsters.js';
 
 // ---- layout (m) ----
@@ -503,6 +504,7 @@ export function buildLobby(G) {
   plant(-4.4, FOYER.z0 + 0.6, 1.0, 17); plant(-2.4, FOYER.z0 + 0.55, 0.8, 19);
   place(sign([{ text: 'MONSTER STORE', size: 70, color: '#ff8a5a' }], 2.8, 0.55, { bg: '#2a1210' }), FOYER.x0 + 0.02, BEAST_DOOR.h + 0.5, (BEAST_DOOR.z0 + BEAST_DOOR.z1) / 2, FACE.east);
   place(sign([{ text: '← MONSTERS', size: 58 }], 1.5, 0.36, { bg: '#2a1210' }), -2.6, 2.1, FOYER.z0 + 0.02, FACE.south);
+  const decorGlows = dressLobby({ surface, put, collide, MAT, FACE, flames, LOBBY, HALL, SIDE, MODE, FOYER });
   const beasts = buildMonsterStore(G, { group, MAT, FACE, box2, put, collide, sign, place, torch, plant, ROOM: BEASTS });
   bins = storeBins;
   const store = buildStore(G, { group, surface, MAT, FACE, box, box2, put, collide, sign, place, torch, plant, crate, barrel, round, vine, flames, ROOM: STORE, ENTRY, ARCH: STORE_ARCH });
@@ -529,7 +531,10 @@ export function buildLobby(G) {
   const stepAir = createAir(group, flames, { n: 60, color: 0x4a3a24, box: [7, 4, 7] });
 
   // ---- merge the static pieces ----
-  for (const [mat, geos] of [...lobbyBins, ...storeBins]) {
+  // (the small props of lobby/decor.js: a mesh for the lobby, the halls and the mode room each, so what is behind you isn't drawn)
+  const roomOf = (g) => { g.computeBoundingBox(); const { min: a, max: b } = g.boundingBox; return (a.z + b.z) / 2 > LOBBY.z0 ? 0 : (a.x + b.x) / 2 > MODE.x1 ? 1 : 2; };
+  const parts = [...lobbyBins, ...storeBins].flatMap(([mat, geos]) => (mat.userData.whole ? [0, 1, 2].map((k) => [mat, geos.filter((g) => roomOf(g) === k)]).filter(([, l]) => l.length) : [[mat, geos]]));
+  for (const [mat, geos] of parts) {
     const m = new THREE.Mesh(mergeGeometries(geos), mat);
     m.matrixAutoUpdate = false;
     m.renderOrder = mat.userData.late ?? 0;   // (walls and floors after what stands in front of them)
@@ -537,7 +542,7 @@ export function buildLobby(G) {
   }
   lobbyBins.clear(); storeBins.clear();
   surface.bakeVolume(colliders, [[0, LOBBY.h - 0.9, 0], ...extraLights.slice(0, 2).map((l) => l.position.toArray())],
-    [[...modeLight.toArray(), 0xffc890, 17, 13, 2], [...beasts.light.toArray(), 0xffc890, 17, 13, 2], ...store.glows]);
+    [[...modeLight.toArray(), 0xffc890, 17, 13, 2], [...beasts.light.toArray(), 0xffc890, 17, 13, 2], ...store.glows, ...decorGlows]);
 
   // ---- Shady's skull pile model (loads after the lobby is up) ----
   new GLTFLoader().loadAsync('assets/skull-pile.glb').then((gltf) => {

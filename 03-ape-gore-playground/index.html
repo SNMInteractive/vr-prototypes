@@ -91,6 +91,7 @@ import { createHoles, holeMaterial } from './gore/holes.js';
 import { createMarks } from './look/marks.js';
 import { createFlesh } from './weapons/flesh.js';
 import { buildFruitStand } from './weapons/playground.js';
+import { dressPlayground } from './look/playground-decor.js';
 import { RACKS, buildRack } from './weapons/racks.js';
 import { buildWallTrail } from './move/trail.js';
 import { createWallRun } from './move/wallrun.js';
@@ -259,7 +260,7 @@ scene.add(world); doze(world);
 const playgroundColliders = [];   // { min: Vector3, max: Vector3 }
 let colliders = playgroundColliders;
 // its light and textures: look/ (shared by all the maps). One lamp hangs in the middle; the wet floor mirrors it.
-const worldLook = createSurface({ box: [-12.4, -0.6, -12.4, 12.4, 5.4, 12.4], cell: 0.3, foot: { color: 0x1a1512, height: 0.5, amount: 0.7 }, lamps: (() => {
+const worldLook = createSurface({ box: [-12.4, -0.6, -12.4, 12.4, 5.4, 12.4], cell: 0.3, glow: true, foot: { color: 0x1a1512, height: 0.5, amount: 0.7 }, lamps: (() => {
   const c = document.createElement('canvas'); c.width = c.height = 512;
   const x = c.getContext('2d'), g = x.createRadialGradient(256, 256, 4, 256, 256, 90);
   x.fillStyle = '#07080a'; x.fillRect(0, 0, 512, 512);
@@ -5499,7 +5500,8 @@ function renderMirrors() {
 }
 makeMirror(world, new THREE.Vector3(SPAWN.x + 2.2, 1.15, SPAWN.z), -Math.PI / 2);   // faces -x, toward spawn
 addBox(SPAWN.x + 2.28, 1.15, SPAWN.z, 0.12, 2.4, 1.6, matMetal);   // frame (and a wall to push off)
-worldLook.bakeVolume(playgroundColliders, [LAMP_POS.toArray()]);   // (every box is in)
+const worldGlows = dressPlayground(world, playgroundColliders, worldLook);   // the props; its other lamps only shine on the room (baked)
+worldLook.bakeVolume(playgroundColliders, [LAMP_POS.toArray()], worldGlows);   // (every box is in)
 
 // ---------- Sound: small procedural effects (no audio files), positional, behind a master volume ----------
 const listener = new THREE.AudioListener();
