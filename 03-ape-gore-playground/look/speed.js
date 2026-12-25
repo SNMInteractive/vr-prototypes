@@ -27,6 +27,28 @@ export function quickMatrices() {
   };
 }
 
+// Which way a surface faces, at every point: the same sums as three.js, which makes three to six new numbers in memory
+// for every corner it reads. A tongue that moves with your voice and a cut's fresh faces do this while you play.
+export function quickNormals() {
+  const P = THREE.BufferGeometry.prototype, slow = P.computeVertexNormals;
+  P.computeVertexNormals = function () {
+    const at = this.attributes.position, ix = this.index;
+    if (!at || at.isInterleavedBufferAttribute || !(at.array instanceof Float32Array) || at.itemSize !== 3) return slow.call(this);
+    let nor = this.attributes.normal;
+    if (nor && (nor.isInterleavedBufferAttribute || !(nor.array instanceof Float32Array) || nor.itemSize !== 3)) return slow.call(this);
+    if (nor) nor.array.fill(0); else this.setAttribute('normal', (nor = new THREE.BufferAttribute(new Float32Array(at.count * 3), 3)));
+    const p = at.array, n = nor.array, I = ix?.array, count = ix ? ix.count : at.count;
+    for (let i = 0; i + 2 < count; i += 3) {
+      const a = (I ? I[i] : i) * 3, b = (I ? I[i + 1] : i + 1) * 3, c = (I ? I[i + 2] : i + 2) * 3;
+      const bx = p[b], by = p[b + 1], bz = p[b + 2], ux = p[c] - bx, uy = p[c + 1] - by, uz = p[c + 2] - bz, vx = p[a] - bx, vy = p[a + 1] - by, vz = p[a + 2] - bz;
+      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+      n[a] += x; n[a + 1] += y; n[a + 2] += z; n[b] += x; n[b + 1] += y; n[b + 2] += z; n[c] += x; n[c + 1] += y; n[c + 2] += z;
+    }
+    for (let i = 0; i < n.length; i += 3) { const l = Math.sqrt(n[i] * n[i] + n[i + 1] * n[i + 1] + n[i + 2] * n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; }
+    nor.needsUpdate = true;
+  };
+}
+
 // The maps you are not on (hidden): where their things are is only worked out now and then, not on every frame
 let dozing = false, tick = 0;
 export function doze(group) {

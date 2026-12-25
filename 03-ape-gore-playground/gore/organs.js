@@ -447,9 +447,11 @@ export function createOrgans(D) {
   }
   // cut through (gore/cut.js): it is just meat now
   function lose(H) { const i = hearts.indexOf(H); if (i >= 0) hearts.splice(i, 1); H.mesh.removeFromParent(); H.mat.dispose(); if (H.piece.ape) H.piece.ape.heart = null; }
+  // the organs that came out of ape id, gone (it is put together anew: index.html rebuildApe)
+  function removeOf(id) { for (const b of loose.filter((o) => o.organ.id === id)) { loose.splice(loose.indexOf(b), 1); forget(b); D.removeBody(b); } }
   function clear() { hearts.length = 0; loose.length = 0; for (const e of [...pulls, ...tugs]) if (e.h) e.h.eye = null; pulls.length = tugs.length = 0; }
   const probe = heartMaterial(D.organWet);   // (its shader is built with the others at load)
   // how your fingers close round what you hold
   const grip = (h) => { if (h.eye) return { index: 0.55, big: 0.5, thumb: 0.6 }; const b = h.held; if (b?.kind !== 'organ') return null; const s = triggerOf(h) * 0.3; return { index: 0.32 + s, big: 0.4 + s, thumb: 0.35 }; };
-  return { hearts, loose, prepare, makeHeart, lose, dropEye, eyeAt, pulls, pick, pluck, grab, step, fromNet, clear, grip, pressed, mats: [probe], HEART, names: NAMES };
+  return { hearts, loose, prepare, makeHeart, lose, dropEye, eyeAt, pulls, pick, pluck, grab, step, fromNet, clear, removeOf, grip, pressed, mats: [probe], HEART, names: NAMES };
 }

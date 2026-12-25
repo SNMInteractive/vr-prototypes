@@ -91,7 +91,7 @@ export function createBatches(scene) {
   }
   // and room for the shapes to come (making a batch bigger sends all of it again)
   function room(mat, verts) {
-    const S = setOf(mat), V = S.bm._nextVertexStart + verts, I = S.bm._nextIndexStart + verts * 2;
+    const S = setOf(mat), V = S.bm._nextVertexStart + verts, I = S.bm._nextIndexStart + verts * 4;
     if (V <= S.maxV && I <= S.maxI) return;
     S.maxV = Math.max(S.maxV, V); S.maxI = Math.max(S.maxI, I);
     if (S.bm._geometryInitialized) S.bm.setGeometrySize(S.maxV, S.maxI);

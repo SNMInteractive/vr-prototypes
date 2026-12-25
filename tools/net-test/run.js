@@ -618,7 +618,7 @@ async function jawsawChecks(browser) {
   await A.evaluate(async () => { await X.press('right', 'trigger', 0); await X.press('right', 'squeeze', 0); await X.frames(5); });
   ok(await until(B, (n) => !X.w.theirs.get(n)?.R, nA) && await A.evaluate(() => !X.w.hands.R && [...X.w.items.values()].some((i) => i.kind === 'jawsaw')), 'let go it falls and lies there');
   await A.evaluate(() => { for (const p of X.w.pads) if (p.kind === 'jawsaw') p.t = 0; });
-  await A.evaluate(() => X.take('jawsaw'));
+  await A.evaluate(async () => { window.__xr.controllers.left.position.y = 1.5; await X.frames(3); await X.take('jawsaw'); });   // (the other hand off the floor: it held A up, out of reach of the rack)
   await A.evaluate(() => X.press('right', 'trigger', 1));
   ok(await until(A, () => X.w.hands.R?.running && X.w.hands.R.on, null, 12000), 'holding the trigger starts it too');
   await A.evaluate(async () => { await X.press('right', 'trigger', 0); await X.press('right', 'squeeze', 0); });
@@ -2317,6 +2317,40 @@ async function hiccupChecks(browser) {
   }
   console.log('  dead players', JSON.stringify(away));
   ok(away.length >= 5 && away.every((e) => e[2] < 0.1), 'the body of a player who died lies in the same place on every screen');
+  // two cuts, and two hands, that cross on the way (whatever the other one does is heard here a second later)
+  const slow = (code, ms) => Promise.all([C, D].map((p) => p.evaluate(([code, ms]) => { const c = window.__net.client, on = (window.__on ??= c.onEvent); c.onEvent = (k, ...a) => (k === code && ms ? setTimeout(() => on(k, ...a), ms) : on(k, ...a)); }, [code, ms])));
+  const apart = (p) => p.evaluate(() => { const b = window.__net.G.bodies.filter((x) => x.ape?.id === 1); return { parts: b.map((x) => x.pieces.map((q) => q.name).sort().join('+')).sort(), dead: b.some((x) => x.ape.dead), at: Object.fromEntries(b.map((x) => [x.pieces.map((q) => q.name).sort().join('+'), x.obj.position.toArray()])) }; });
+  const slice = (p, tilt, part) => p.evaluate(([tilt, part]) => { const P = window.__proto, V = P.G.camera.position.constructor, q = P.bodies.find((b) => b.ape?.id === 1 && b.pieces.some((x) => x.name === part)).pieces.find((x) => x.name === part), n = new V(tilt, 1, 0.1).normalize(); return !!P.cutting.cut({ d: 1, p: [part], n, q: q.kit.center.clone(), a: new V(0, 0, 1).cross(n).normalize(), lo: -1, hi: 1, v: new V(0, 0.5, 0), k: 0 }); }, [tilt, part]);
+  await slow(2, 1000);
+  const did = await Promise.all([slice(C, 0.1, 'forearm_L'), slice(D, 1.6, 'forearm_L')]);
+  await sleep(1500);
+  const [c0, d0] = [await apart(C), await apart(D)], t0 = Date.now();
+  let [c1, d1] = [c0, d0];
+  while (Date.now() - t0 < 60000) { [c1, d1] = [await apart(C), await apart(D)]; if (Date.now() - t0 > 3000 && JSON.stringify(c1.parts) === JSON.stringify(d1.parts) && c1.dead === d1.dead) break; await sleep(500); }
+  console.log('  crossed cuts', JSON.stringify([did, c0.parts, d0.parts, c1.parts, d1.parts]));
+  await slow(2, 0);
+  ok(did.every(Boolean) && JSON.stringify(c0.parts) !== JSON.stringify(d0.parts) && JSON.stringify(c1.parts) === JSON.stringify(d1.parts) && c1.dead === d1.dead, `a dummy two apes cut at the same moment is soon in the same parts for both (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+  for (const p of [C, D]) await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 });
+  const things = [];
+  for (const how of ['first drops', 'second drops', 'both drop', 'a moment later']) {   // (their grips are open: what isn't dropped at once is a frame later)
+    await slow(7, 0);
+    for (const p of [C, D]) await p.evaluate(() => { const w = window.__proto.armory.debug; window.grab = (at) => { const h = w.hands.R ? null : window.__proto.G.hands[1], was = h.pos.clone(); h.pos.copy(at); const did = w.onGrab(h); h.pos.copy(was); return did; }; w.emptyHands(); w.clearItems(); });
+    await sleep(300);
+    await C.evaluate(() => { const w = window.__proto.armory.debug, i = w.pads.findIndex((p) => p.kind === 'katana'); w.pads[i].t = 0; window.grab(w.pads[i].mesh.position); w.drop('R'); });
+    await D.waitForFunction(() => window.__proto.armory.debug.items.size === 1, null, { timeout: 20000 });
+    await sleep(500);
+    await slow(7, 1000);
+    const go = (p, drop) => p.evaluate((drop) => { const w = window.__proto.armory.debug, did = window.grab([...w.items.values()][0].p); if (drop) w.drop('R'); return did; }, drop);
+    const g = await Promise.all([go(C, how === 'first drops' || how === 'both drop'), go(D, how === 'second drops' || how === 'both drop')]);
+    await sleep(2500);
+    for (const p of [C, D]) await p.waitForFunction(() => [...window.__proto.armory.debug.items.values()].every((i) => i.rest), null, { timeout: 60000 }).catch(() => {});
+    const see = (p) => p.evaluate(() => { const w = window.__proto.armory.debug; return { lie: [...w.items.values()].map((i) => [i.kind, ...i.p.toArray().map((v) => +v.toFixed(1))]), rest: [...w.items.values()].every((i) => i.rest) }; });
+    const [x, y] = [await see(C), await see(D)];
+    things.push([how, g.every(Boolean) && JSON.stringify(x.lie) === JSON.stringify(y.lie) && x.lie.length === 1, x, y]);
+  }
+  await slow(7, 0);
+  console.log('  two hands', JSON.stringify(things));
+  ok(things.every((e) => e[1]), `two apes that take the same weapon at once: there is one of it, in one place (${things.map((e) => e[0] + ' ' + e[1]).join(', ')})`);
   leave(C); leave(D); await C.close(); await D.close();
 }
 

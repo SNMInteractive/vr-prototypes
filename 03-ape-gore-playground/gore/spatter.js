@@ -32,10 +32,11 @@ function gridOf(geo) {
   const P = geo.attributes.position;
   let g = grids.get(P);
   if (g) return g;
-  const ix = geo.index, n = (ix ? ix.count : P.count) / 3, ball = new Float32Array(n * 4), cells = new Map(), T = geo.attributes.tone, U = geo.attributes.toneUv;
+  const ix = geo.index, n = (ix ? ix.count : P.count) / 3, ball = new Float32Array(n * 4), cells = new Map(), tris = new Float32Array(n * 9), T = geo.attributes.tone, U = geo.attributes.toneUv;
   for (let t = 0; t < n; t++) {
     const i = ix ? ix.getX(t * 3) : t * 3, j = ix ? ix.getX(t * 3 + 1) : t * 3 + 1, k = ix ? ix.getX(t * 3 + 2) : t * 3 + 2;
     _a.fromBufferAttribute(P, i); _b.fromBufferAttribute(P, j); _c.fromBufferAttribute(P, k);
+    tris.set([_a.x, _a.y, _a.z, _b.x, _b.y, _b.z, _c.x, _c.y, _c.z], t * 9);
     ball[t * 4 + 3] = -1;
     if (T.getZ(i) < 0.5 || (U.getX(i) === U.getX(j) && U.getY(i) === U.getY(j))) continue;     // (not his painted skin: the inside of the mouth, a cut's lining)
     const x0 = Math.min(_a.x, _b.x, _c.x), x1 = Math.max(_a.x, _b.x, _c.x), y0 = Math.min(_a.y, _b.y, _c.y), y1 = Math.max(_a.y, _b.y, _c.y), z0 = Math.min(_a.z, _b.z, _c.z), z1 = Math.max(_a.z, _b.z, _c.z);
@@ -47,7 +48,7 @@ function gridOf(geo) {
       if (l) l.push(t); else cells.set(h, [t]);
     }
   }
-  g = { n, ball, cells, ix, P };
+  g = { n, ball, cells, ix, P, tris };
   grids.set(P, g);
   return g;
 }
@@ -56,14 +57,44 @@ let near = -1;                 // (which triangle that was)
 export function closest(geo, at, out, nor) {
   const g = gridOf(geo), l = g.cells.get(key(Math.floor(at.x / CELL), Math.floor(at.y / CELL), Math.floor(at.z / CELL)));
   if (!l) return Infinity;
-  let best = Infinity;
-  for (const t of l) {
-    const i = g.ix ? g.ix.getX(t * 3) : t * 3, j = g.ix ? g.ix.getX(t * 3 + 1) : t * 3 + 1, k = g.ix ? g.ix.getX(t * 3 + 2) : t * 3 + 2;
-    _tri.a.fromBufferAttribute(g.P, i); _tri.b.fromBufferAttribute(g.P, j); _tri.c.fromBufferAttribute(g.P, k);
-    _tri.closestPointToPoint(at, _q);
-    const d = _q.distanceToSquared(at);
-    if (d < best) { best = d; near = t; out.copy(_q); _tri.getNormal(nor); }
+  // (plain numbers all the way: this is asked for every drop in the air near a body)
+  const T = g.tris, px = at.x, py = at.y, pz = at.z;
+  let best = Infinity, bx = 0, by = 0, bz = 0;
+  for (let q = 0; q < l.length; q++) {
+    const o = l[q] * 9, ax = T[o], ay = T[o + 1], az = T[o + 2], ux = T[o + 3] - ax, uy = T[o + 4] - ay, uz = T[o + 5] - az, vx = T[o + 6] - ax, vy = T[o + 7] - ay, vz = T[o + 8] - az;
+    // the nearest place on this triangle: a corner, a side or its face (as in three.js Triangle.closestPointToPoint): a + u * one side + v * the other
+    let wx = px - ax, wy = py - ay, wz = pz - az, u = 0, v = 0;
+    const d1 = ux * wx + uy * wy + uz * wz, d2 = vx * wx + vy * wy + vz * wz;
+    if (d1 > 0 || d2 > 0) {
+      wx = px - T[o + 3]; wy = py - T[o + 4]; wz = pz - T[o + 5];
+      const d3 = ux * wx + uy * wy + uz * wz, d4 = vx * wx + vy * wy + vz * wz;
+      if (d3 >= 0 && d4 <= d3) u = 1;
+      else {
+        const vc = d1 * d4 - d3 * d2;
+        if (vc <= 0 && d1 >= 0 && d3 <= 0) u = d1 / (d1 - d3);
+        else {
+          wx = px - T[o + 6]; wy = py - T[o + 7]; wz = pz - T[o + 8];
+          const d5 = ux * wx + uy * wy + uz * wz, d6 = vx * wx + vy * wy + vz * wz;
+          if (d6 >= 0 && d5 <= d6) v = 1;
+          else {
+            const vb = d5 * d2 - d1 * d6;
+            if (vb <= 0 && d2 >= 0 && d6 <= 0) v = d2 / (d2 - d6);
+            else {
+              const va = d3 * d6 - d5 * d4;
+              if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { v = (d4 - d3) / (d4 - d3 + (d5 - d6)); u = 1 - v; }
+              else { const k = 1 / (va + vb + vc); u = vb * k; v = vc * k; }
+            }
+          }
+        }
+      }
+    }
+    const cx = ax + ux * u + vx * v, cy = ay + uy * u + vy * v, cz = az + uz * u + vz * v, d = (cx - px) ** 2 + (cy - py) ** 2 + (cz - pz) ** 2;
+    if (d < best) { best = d; near = l[q]; bx = cx; by = cy; bz = cz; }
   }
+  out.set(bx, by, bz);
+  const o = near * 9;
+  _tri.a.fromArray(T, o); _tri.b.fromArray(T, o + 3); _tri.c.fromArray(T, o + 6);
+  _tri.getNormal(nor);
   best = Math.sqrt(best);
   return _d.subVectors(at, out).dot(nor) < 0 ? -best : best;
 }
