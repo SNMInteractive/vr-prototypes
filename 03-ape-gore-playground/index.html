@@ -5931,6 +5931,8 @@ function wornKnob() {   // paint rubbed off a wooden knob where the hands come d
   _knob = new THREE.CanvasTexture(c); _knob.colorSpace = THREE.SRGBColorSpace;
   return _knob;
 }
+// Pieces of a prop that never move on their own: one mesh for each material.
+function oneMesh(parent, pieces) { const still = new THREE.Group(); still.add(...pieces); parent.add(still); mergeStill(still); }
 function makeMapButton(parent, pos, yaw, label, sub, color, onPress, colliderList) {
   const g = new THREE.Group();
   g.position.copy(pos);
@@ -5947,7 +5949,8 @@ function makeMapButton(parent, pos, yaw, label, sub, color, onPress, colliderLis
   const sign = makeSign([{ text: label, size: 96, color: '#efe4c6' }], 0.72, 0.34, { bg: '#' + K.clone().multiplyScalar(0.42).getHexString(), tilt: 2.5 });
   sign.position.set(0, 1.42, -0.05);
   const stick = new THREE.Mesh(hewn(-0.025, 0.84, -0.115, 0.025, 1.5, -0.072, 1, 0.008), wood);
-  g.add(ped, stump, hoop, rim, cap, sign, stick);
+  g.add(ped, cap, sign);
+  oneMesh(g, [stump, stick, hoop, rim]);
   g.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(ped);
   colliderList.push({ min: box.min.clone(), max: box.max.clone() });
@@ -6058,6 +6061,8 @@ function makeModePicker(parent, pos, yaw, modes, onGo, colliderList) {
   colliderList.push({ min: bb.min.clone(), max: new THREE.Vector3(bb.max.x, H - 0.04, bb.max.z) });
   const fb = new THREE.Box3().setFromObject(frame);   // the screen (thin, behind the deck), from its bottom edge up
   colliderList.push({ min: new THREE.Vector3(fb.min.x, H + 0.2, fb.min.z), max: fb.max.clone() });
+  oneMesh(g, g.children.filter((o) => o.isMesh && o !== body && (o.material === wood || o.material === iron)));
+  oneMesh(deck, [top, goRim]);
   modePickers.push(pk);
   return pk;
 }

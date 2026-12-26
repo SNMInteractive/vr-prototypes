@@ -4,6 +4,8 @@
 // edit the code, MIC mutes or unmutes your voice. On the desktop page you can click the keys.
 import * as THREE from 'three';
 import { PAINT, SCREEN } from '../look/handmade.js';
+import { TEX } from '../look/textures.js';
+import { mergeStill } from '../look/speed.js';
 
 const POS = new THREE.Vector3(-1.75, 0, 2.15);   // the playground's: on the floor, left of spawn (the mirror is on the right)
 const MAX_CODE = 6;
@@ -48,7 +50,7 @@ export function createTerminal(G, net, actions, at = {}) {
   };
 
   // crate desk: planks with dark gaps, corner posts
-  const wood = lam(0x8a5a32), woodDark = lam(0x5a3a20);
+  const wood = lam(0xb08a68, TEX.planks()), woodDark = lam(0x5e4a3c, TEX.planks());
   box(0.9, 0.42, 0.56, woodDark, 0, 0.21, 0);
   for (let i = 0; i < 4; i++) box(0.88, 0.085, 0.565, wood, 0, 0.055 + i * 0.1, 0);
   for (const x of [-0.43, 0.43]) for (const z of [-0.27, 0.27]) box(0.05, 0.43, 0.05, woodDark, x, 0.215, z);
@@ -96,6 +98,9 @@ export function createTerminal(G, net, actions, at = {}) {
   addCollider(root.children[0]);
   const monitorBox = root.children.find((o) => o.isMesh && o.geometry.parameters?.width === 0.52);
   if (monitorBox) addCollider(monitorBox);
+  const still = new THREE.Group();   // the desk and the shell: one mesh for each colour
+  still.add(...root.children.filter((o) => o.isMesh && o.material.isMeshLambertMaterial));
+  root.add(still); mergeStill(still);
 
   // ---------- drawing ----------
   let code = '', dirty = true, blink = 0, notice = '', noticeT = 0;
