@@ -10,6 +10,7 @@
 // guns point down -z with their top up +y, the blades stand up +y with the cutting edge toward +x, and the
 // origin is the middle of the fist.
 import * as THREE from 'three';
+import { PAINT } from '../look/handmade.js';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { NOISE } from '../look/textures.js';
 import { oneByOne } from '../look/pieces.js';
@@ -313,8 +314,8 @@ export function createWeapons(G) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(0.036, 0.036), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
     m.userData.draw = (n) => {
       const x = c.getContext('2d');
-      x.fillStyle = '#120a08'; x.fillRect(0, 0, 64, 64); x.strokeStyle = n ? '#ffb040' : '#ff3a20'; x.lineWidth = 6; x.strokeRect(3, 3, 58, 58);
-      x.fillStyle = n ? '#ffe0a0' : '#ff3a20'; x.font = 'bold 46px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(n), 32, 35);
+      x.fillStyle = '#17110d'; x.fillRect(0, 0, 64, 64);
+      x.fillStyle = n ? '#ffe0a0' : '#ff3a20'; x.font = `62px ${PAINT}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(n), 32, 36);
       tex.needsUpdate = true;
     };
     return m;

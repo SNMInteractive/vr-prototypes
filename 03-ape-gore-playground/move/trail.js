@@ -2,6 +2,7 @@
 // painted along the playground's back wall, spaced like the slaps of a run (move/wallrun.js), and a sign over
 // where you start that says how. Paint only: nothing to bump into, one draw for the paint and one for the sign.
 import * as THREE from 'three';
+import { makeSign, MARKER } from '../look/handmade.js';
 
 const UNIT = 5, HIGH = 1.7, PX = 1024;                 // m of wall and px per piece of the pattern: four slaps
 const PAINT = '#e6c478';
@@ -38,19 +39,8 @@ function paint() {
   return t;
 }
 
-function signTexture() {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 200;
-  const x = c.getContext('2d');
-  x.fillStyle = '#1c1512'; x.fillRect(0, 0, 1024, 200); x.strokeStyle = '#d8a040'; x.lineWidth = 8; x.strokeRect(10, 10, 1004, 180);
-  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#ffd77a'; x.font = 'bold 78px monospace'; x.fillText('WALL RUN >>>', 512, 70);
-  x.fillStyle = '#f2e2b0'; x.font = 'bold 34px monospace'; x.fillText('JUMP ALONG THE WALL, THEN SLAP IT:', 512, 124); x.fillText('LEFT, RIGHT, LEFT, RIGHT', 512, 162);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
-}
-
 // wall: { x0 -> x1: where the run starts and ends, z: the wall's face, n: which way it looks along z (-1 or 1) }
-export function buildWallTrail(world, { x0, x1, z, n, y = 0.55, sign = 2.75 }) {
+export function buildWallTrail(world, { x0, x1, z, n, y = 0.55, sign = 2.75, look = null }) {
   const long = Math.abs(x1 - x0), yaw = n < 0 ? Math.PI : 0, group = new THREE.Group();
   group.name = 'WallRunTrail';
   const geo = new THREE.PlaneGeometry(long, HIGH), uv = geo.attributes.uv;
@@ -58,7 +48,7 @@ export function buildWallTrail(world, { x0, x1, z, n, y = 0.55, sign = 2.75 }) {
   const trail = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: paint(), color: 0xffffff, emissive: 0x4a3a1c, transparent: true, opacity: 0.95, depthWrite: false }));
   trail.position.set((x0 + x1) / 2, y + HIGH / 2, z + n * 0.012); trail.rotation.y = yaw;
   trail.renderOrder = 3;   // (after the wall)
-  const board = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6 * 200 / 1024), new THREE.MeshBasicMaterial({ map: signTexture(), toneMapped: false }));
+  const board = makeSign([{ text: 'WALL RUN →', size: 120 }, { text: 'jump along it and slap: left, right, left, right', size: 42, font: MARKER, color: '#8e2015' }], 2.6, 0.55, { style: 'enamel', bg: '#c4b489', surface: look });
   const to = Math.sign(x1 - x0);
   board.position.set(x0 + to * 1.6, sign, z + n * 0.03); board.rotation.y = yaw;
   group.add(trail, board);

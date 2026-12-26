@@ -111,7 +111,7 @@ const crateTex = (label) => once(`crate${label}`, () => relief(512, (c, h, n) =>
       grainLines(c, h, n, r, i * hh + 3, (i + 1) * hh - 3, '58,34,14', '226,190,140', 30);
       for (const [x, s] of [[c, '#20120a'], [h, g(0)]]) { x.fillStyle = s; x.fillRect(0, i * hh - 3, n, 7); }
     }
-    c.fillStyle = 'rgba(112,24,18,0.82)'; c.font = 'bold 104px monospace'; c.textAlign = 'center'; if (label) c.fillText(label, n / 2, n / 2 + 36);
+    c.fillStyle = 'rgba(112,24,18,0.82)'; c.font = '118px "Ape Stencil", sans-serif'; c.textAlign = 'center'; if (label) c.fillText(label, n / 2, n / 2 + 36);
     const r = seeded(806);
     for (const x0 of [0, n - 58]) {
       for (const [x, s] of [[c, 'rgba(20,10,4,0.5)'], [h, g(60)]]) { x.fillStyle = s; x.fillRect(x0 ? x0 - 5 : 0, 0, 63, n); }
@@ -184,6 +184,26 @@ export const TEX = {
     }
     dots(c, h, n, seeded(12), [['#1a0e06', 60, 1, 5, 0.3, 60, 0.4]]);
   }, { depth: 1.9, cavity: 0.9, shine: (v, l) => 0.25 + 0.5 * l })),
+  // a floor of old boards (2.5 m): no two as wide, the joints anywhere, some darker, trodden pale down the middle
+  boards: once('boards', () => relief(1024, (c, h, n) => {
+    const rr = seeded(640), w = []; let sum = 0;
+    while (w.length < 13) { const k = 0.7 + rr() * 0.8; w.push(k); sum += k; }
+    let y = 0;
+    w.forEach((k, i) => {
+      const r = seeded(660 + i), hh = k / sum * n, joints = [r() * n, 0]; joints[1] = (joints[0] + n * (0.35 + r() * 0.3)) % n;
+      const [a, b] = joints.sort((p, q) => p - q);
+      for (const [x0, x1, s] of [[a, b, 1], [b, a + n, 2]]) {   // two boards end to end
+        const v = r() * 44 - 26, up = 140 + r() * 60 | 0;
+        for (const o of [0, -n]) { c.fillStyle = rgb([132 + r() * 0, 97, 66], v); c.fillRect(x0 + o, y, x1 - x0, hh); h.fillStyle = g(up); h.fillRect(x0 + o, y, x1 - x0, hh); }
+        if (r() < 0.4) { const kx = x0 + (x1 - x0) * (0.15 + r() * 0.7), ky = y + hh * (0.25 + r() * 0.5), q = 0.6 + r() * 0.9; for (const o of [0, -n]) for (let m = 4; m > 0; m--) for (const [x, st] of [[c, m % 2 ? '#3a2314' : '#6b4629'], [h, g(m % 2 ? 90 : 170)]]) { x.fillStyle = st; x.beginPath(); x.ellipse(kx + o, ky, m * 5 * q, m * 2.7 * q, r() * 0.3, 0, 7); x.fill(); } }
+        for (const o of [0, -n]) { for (const [x, st] of [[c, '#150c06'], [h, g(0)]]) { x.fillStyle = st; x.fillRect(x0 + o, y, 4, hh); } for (const nx of [x0 + 14 + r() * 5, x1 - 14 - r() * 5]) for (const f of hh > 70 ? [0.25, 0.75] : [0.5]) for (const [x, st] of [[c, '#3c3632'], [h, g(20)]]) { x.fillStyle = st; x.beginPath(); x.arc(nx + o, y + hh * (f + (r() - 0.5) * 0.1), 4, 0, 7); x.fill(); } }
+      }
+      grainLines(c, h, n, r, y + 4, y + hh - 3, '34,18,8', '190,146,100', hh * 0.5 | 0);
+      const gap = 3 + r() * 4; for (const [x, st] of [[c, '#150c06'], [h, g(0)]]) { x.fillStyle = st; x.fillRect(0, y, n, gap); }
+      y += hh;
+    });
+    dots(c, h, n, seeded(13), [['#1a0e06', 90, 1, 5, 0.3, 60, 0.4], ['#0e0805', 7, 20, 90, 0.12], ['#d8b080', 6, 30, 110, 0.07]]);
+  }, { depth: 1.7, cavity: 0.8, shine: (v, l) => 0.2 + 0.55 * l })),
   // poured concrete (4 m): seams, cracks, patches worn smooth, old spills
   concrete: once('concrete', () => relief(1024, (c, h, n) => {
     const r = seeded(61);

@@ -5,17 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ape gore playground</title>
 <style>
-  body { margin: 0; padding: 40px; background: #0b0c0e; color: #ddd; font-family: system-ui, sans-serif; font-size: 22px; }
-  h1 { font-size: 30px; margin-top: 0; }
-  a { display: block; margin: 14px 0; padding: 28px 30px; background: #1c1f24; color: #fff; text-decoration: none; border-radius: 10px; max-width: 640px; font-size: 28px; }
-  a:hover, a:focus { background: #2c3139; }
-  small { color: #999; display: block; margin-top: 8px; font-size: 16px; }
+  @font-face { font-family: Londrina; src: url(03-ape-gore-playground/assets/fonts/londrina-solid-900.woff2); }
+  @font-face { font-family: Marker; src: url(03-ape-gore-playground/assets/fonts/permanent-marker.woff2); }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; padding: 7vh 6vw 40px; color: #e9dfc6; font: 21px/1.45 Georgia, serif;
+    background: #0a0c0d url(03-ape-gore-playground/assets/start.webp) 68% 50% / cover no-repeat fixed; }
+  h1 { margin: 0; font: 900 clamp(64px, 11vw, 150px)/.84 Londrina, Impact, sans-serif; text-transform: uppercase; color: #e8dcc0; text-shadow: 4px 5px 0 #14100c; }
+  h1 span { display: block; }
+  h1 span:nth-child(2) { color: #b3261c; margin-left: .22em; transform: rotate(-1.6deg); }
+  h1 span:nth-child(3) { font-size: .52em; margin: .12em 0 0 .1em; }
+  .play { display: inline-block; margin: 38px 0 0 6px; padding: 10px 62px 14px 54px; font: 900 62px/1 Londrina, Impact, sans-serif; color: #1d130a; background: #d99a2b; text-decoration: none;
+    transform: rotate(-1.3deg); clip-path: polygon(1% 6%, 34% 2%, 71% 5%, 99% 0, 98% 41%, 100% 93%, 62% 97%, 30% 95%, 2% 100%, 0 52%); }
+  .play:hover, .play:focus { background: #f0b545; }
+  p { max-width: 21em; margin: 26px 0 0 8px; text-shadow: 0 1px 3px #000, 0 0 12px #000; }
+  .note { font-family: Marker, cursive; font-size: 19px; color: #d8c9a0; transform: rotate(-.7deg); }
+  .small { font-size: 16px; }
+  .small a { color: #d8c9a0; }
 </style>
 </head>
 <body>
-<h1>Ape gore playground</h1>
-<p>Open on the Quest browser, press Play, then Enter VR.</p>
-<a href="03-ape-gore-playground/">Play<small>Move as a legless ape by pushing off with your hands. Grip to grab ape dummies, pull one apart with both grips to rip it in half. A rack of weapons: katana, sword, axe, dagger, guns and molotovs. Blades cut through any part of a body. Low gravity. Mirror at spawn. Right-wrist watch: volume and brightness. Y: reset dummies.</small></a>
-<a href="03-ape-gore-playground/?scene=goretest">Gore test scene<small>One torn limb end and one body wound, for checking the flesh look. Add &amp;gore=low for reduced gore.</small></a>
+<h1><span>Ape</span><span>gore</span><span>playground</span></h1>
+<a class="play" href="03-ape-gore-playground/">Play</a>
+<p class="note">quest browser, press play, then enter vr</p>
+<p>You have no legs. Push off the floor with your hands. Grab an ape with both grips and pull.</p>
+<p class="small"><a href="03-ape-gore-playground/?gore=low">Less gore</a> &nbsp; <a href="03-ape-gore-playground/?scene=goretest">Gore test scene</a></p>
 </body>
 </html>
