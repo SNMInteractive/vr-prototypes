@@ -3,6 +3,9 @@
 // digits type a room code (up to 6), JOIN goes to that room, PUB back to the public room, DEL / CLR
 // edit the code, MIC mutes or unmutes your voice. On the desktop page you can click the keys.
 import * as THREE from 'three';
+import { PAINT, SCREEN } from '../look/handmade.js';
+import { TEX } from '../look/textures.js';
+import { mergeStill } from '../look/speed.js';
 
 const POS = new THREE.Vector3(-1.75, 0, 2.15);   // the playground's: on the floor, left of spawn (the mirror is on the right)
 const MAX_CODE = 6;
@@ -47,7 +50,7 @@ export function createTerminal(G, net, actions, at = {}) {
   };
 
   // crate desk: planks with dark gaps, corner posts
-  const wood = lam(0x8a5a32), woodDark = lam(0x5a3a20);
+  const wood = lam(0xb08a68, TEX.planks()), woodDark = lam(0x5e4a3c, TEX.planks());
   box(0.9, 0.42, 0.56, woodDark, 0, 0.21, 0);
   for (let i = 0; i < 4; i++) box(0.88, 0.085, 0.565, wood, 0, 0.055 + i * 0.1, 0);
   for (const x of [-0.43, 0.43]) for (const z of [-0.27, 0.27]) box(0.05, 0.43, 0.05, woodDark, x, 0.215, z);
@@ -95,6 +98,9 @@ export function createTerminal(G, net, actions, at = {}) {
   addCollider(root.children[0]);
   const monitorBox = root.children.find((o) => o.isMesh && o.geometry.parameters?.width === 0.52);
   if (monitorBox) addCollider(monitorBox);
+  const still = new THREE.Group();   // the desk and the shell: one mesh for each colour
+  still.add(...root.children.filter((o) => o.isMesh && o.material.isMeshLambertMaterial));
+  root.add(still); mergeStill(still);
 
   // ---------- drawing ----------
   let code = '', dirty = true, blink = 0, notice = '', noticeT = 0;
@@ -112,7 +118,7 @@ export function createTerminal(G, net, actions, at = {}) {
       c.fillStyle = lit ? 'rgba(0,0,0,0.25)' : 'rgba(0,0,0,0.18)';
       c.beginPath(); c.roundRect(x, y + h - 10, w, 10, [0, 0, 14, 14]); c.fill();
       c.fillStyle = lit ? '#000' : special ? '#fff' : '#1c1c1c';
-      c.font = `bold ${special ? 30 : 46}px monospace`;
+      c.font = `${special ? 32 : 54}px ${PAINT}`;
       c.fillText(k.label === 'MIC' && net.voice?.muted ? 'MUTED' : k.label, x + w / 2, y + h / 2 - 2);
     }
     keys.tex.needsUpdate = true;
@@ -123,21 +129,21 @@ export function createTerminal(G, net, actions, at = {}) {
     for (let y = 0; y < 384; y += 4) { c.fillStyle = 'rgba(255,160,40,0.035)'; c.fillRect(0, y, 512, 2); }   // scanlines
     const amber = '#ffb340', dim = '#a8701e';
     c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-    c.fillStyle = amber; c.font = 'bold 40px monospace';
+    c.fillStyle = amber; c.font = `54px ${SCREEN}`;
     c.fillText('APE NET', 24, 52);
-    c.font = '22px monospace'; c.fillStyle = dim;
+    c.font = `30px ${SCREEN}`; c.fillStyle = dim;
     c.fillText(`REGION ${net.region.toUpperCase()}`, 330, 50);
-    c.fillStyle = amber; c.font = 'bold 26px monospace';
+    c.fillStyle = amber; c.font = `35px ${SCREEN}`;
     const status = net.joined ? 'ONLINE' : net.status;
     c.fillText(`STATUS  ${status}`, 24, 100);
     c.fillText(`ROOM    ${net.joined ? net.room : '-'}`, 24, 136);
     c.fillText(`APES    ${net.joined ? `${net.players} / ${net.max}` : '-'}`, 24, 172);
     const v = net.voice;
     c.fillText(`VOICE   ${!v?.supported ? 'NOT SUPPORTED' : v.muted ? 'MIC MUTED' : G.voice.stream ? 'MIC ON' : 'MIC OFF (ENTER VR)'}`, 24, 208);
-    c.fillStyle = '#ffd890'; c.font = 'bold 40px monospace';
+    c.fillStyle = '#ffd890'; c.font = `54px ${SCREEN}`;
     const cursor = blink % 1 < 0.5 ? '_' : ' ';
     c.fillText(`CODE> ${code}${code.length < MAX_CODE ? cursor : ''}`, 24, 268);
-    c.font = '18px monospace'; c.fillStyle = notice ? '#ff7a4a' : dim;
+    c.font = `24px ${SCREEN}`; c.fillStyle = notice ? '#ff7a4a' : dim;
     const msg = notice || net.error || 'TYPE A CODE, THEN JOIN';
     c.fillText(msg.slice(0, 36), 24, 316);
     c.fillStyle = dim;

@@ -12,6 +12,7 @@
 // and their flashlight: the torch in their hand with its lit glass and glare (look/torch.js) and a faint beam for
 // everyone, and real light from the two nearest.
 import * as THREE from 'three';
+import { letters, handLine, daub, MARKER } from '../look/handmade.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { shrinkPlayerHands } from '../look/hands.js';
 import { loadTorch, TORCH_IN_FIST } from '../look/torch.js';
@@ -51,9 +52,9 @@ export function createRemoteApes(G) {
     const c = document.createElement('canvas');
     c.width = 256; c.height = 64;
     const x = c.getContext('2d');
-    x.fillStyle = 'rgba(10,12,16,0.7)'; x.beginPath(); x.roundRect(4, 8, 248, 48, 24); x.fill();
-    x.fillStyle = '#' + new THREE.Color(color).getHexString(); x.beginPath(); x.arc(36, 32, 12, 0, Math.PI * 2); x.fill();
-    x.fillStyle = '#fff'; x.font = 'bold 30px monospace'; x.textAlign = 'center'; x.fillText(`APE ${nr}`, 140, 43);
+    handLine(x, 30, 33, 226, 31, 40, 'rgba(12,10,9,0.72)', nr);   // a swipe of paint, the coat's colour, the name
+    daub(x, 46, 32, 13, color, nr);
+    letters(x, `ape ${nr}`, 142, 32, 36, { font: MARKER, color: '#f3ead2', maxW: 150 });
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false }));

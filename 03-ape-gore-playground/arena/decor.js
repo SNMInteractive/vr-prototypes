@@ -2,6 +2,7 @@
 // lockers and stores in the Meatworks. Props from look/decor.js, put where nothing stands yet and away from the pads.
 import { createDecor } from '../look/decor.js';
 import { FACE } from './build.js';
+import { createScribbles } from '../look/handmade.js';
 
 const kit = (B, surface, M, seed) => createDecor({ surface, put: B.put, collide: B.collide, colliders: B.colliders, M: { wood: M.wood ?? M.crate, dark: M.wood ? M.dark : M.iron, metal: M.iron, bone: M.bone }, seed });
 
@@ -19,6 +20,10 @@ export function dressArenaLobby(B, surface, M, R) {
   D.sack(-8.55, -6.5); D.sack(-5.8, -6.6, 0, 0.9, 'cream');
   D.table(-3.4, 4.6, 0.5); D.bucket(-0.4, 6.6, 'brown', 'wine');
   D.candelabra(1.3, 6.55, null);
+  const on = createScribbles(surface, B.put);
+  on('tally', R.x0, 1.0, 5.3, east, 1.0); on('hands', R.x1, 1.0, -4.0, west, 1.0); on('him', 3.6, 1.0, R.z1, north, 0.9); on('paintHands', -7.6, 1.2, R.z1, north, 1.0);
+  for (const [x, y, z, ry, w] of [[R.x0, 3.0, -1.6, east, 2], [R.x1, 3.2, 1.6, west, 1.8], [-6.8, 3.1, R.z1, north, 2]]) on('damp', x, y, z, ry, w, 2.2);
+  for (const x of [-3.95, 3.95]) on('soot', x, 2.6, R.z0, south, 1.6, 2.6);
 }
 
 export function dressPit(B, surface, M, { turn, OUT, HALF, GATE, TOWER, CELL }) {
@@ -43,6 +48,9 @@ export function dressMeatworks(B, surface, M, { X0, X1, Z0, Z1, N0, S1, T, COLD 
   const on = (x, y, z, ry, w, h, fn) => { if (D.fitsWall(x, y, z, ry, w, h)) fn(x, y, z, ry); };
   const pic = (name, x, y, z, ry, s = 0.8, t = 0.03) => on(x, y, z, ry, s, s, () => D.picture(name, x, y, z, ry, s, s, t));
   const hooks = (x, z, ry, things, y = 1.7) => on(x, y - 0.3, z, ry, things.length * 0.42, 0.9, () => D.hooks(x, y, z, ry, things));
+  const mark = createScribbles(surface, B.put);
+  mark('hands', -11.6, 1.1, Z0, south, 1.0); mark('tally', X0, 1.0, 1.6, east, 0.9); mark('dontrun', 8.4, 1.2, Z1, north, 1.0); mark('hears', X1, 1.2, 0.4, west, 1.1);
+  for (const [x, z, ry] of [[-14.6, Z0, south], [6.2, Z0, south], [X0, -4.2, east], [X1, 7.0, west], [-10.8, Z1, north], [X0, 22.6, east], [X1, -22.4, west], [3.4, N0, south]]) mark('drips', x, 3.0, z, ry, 2.2, 2.6);
   // the main hall, under the walkways
   pic('washHands', -7.4, 1.5, Z0, south, 0.8, -0.03); pic('clock', 3.0, 1.6, Z0, south, 0.6, 0); hooks(0.4, Z0, south, ['apron', 'cleaver', 'apron', 'saw']); hooks(-17.8, Z0, south, ['apron', 'apron', 'cleaver']);
   pic('caution', -6.6, 1.5, Z1, north); pic('cheese', 2.8, 1.5, Z1, north, 0.8, -0.04); hooks(-3.6, Z1, north, ['cleaver', 'apron', 'saw']);

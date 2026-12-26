@@ -8,6 +8,7 @@
 //     takes the track and where it is from the room's master (net.js sends it with the room state).
 // The music runs on the audio clock while you are elsewhere, so it has moved on when you come back.
 import * as THREE from 'three';
+import { letters, MARKER } from '../look/handmade.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 export const RADIO_TRACKS = [
@@ -141,19 +142,10 @@ export function buildBoombox(G, opts) {
   // ---- the sign on the wall: what is playing ----
   function drawSign() {
     if (!opts.sign) return;
-    const c = opts.sign.material.map.image, x = c.getContext('2d'), w = c.width, h = c.height;
-    x.fillStyle = '#1a120c'; x.fillRect(0, 0, w, h);
-    x.strokeStyle = '#d8843a'; x.lineWidth = 8; x.strokeRect(6, 6, w - 12, h - 12);
-    x.textAlign = 'center'; x.textBaseline = 'middle';
-    const line = (text, size, y, color) => {
-      x.font = `bold ${size}px monospace`;
-      const fit = (w * 0.9) / Math.max(1, x.measureText(text).width);
-      if (fit < 1) x.font = `bold ${Math.floor(size * fit)}px monospace`;
-      x.fillStyle = color; x.fillText(text, w / 2, y);
-    };
-    line(state.playing ? 'NOW PLAYING' : 'PAUSED', Math.round(h * 0.25), h * 0.3, '#d8843a');
-    line(`${state.playing ? '▶' : 'II'} ${RADIO_TRACKS[state.track].name}`, Math.round(h * 0.36), h * 0.66, '#f2e2b0');
-    opts.sign.material.map.needsUpdate = true;
+    const x = opts.sign.clear(), w = x.canvas.width, h = x.canvas.height;
+    letters(x, state.playing ? 'now playing' : 'paused', w / 2, h * 0.28, h * 0.24, { font: MARKER, color: '#e0905a' });
+    letters(x, RADIO_TRACKS[state.track].name, w / 2, h * 0.66, h * 0.4, { font: MARKER, color: '#e9e6d8', maxW: w * 0.88 });
+    opts.sign.done();
   }
   drawSign();
 

@@ -5,6 +5,7 @@
 // them) and the packing room (rows of shelves), through the south wall the loading dock (trucks, a container). Each has
 // doors under the hall's walkway, and the smokehouse and the dock a door up on it.
 import * as THREE from 'three';
+import { PAINT, MARKER } from '../look/handmade.js';
 import { createBuilder, seeded, canvas, scatterBones, splat, FACE } from './build.js';
 import { createSurface } from '../look/surface.js';
 import { dressMeatworks } from './decor.js';
@@ -279,7 +280,7 @@ export function buildMeatworks(parent) {
       shade(x, 25.6, 2.7, 9.8);
       box2(x - 2.0, 0, S1 - 0.1, x + 2.0, 3.7, S1 - 0.02, M.steel, false); for (let y = 0.3; y < 3.7; y += 0.37) box2(x - 2.0, y, S1 - 0.14, x + 2.0, y + 0.05, S1 - 0.1, M.iron, false);   // the roller door
       for (const s of [-1, 1]) box2(x + s * 2.1 - 0.12, 0, S1 - 0.2, x + s * 2.1 + 0.12, 3.8, S1, M.stripe, false, 1); box2(x - 2.22, 3.8, S1 - 0.2, x + 2.22, 4.05, S1, M.stripe, false, 1);
-      place(sign([{ text: plate, size: 100, color: '#ffd77a' }], 1.5, 0.5, { bg: '#241c14' }), x, 4.4, S1 - 0.02, FACE.north);
+      place(sign([{ text: plate, size: 104 }], 1.5, 0.5, { style: 'enamel', bg: '#c9b98a' }), x, 4.4, S1 - 0.02, FACE.north);
     }
     { const x = 5.2, z = 22.4;   // a fork lift, left where it stood
       box2(x - 0.55, 0.25, z - 0.9, x + 0.55, 0.95, z + 0.8, M.yellow); box2(x - 0.5, 0.95, z + 0.35, x + 0.5, 1.25, z + 0.78, M.iron); box2(x - 0.3, 0.95, z - 0.15, x + 0.3, 1.1, z + 0.35, M.dark);
@@ -292,11 +293,11 @@ export function buildMeatworks(parent) {
     for (const [x, z] of [[-14.1, -19.6], [5.3, -19.2], [-6.8, 21.6], [8.4, 26.6]]) { box(x, 0.012, z, 0.9, 0.024, 0.9, M.iron, false); for (let k = 0; k < 5; k++) box(x - 0.32 + k * 0.16, 0.028, z, 0.07, 0.02, 0.76, M.dark, false); splat(B, x + 0.2, z + 0.4, 2.0, k0()); }
     for (let i = 0; i < 18; i++) splat(B, X0 + 2 + rnd() * 38, (i % 2 ? 1 : -1) * (Z1 + 2 + rnd() * 13), 0.9 + rnd() * 1.6, k0());
     scatterBones(B, M.bone, -20.0, -30.2, 9, 1.3, 11); scatterBones(B, M.bone, 18.6, -29.9, 8, 1.3, 12); scatterBones(B, M.bone, 9.6, 23.6, 8, 1.3, 13); scatterBones(B, M.bone, -18.6, 30.2, 7, 1.0, 14);
-    const over = (text, x, z, face) => place(sign([{ text, size: 74, color: '#ffd77a' }], 2.3, 0.42, { bg: '#5a1410' }), x, 1.75, z, face);   // beside a doorway, under the walkway
+    const over = (text, x, z, face) => place(sign([{ text, size: 78, color: '#f0e6cc' }], 2.3, 0.42, { style: 'enamel', bg: '#7a2018' }), x, 1.75, z, face);   // beside a doorway, under the walkway
     over('SMOKEHOUSE', -14.1, Z0 + 0.02, FACE.south); over('PACKING', 9.7, Z0 + 0.02, FACE.south); over('LOADING DOCK', -14.1, Z1 - 0.02, FACE.north); over('LOADING DOCK', 9.7, Z1 - 0.02, FACE.north);
     for (const x of [-14.1, 9.7]) { over('MAIN HALL', x, Z0 - T - 0.02, FACE.north); over('MAIN HALL', x, Z1 + T + 0.02, FACE.south); }
-    place(sign([{ text: 'NO NAKED FLAMES', size: 72, color: '#1a1a1a' }], 2.6, 0.5, { bg: '#d8a81c', border: '#1a1a1a' }), -11.2, 3.2, N0 + 0.02, FACE.south);
-    place(sign([{ text: 'WE DELIVER', size: 96, color: '#ffd77a' }, { text: 'EVERY LAST PIECE', size: 48 }], 3.4, 0.9, { bg: '#5a1410' }), 4.4, 3.4, S1 - 0.02, FACE.north);
+    place(sign([{ text: 'NO NAKED FLAMES', size: 80 }], 2.6, 0.5, { style: 'enamel', bg: '#cf9f22' }), -11.2, 3.2, N0 + 0.02, FACE.south);
+    place(sign([{ text: 'WE DELIVER', size: 130, font: PAINT, color: '#f0e6cc' }, { text: 'every last piece', size: 56, font: PAINT, color: '#e9b53c' }], 3.4, 0.9, { style: 'enamel', bg: '#7a2018' }), 4.4, 3.4, S1 - 0.02, FACE.north);
   }
 
   // ---- pipes, lamps, drains, signs ----
@@ -307,10 +308,10 @@ export function buildMeatworks(parent) {
   function k0() { return rnd() * 6; }
   for (let i = 0; i < 16; i++) splat(B, X0 + 2 + rnd() * 38, Z0 + 3 + rnd() * 22, 0.9 + rnd() * 1.7, rnd() * 6);
   scatterBones(B, M.bone, -19.4, -11.5, 9, 1.4, 5); scatterBones(B, M.bone, 19.6, 0.4, 9, 1.3, 6); scatterBones(B, M.bone, 3.0, 11.2, 7, 1.2, 9);
-  place(sign([{ text: 'KEEP YOUR HANDS OUT', size: 72, color: '#1a1a1a' }, { text: 'OF THE GRINDER', size: 72, color: '#1a1a1a' }], 2.9, 0.85, { bg: '#d8a81c', border: '#1a1a1a' }), X0 + 0.02, 4.0, 0, FACE.east);
-  place(sign([{ text: 'COLD ROOM', size: 92, color: '#e8f8ff' }], 2.2, 0.5, { bg: '#1c4a68', border: '#e8f8ff' }), COLD - 0.32, 3.25, 0, FACE.west);
-  place(sign([{ text: '0 DAYS', size: 110, color: '#c02418' }, { text: 'SINCE THE LAST ACCIDENT', size: 42, color: '#1a1a1a' }], 2.3, 0.85, { bg: '#e8e4d4', border: '#c02418' }), -5, 1.5, Z0 + 0.02, FACE.south);
-  place(sign([{ text: 'THE MEATWORKS', size: 90, color: '#ffd77a' }, { text: 'FRESH EVERY DAY', size: 46 }], 3.6, 0.9, { bg: '#5a1410' }), -12, 4.1, Z1 - 0.02, FACE.north);
+  place(sign([{ text: 'KEEP YOUR HANDS OUT', size: 80 }, { text: 'OF THE GRINDER', size: 80 }], 2.9, 0.85, { style: 'enamel', bg: '#cf9f22' }), X0 + 0.02, 4.0, 0, FACE.east);
+  place(sign([{ text: 'COLD ROOM', size: 92, color: '#e8f0f0' }], 2.2, 0.5, { style: 'enamel', bg: '#2a5a74' }), COLD - 0.32, 3.25, 0, FACE.west);
+  place(sign([{ text: '0 DAYS', size: 118, color: '#b3261a', font: MARKER }, { text: 'SINCE THE LAST ACCIDENT', size: 44 }], 2.3, 0.85, { style: 'enamel', bg: '#dcd6c2' }), -5, 1.5, Z0 + 0.02, FACE.south);
+  place(sign([{ text: 'THE MEATWORKS', size: 132, font: PAINT, color: '#f0e6cc' }, { text: 'fresh every day', size: 56, font: PAINT, color: '#e9b53c' }], 3.6, 0.9, { style: 'enamel', bg: '#7a2018' }), -12, 4.1, Z1 - 0.02, FACE.north);
   newRooms();
   dressMeatworks(B, surface, M, { X0, X1, Z0, Z1, N0, S1, T, COLD });
   B.finish();

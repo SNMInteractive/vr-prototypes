@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createDecor } from './decor.js';
 import { TEX } from './textures.js';
+import { createScribbles } from './handmade.js';
 
 const W = 11.7;   // the walls' faces
 // adds the props to the room; gives back the lamps for the baked glow
@@ -17,6 +18,13 @@ export function dressPlayground(world, colliders, surface) {
     bins.get(mat).push(g);
   };
   const collide = (x0, y0, z0, x1, y1, z1) => colliders.push({ min: new THREE.Vector3(x0, y0, z0), max: new THREE.Vector3(x1, y1, z1) });
+  {   // what was done to these walls: prints, tallies, a warning, rust and damp down the tiles
+    const on = createScribbles(surface, put), S = 0, N = Math.PI, E = Math.PI / 2, O = -Math.PI / 2;
+    on('hands', -W, 0.9, 7.4, E, 1.1); on('tally', -W, 1.0, -8.4, E, 0.9); on('him', -6.2, 1.3, -W, S, 1.1); on('hears', 4.6, 1.2, -W, S, 1.2); on('hands', W, 1.1, -8.6, O, 1.0, 1.0, 0.6);
+    on('dontrun', 6.2, 1.2, 3.6, E, 0.9); on('tally', 7.8, 1.0, 4.8, O, 0.8);   // (the narrow passage)
+    for (const [x, y, z, r, w] of [[-W, 3.4, 3.2, E, 2.4], [-W, 3.6, -4.6, E, 2], [-3.4, 3.6, -W, S, 2.6], [7.6, 3.3, -W, S, 2], [W, 3.6, 3.0, O, 2.6], [W, 3.4, -4.4, O, 2.2], [3.0, 3.8, W, N, 2.4], [-6.4, 3.8, W, N, 2]]) { on('drips', x, y, z, r, w, 2.4); on('damp', x, y - 0.8, z, r, w * 1.2, 2.6); }
+    for (const [x, z, r] of [[-W, 9.8, E], [-W, -10.4, E], [W, 9.4, O], [10.2, -W, S], [-9.6, W, N]]) on('moss', x, 0.62, z, r, 1.9, 1.25);
+  }
   const wood = surface.mat(0xc09a74, TEX.planks(), { shine: 0.25, stain: 0.5 }), metal = surface.mat(0x7c8288, null, { shine: 1, hard: 30, bump: 0.5, grain: 1.5, stain: 0.6 }), bone = surface.mat(0xe0d6bc, null, { shine: 0.3, hard: 24, bump: 0.3, grain: 2.2 });
   const D = createDecor({ surface, put, collide, M: { wood, metal, bone }, seed: 5 }), glows = [];
   const EAST = Math.PI / 2, WEST = -Math.PI / 2, SOUTH = 0;   // the way a thing on the wall looks

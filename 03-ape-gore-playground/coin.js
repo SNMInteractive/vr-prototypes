@@ -4,6 +4,7 @@
 // a milled edge (110 ridges), his $ raised on both faces and four little stars. Radius 1, faces +z / -z.
 // You earn coins on Bonegrin's maps and spend them on monsters (wallet.js); cosmetics are still free.
 import * as THREE from 'three';
+import { PAINT } from './look/handmade.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 let kit = null;
@@ -35,6 +36,6 @@ export function drawCoinIcon(x, cx, cy, r) {
   x.fillStyle = '#ffe08a';   // beads on the rim
   for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; x.beginPath(); x.arc(cx + Math.cos(a) * r * 0.87, cy + Math.sin(a) * r * 0.87, Math.max(0.8, r * 0.05), 0, Math.PI * 2); x.fill(); }
   x.fillStyle = '#2fd14a'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.font = `bold ${Math.round(r * 1.25)}px sans-serif`; x.fillText('$', cx, cy + r * 0.06);
+  x.font = `${Math.round(r * 1.35)}px ${PAINT}`; x.fillText('$', cx, cy + r * 0.06);
   x.restore();
 }

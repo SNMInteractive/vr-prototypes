@@ -3,6 +3,7 @@
 // textures drawn on canvases, and every static piece merged into one mesh per material (frame rate on the
 // Quest). Rules from Shady's playtests: no two faces share a plane, colliders never bigger than what you see.
 import * as THREE from 'three';
+import { makeSign } from '../look/handmade.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seeded, canvas, uvWorld } from '../lobby/lobby.js';
 import { bloodPicture } from '../look/textures.js';
@@ -64,30 +65,8 @@ export function createBuilder(parent, name, surface) {
     }
   }
 
-  // a painted board: lines of text on a canvas ({ text, size, color }), redrawn with .redraw(lines)
-  function sign(lines, w, h, { bg = '#2a1a10', border = '#d8a040', px = 256, draw = null } = {}) {
-    const tex = canvas(Math.round(w * px), Math.round(h * px), () => {});
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-    m.redraw = (ls) => {
-      const c = tex.image, x = c.getContext('2d'), cw = c.width, ch = c.height;
-      x.fillStyle = bg; x.fillRect(0, 0, cw, ch);
-      if (border) { x.strokeStyle = border; x.lineWidth = Math.max(4, ch * 0.035); const o = x.lineWidth / 2 + 3; x.strokeRect(o, o, cw - 2 * o, ch - 2 * o); }
-      x.textAlign = 'center'; x.textBaseline = 'middle';
-      let y = ch / 2 - ls.reduce((s, l) => s + l.size * 1.2, 0) / 2;
-      for (const l of ls) {
-        y += l.size * 0.6;
-        x.font = `bold ${l.size}px monospace`;
-        const fit = (cw * 0.9) / Math.max(1, x.measureText(l.text).width);
-        if (fit < 1) x.font = `bold ${Math.floor(l.size * fit)}px monospace`;
-        x.fillStyle = l.color ?? '#f2e2b0'; x.fillText(l.text, cw / 2, y);
-        y += l.size * 0.6;
-      }
-      draw?.(x, cw, ch);
-      tex.needsUpdate = true;
-    };
-    m.redraw(lines);
-    return m;
-  }
+  // a sign somebody painted (look/handmade.js: planks unless opts.style says tin, slate or cardboard), redrawn with .redraw(lines)
+  const sign = (lines, w, h, opts = {}) => makeSign(lines, w, h, { surface, ...opts });
   function place(obj, x, y, z, ry = 0) { obj.position.set(x, y, z); obj.rotation.y = ry; group.add(obj); return obj; }
 
   // the floor (and tops of things) under a point
