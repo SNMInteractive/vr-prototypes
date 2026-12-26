@@ -107,7 +107,7 @@ export function createPunch(D) {
     D.breaks?.hit(tp, H.hole, dir, Math.min(1, k * Math.sqrt(power)), D.breaks.BREAK.punch);   // an arm: does the bone break? (a bat or a hammer does it more easily)
     if (power === 1) wetFist(h, d, k, tp.kind === 'head' || tp.kind === 'skull', ape.dead ? 1 : ape.hurt ?? 0);
     D.send({ k: 'f', d: ape.id, p: tp.name, a: r2(at), v: r2(dir), s: Math.round(k * 100) });
-    D.pulse(h, 0.6 + 0.4 * k, 60 + 60 * k);
+    if (h) D.pulse(h, 0.6 + 0.4 * k, 60 + 60 * k);   // (h: none when a thrown crate did it)
     if (ape.dead) return;
     const n = (PUNCH.hurt[0] + (PUNCH.hurt[1] - PUNCH.hurt[0]) * k) * (PART[tp.kind] ?? 0.5) * power;
     ape.hurt = (ape.hurt ?? 0) + n;

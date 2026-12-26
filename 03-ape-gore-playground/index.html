@@ -46,6 +46,8 @@
     <p>Hold two parts and pull your hands apart. Skin stretches first, then it goes. Take both sides of the belly and the body opens down the middle. Organs and eyes come out too. A torn arm has a sharp bone in it, and you can stab with that. Heart, throat and brain kill at once.</p>
     <h2>Bones and fists</h2>
     <p>Bend an arm with both hands until it snaps. Close an empty hand and swing to punch.</p>
+    <h2>Loose things</h2>
+    <p>Crates, drums, bricks, balls and tyres in the playground can be pushed, carried, stacked and thrown. Grip takes hold of one, use both hands for the heavy ones. You can stand on them. A drum in the chest knocks a dummy over.</p>
     <h2>Weapons</h2>
     <p>Hold the grip to keep one, let go mid swing to throw it. Fast swings cut, slow ones only scratch. Thrust to run a body through. Trigger shoots, and starts the chainsaw.</p>
     <h2>Bonegrin</h2>
@@ -63,6 +65,7 @@
     <p><small>Apes, Bonegrin, Gravetail, flashlight, skull pile, statue, hat, glasses, badge, coin and boombox: by Shady, made with Tripo, reworked for the game. Scanner model and the boombox music: Shady.</small></p>
     <p><small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan). Reshaped for this ape and shared under CC BY-SA 4.0, see <a href="assets/LICENSE-organs.md">the licence</a>.</small></p>
     <p><small>Lettering: Londrina Solid (Marcelo Magalhães), Saira Stencil One (Omnibus-Type) and VT323 (Peter Hull), SIL Open Font License. Permanent Marker (Font Diner) and Special Elite (Astigmatic), Apache License. Texts in <code>assets/fonts</code>.</small></p>
+    <p><small>Physics: Rapier (Dimforge), Apache License, see <a href="phys/LICENSE-rapier.txt">the licence</a>.</small></p>
   </details>
 </div>
 <script type="module">
@@ -110,6 +113,8 @@ import { createMarks } from './look/marks.js';
 import { createFlesh } from './weapons/flesh.js';
 import { buildFruitStand } from './weapons/playground.js';
 import { dressPlayground } from './look/playground-decor.js';
+import { createPhysics } from './phys/world.js';
+import { playgroundProps } from './phys/props.js';
 import { RACKS, buildRack } from './weapons/racks.js';
 import { buildWallTrail } from './move/trail.js';
 import { createWallRun } from './move/wallrun.js';
@@ -336,6 +341,7 @@ const _q = new THREE.Vector3();
 // The ground: a big slab whose top is the floor (y = 0) on every map. Anything inside it, or that got under
 // it, always goes straight back up to exactly the top, never out the bottom or a side (Shady, Dec 12: "not
 // higher, not lower"). So nothing floats over the floor, sinks into it or falls through it.
+let phys = null;   // how loose things push each other and you (phys/world.js, made below)
 const boxes = createBoxFinder();   // the boxes near a point (gore/limits.js)
 function isGround(c) {
   if (c.ground === undefined) c.ground = Math.abs(c.max.y) < 0.01 && c.max.y - c.min.y >= 0.4 && c.max.x - c.min.x >= 2 && c.max.z - c.min.z >= 2;
@@ -346,7 +352,8 @@ const lods = createLods();   // what is drawn simpler far off (look/speed.js)
 // Push a sphere (center p, radius r) out of every collider. Returns { push, normal } or null.
 function resolveSphere(p, r) {
   const near = r < boxes.pad - 0.25, hit = pushOut(near ? boxes.near(colliders, p.x, p.z) : colliders, p, r);
-  return near && hit && hit.push.length() > 0.25 ? pushOut(colliders, p, r) : hit;   // (pushed further than the boxes near it reach)
+  const met = near && hit && hit.push.length() > 0.25 ? pushOut(colliders, p, r) : hit;   // (pushed further than the boxes near it reach)
+  return phys ? phys.surface(p, r, met) : met;   // (and out of the crates and other loose things you can stand on)
 }
 const _rsC = new THREE.Vector3(), _rsN = new THREE.Vector3();
 function pushOut(list, p, r) {
@@ -615,13 +622,14 @@ function buildApeHand(handedness) {
   return { group: g, palm, index, big, thumb, curl: { index: 0, big: 0, thumb: 0 }, side: s };
 }
 // curl targets (0 open .. 1 closed) come from the controller; joints ease toward them
+const THING_GRIP = { index: 0.3, big: 0.35, thumb: 0.3, wide: true };   // spread flat on a crate or a ball
 const CURL_ANGLES = { index: [1.45, 1.5, 0.9], big: [1.45, 1.5, 0.9], thumb: [0.6, 0.7, 0.5] };
 function stepHandPose(hand, dt) {
   const gp = hand.source?.gamepad;
   const b = gp?.buttons ?? [];
   const thumbDown = [3, 4, 5, 6].some((k) => b[k]?.touched || b[k]?.pressed);
   const target = { index: b[0]?.value ?? 0, big: b[1]?.value ?? 0, thumb: thumbDown ? 1 : 0 };
-  const held = HOOKS.handGrip?.(hand) ?? organs.grip(hand) ?? (flashlight.on && flashlight.hand === hand ? TORCH_GRIP : null);   // the fist closes round what it holds: a weapon, the Bonegrin scanner (baboon/scanner.js), an organ, the torch
+  const held = HOOKS.handGrip?.(hand) ?? organs.grip(hand) ?? (hand.thing ? THING_GRIP : null) ?? (flashlight.on && flashlight.hand === hand ? TORCH_GRIP : null);   // the fist closes round what it holds: a weapon, the Bonegrin scanner (baboon/scanner.js), an organ, the torch
   if (held) for (const f in target) if (held[f] !== undefined) target[f] = held.wide ? held[f] : Math.max(target[f], held[f]);   // (wide: the fingers stop on it, however hard you squeeze)
   const ah = hand.apeHand;
   const k = Math.min(1, dt * 22);
@@ -1107,6 +1115,7 @@ function resolveBody(snap) {
   _probe.y -= GROUND_PROBE;
   const g = resolveSphere(_probe, BODY_RADIUS);
   if (!g || g.normal.y <= GROUND_MIN_NY) return false;
+  if (g.prop && snap) phys.load(g.prop, _probe.setY(rig.position.y));   // (your weight on it)
   // snap the feet down onto the surface so you never hover in the probe gap
   // (not while a hand holds a surface, or it would eat the start of a push-off)
   const gap = GROUND_PROBE - g.push.y;
@@ -1150,7 +1159,7 @@ function respawn() {
 const _dB = new THREE.Vector3();
 function pairStep(hr, dt) {
   const [a, b] = hands;
-  for (const h of hands) if (!h.anchor || h.run !== undefined || !h.source || h.held || h.holdingApe || armLost(h)) return false;
+  for (const h of hands) if (!h.anchor || h.run !== undefined || !h.source || h.held || h.thing || h.holdingApe || armLost(h)) return false;
   for (const h of hands) if (h.normal.y < 0.5) h.anchor.y -= P.wallSlip * dt;
   handWorld(a, _d).sub(a.anchor); handWorld(b, _dB).sub(b.anchor);
   if (_d.dot(a.normal) > RELEASE_DIST || _dB.dot(b.normal) > RELEASE_DIST) return false;   // (one lets go: each on its own, below)
@@ -1191,6 +1200,7 @@ function stepLocomotion(dt, real = dt) {
   // knocked down (the baboon's baseball): your hands can't hold or push for a moment, you just drop
   const stunned = HOOKS.stun > 0;
   if (stunned) { HOOKS.stun -= dt; wallRun.stop(); for (const h of hands) h.anchor = null; }
+  for (const h of hands) if (h.anchor && h.prop) { if (phys.still(h.prop)) phys.load(h.prop, h.anchor, 0.5); else h.anchor = null; }   // (a loose thing: you lean on it, and it may be knocked away under your hand)
   const wasTouching = hands.some((h) => h.anchor);
   const hr = HAND_RADIUS * playerBody.scale.x;   // bigger hands (the baboon), bigger contact
   if (grounded) wallRun.stop();
@@ -1217,7 +1227,7 @@ function stepLocomotion(dt, real = dt) {
   const paired = !stunned && pairStep(hr, dt);
   for (const h of hands) {
     if (!h.source) continue;
-    if (h.held || h.holdingApe || armLost(h) || stunned) { h.anchor = null; h.lastW = null; h.run = undefined; continue; }   // a hand holding a dummy, gore or an ape (or torn off) doesn't push off surfaces
+    if (h.held || h.thing || h.holdingApe || armLost(h) || stunned) { h.anchor = null; h.lastW = null; h.run = undefined; continue; }   // a hand holding a dummy, gore or an ape (or torn off) doesn't push off surfaces
     handWorld(h, _hw);
 
     if (h.anchor && !paired) {
@@ -1262,20 +1272,20 @@ function stepLocomotion(dt, real = dt) {
           // only a hand moving INTO the surface counts: one leaving it (a push-off, the floor dropping away
           // under a jump) touched it at the start of the sweep and yanked you back down (Shady's
           // "invisible roof" on the first jump, Dec 12)
-          if (sh && _d.copy(_hw).sub(h.lastW).dot(sh.normal) < 0) hit = { push: _sw.add(sh.push).sub(_hw), normal: sh.normal };
+          if (sh && _d.copy(_hw).sub(h.lastW).dot(sh.normal) < 0) hit = { push: _sw.add(sh.push).sub(_hw), normal: sh.normal, prop: sh.prop };
         }
       }
       // the other hand has just lifted you by a hair: this one is on the surface too (unless it's on its way off it)
       if (!hit && h.lastW && hands.some((o) => o !== h && o.anchor && o.run === undefined)) {
         const near = resolveSphere(_hw, hr + FLOW.NEAR);
-        if (near && _d.copy(_hw).sub(h.lastW).dot(near.normal) <= 0) hit = { push: near.push.set(0, 0, 0), normal: near.normal };
+        if (near && _d.copy(_hw).sub(h.lastW).dot(near.normal) <= 0) hit = { push: near.push.set(0, 0, 0), normal: near.normal, prop: near.prop };
       }
       if (hit) {
         const knock = intoSurface(h, hit.normal, real);
         rig.position.add(hit.push);        // hand pushed into a surface: body goes the other way
         handWorld(h, _hw);
         h.anchor = _hw.clone();
-        h.normal = hit.normal.clone();
+        h.normal = hit.normal.clone(); h.prop = hit.prop ?? null;
         const other = hands.some((o) => o !== h && o.anchor && o.run === undefined);   // (the other hand holds on to something: no run)
         if (other || !wallRun.touch(h, h.normal, _vin)) {
           const impact = Math.min(1, velocity.length() / 5);
@@ -2049,7 +2059,7 @@ const LOST_ARMS = { L: false, R: false };
 const sideOf = (h) => ((h.source ? h.handedness === 'left' : h.i === 0) ? 'L' : 'R');
 const armLost = (h) => LOST_ARMS[sideOf(h)];
 function grab(h) {
-  if (!h.source || h.held || h.eye || h.holdingApe || armLost(h)) return;
+  if (!h.source || h.held || h.eye || h.thing || h.holdingApe || armLost(h)) return;
   h.grip.getWorldPosition(h.pos);
   if (HOOKS.onGrab?.(h)) return;
   if (organs.grab(h)) return;   // an organ of a body torn open (gore/organs.js)
@@ -2068,7 +2078,7 @@ function grab(h) {
     const d = _v2.length();
     if (d < bestD) { bestD = d; best = b; }
   }
-  if (!best) return;
+  if (phys?.grab(h, best ? bestD : Infinity) || !best) return;   // a crate, a ball, a brick (phys/world.js)
   const other = best.primary && best.primary !== h ? best.primary : null;
   h.piece = bestPiece;
   if (best.kind === 'ape' && other && best.pieces.length > 1) {
@@ -2097,7 +2107,7 @@ function grab(h) {
 }
 
 function release(h, teleporting = false) {
-  if (HOOKS.onRelease?.(h, teleporting)) return;
+  if (phys?.release(h, teleporting) || HOOKS.onRelease?.(h, teleporting)) return;
   if (h.eye) organs.dropEye(h);
   const b = h.held;
   h.piece = null;
@@ -3459,12 +3469,12 @@ function stepRagdoll(b, dt) {
   const sec = spit && b.primary ? b.primary : b.secondary, soft = sec && sec.ragLink && sec.ragLink !== held && R.links.includes(sec.ragLink) ? sec : null;
   if (b.spasm > 0) wounds.shudder(b, dt);
   const N = drive && held === drive.L ? 5 : b.thrift ? RAG.thrift : RAG.sub, h = dt / N, g = P.gravity;   // (a dummy that moves by itself has only light limbs to solve)
-  let impact = 0, touched = false;
+  let impact = 0, touched = R.links.some((L) => L.touch > 0);
   for (let s = 0; s < N; s++) {
     for (const L of R.links) {
       L.xp.copy(L.x); L.qp.copy(L.q);
       if (L.kin) { const t = (s + 1) / N; L.x.lerpVectors(_kx0, _kx, t); L.q.slerpQuaternions(_kq0, _kq, t); continue; }
-      L.v.y -= g * h;
+      if (!(L.touch > 0)) L.v.y -= g * h;   // (lying on something loose: phys/world.js pulls it down)
       L.x.addScaledVector(L.v, h);
       ragRotate(L, _rs.copy(L.w).multiplyScalar(h));
     }
@@ -4541,6 +4551,7 @@ function resetDummies() {
   for (const h of hands) h.held = null;
   GORE_DETAIL.clear();
   armoryReset?.();
+  phys?.reset();
   reacting.clear();
   if (TEST_SCENE) spawnTestScene();
   else DUMMY_SPOTS.forEach((_, i) => standDummy(i));
@@ -5533,6 +5544,7 @@ function renderMirrors() {
 }
 makeMirror(world, new THREE.Vector3(SPAWN.x + 2.2, 1.15, SPAWN.z), -Math.PI / 2);   // faces -x, toward spawn
 addBox(SPAWN.x + 2.28, 1.15, SPAWN.z, 0.12, 2.4, 1.6, matMetal);   // frame (and a wall to push off)
+const worldThings = playgroundProps({ surface: worldLook, world, batches, solid: (x0, y0, z0, x1, y1, z1) => playgroundColliders.push({ min: new THREE.Vector3(x0, y0, z0), max: new THREE.Vector3(x1, y1, z1) }) });   // crates, drums, bricks: loose (phys/)
 const worldGlows = dressPlayground(world, playgroundColliders, worldLook);   // the props; its other lamps only shine on the room (baked)
 worldLook.bakeVolume(playgroundColliders, [LAMP_POS.toArray()], worldGlows);   // (every box is in)
 
@@ -5581,6 +5593,17 @@ function buildSounds() {
   // a palm slapping a wall as you run along it: a low knock and the clap of the skin
   SOUNDS.pat = makeBuffer(0.14, (t) => ({ v: Math.sin(sndGlide(t, 210, 95, 0.05)) * Math.exp(-t * 42) * 0.8 + Math.sin(sndGlide(t, 760, 430, 0.02)) * Math.exp(-t * 130) * 0.35 }));
   // watch button click
+  // loose things knocking on each other (phys/world.js): each a few tones that die away, a little apart so no two are the same
+  const knock = (tones, thump, len = 0.3) => [0.94, 1, 1.07].map((p, i) => makeBuffer(len, (t) => {
+    let v = Math.sin(sndGlide(t, thump * 1.9 * p, thump * p, 0.03)) * Math.exp(-t * 34) * 0.8;
+    for (const [f, a, d] of tones) v += a * Math.sin(TAU * f * p * (1 + i * 0.004) * t) * Math.exp(-t * d);
+    return { v: v * Math.min(1, t * 900) * 0.7 };
+  }));
+  SOUNDS.knockWood = knock([[310, 0.5, 38], [523, 0.34, 55], [905, 0.2, 85]], 120, 0.22);
+  SOUNDS.knockDrum = knock([[172, 0.5, 13], [287, 0.26, 17], [466, 0.14, 24], [731, 0.08, 34]], 88, 0.45);
+  SOUNDS.knockStone = knock([[690, 0.3, 90], [1180, 0.2, 130]], 105, 0.14);
+  SOUNDS.knockRubber = knock([[128, 0.5, 26]], 78, 0.2);
+  SOUNDS.knockMetal = knock([[840, 0.22, 26], [1390, 0.16, 34], [2230, 0.07, 48]], 190, 0.26);
   SOUNDS.click = makeBuffer(0.04, (t) => ({ v: Math.sin(t * 2 * Math.PI * 2200) * Math.exp(-t * 120) * 0.5 }));
 }
 const goreSounds = createGoreSounds(listener.context, SOUNDS);   // (each of these is a list of takes; made a little every frame)
@@ -6208,7 +6231,40 @@ const G = {
 };
 const duel = createDuel(G, { STAB, bladeWorld, bloody: wounds.bloody, skinAt, stabWound, wounds, send: sendGore });   // stabbing other players (gore/duel.js)
 const punching = createPunch({ react: reacting, hands, camera, flesh, wounds, dying, spatter, breaks, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, wetFist, send: sendGore, place: () => mapGame()?.punch ?? null, jumps: () => HOOKS.jumps,
-  busy: (h) => !!(h.held || h.eye || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)
+  busy: (h) => !!(h.held || h.eye || h.thing || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)
+// ---------- Loose things, and how everything solid pushes everything else (phys/) ----------
+const KNOCK = { wood: ['knockWood', 0.7], drum: ['knockDrum', 0.6], stone: ['knockStone', 0.7], rubber: ['knockRubber', 0.7], bag: ['knockRubber', 0.8], metal: ['knockMetal', 0.4], flesh: ['punch', 0.8] };
+const _ppQ = new THREE.Quaternion();
+phys = createPhysics({
+  scene, hands, bodies, camera, rig, HOOKS, feel, pulse, lost: armLost, colliders: () => colliders, map: () => currentMap, gravity: () => P.gravity,
+  edges: () => (currentMap === 'playground' ? [[-13.7, -13.7, -11.7, 13.7], [11.7, -13.7, 13.7, 13.7], [-13.7, -13.7, 13.7, -11.7], [-13.7, 11.7, 13.7, 13.7]].map(([x0, z0, x1, z1]) => ({ min: new THREE.Vector3(x0, -1, z0), max: new THREE.Vector3(x1, 12, z1) })) : []),
+  big: () => !!playerForm, playing: () => renderer.xr.isPresenting, ragFromNodes: (b) => ragFromNodes(b),
+  sound: (kind, at, loud) => { const [name, v] = KNOCK[kind] ?? KNOCK.wood; playSound(name, at, v * loud, 0.95 + Math.random() * 0.1); },
+  weapon: (S) => (currentMap === 'playground' ? armory?.debug.hands[S] : null) ?? null, shapeOf: (kind) => armory?.debug.W.shape(kind),
+  foes: () => mapGame()?.punch ?? null, net: () => NET.roster?.() ?? null, alone: (b) => !!(b.lodge || b.spit || b.stabPins?.length),
+  // a thing flew (or was swung) into a body: like a punch, as hard as it is heavy and fast
+  hitApe(b, L, at, dir, k, T) {
+    const from = at.clone().addScaledVector(dir, -0.35), hit = flesh.ray(from, dir, 1.1, 0.06);
+    if (hit && !b.netHeld) punching.blow(hit, null, dir, 0.15 + 0.85 * k, 1.05 + Math.min(1.6, T.mass / 14));
+  },
+  topple(b) {
+    if (b.pinned && !b.stand) ragFromNodes(b);
+    b.pinned = false; b.stand = null; b.drive = null; b.sleeping = false;
+    NET.ownBody?.(b);
+  },
+  place(h, p, q) {   // the hand you see stays on what it holds (put back at the next frame: weapons/arms.js keepOut)
+    const up = h.grip.parent, gave = (h.gaveWay ??= { from: new THREE.Matrix4(), to: new THREE.Matrix4(), on: false });
+    if (!gave.on) gave.from.copy(h.grip.matrix);
+    gave.on = true;
+    up.worldToLocal(h.grip.position.copy(p));
+    h.grip.quaternion.copy(up.getWorldQuaternion(_ppQ).invert().multiply(q));
+    h.grip.matrix.compose(h.grip.position, h.grip.quaternion, h.grip.scale);
+    gave.to.copy(h.grip.matrix);
+    h.grip.matrixWorldNeedsUpdate = true; h.grip.updateMatrixWorld(true);
+  },
+});
+phys.addProps('playground', worldThings.list);
+G.phys = phys; NET.phys = phys; window.__proto.phys = phys;
 let baboonGame = null, baboonLoading = null, armory = null, armoryLoading = null, arenaGame = null, arenaLoading = null, rouletteGame = null, rouletteLoading = null, mapBusy = false;
 // (a map that didn't load, the Wi-Fi was gone for a moment, is loaded again the next time you go there)
 function loadBaboon() {
@@ -6472,6 +6528,7 @@ function stepYou(dt) {
   if (wrists) pollTuningInput(dt);
   rig.updateMatrixWorld(true);
   if (HOOKS.keepOut && !playerForm) for (const h of hands) if (h.source) HOOKS.keepOut(h, dt);   // (the weapon in it stops on the floor and walls: weapons/solid.js)
+  phys.step(dt);
   for (const h of hands) if (h.source) { trackHand(h, frameTime); stepHandPose(h, dt); }
   checkRips(dt);
   camera.updateMatrixWorld();
@@ -6513,6 +6570,7 @@ function stepPreview(dt) {
     rig.position.set(Math.sin(t) * 6, 0.6, Math.cos(t) * 6);
     camera.lookAt(0, 1, -3);
   }
+  phys.step(dt);
   // show the ape standing at spawn, looking into the mirror (in the lobby: on the rug, looking at the hall)
   if (currentMap === 'lobby') updateApe(_apePos.set(lobby.spawn.x, settings.height, lobby.spawn.z), _apeQuat.identity(), dt);
   else updateApe(_apePos.set(SPAWN.x, settings.height, SPAWN.z), _apeQuat.setFromAxisAngle(UP, -Math.PI / 2), dt);

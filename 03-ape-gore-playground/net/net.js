@@ -19,7 +19,7 @@ import { createTerminal } from './terminal.js';
 import { bracket, nlerpQ } from './smooth.js';
 
 const APP_ID = '652007c5-c37a-4678-b144-86c853f2cce6';   // Photon Realtime app (free plan: 20 players online at once)
-const APP_VERSION = 'ape-playground-16';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps; 9: the map wheel, the crypt and Gravetail; 10: twelve more weapons, wider 'aw'; 11: the Jawsaw; 12: the bigger Lair; 13: the bloodglass sword; 14: dummies that react; 15: broken bones; 16: props in every map)
+const APP_VERSION = 'ape-playground-17';                   // only clients with the same version meet (2: integer messages with sender clock; 3: weapons on two maps; 4: cuts anywhere, eyes, dagger; 5: Bonegrin's fruit in the playground; 6: fists; 8: bigger Arena maps; 9: the map wheel, the crypt and Gravetail; 10: twelve more weapons, wider 'aw'; 11: the Jawsaw; 12: the bigger Lair; 13: the bloodglass sword; 14: dummies that react; 15: broken bones; 16: props in every map)
 const URLQ = new URLSearchParams(location.search);
 const REGION = (URLQ.get('region') || 'eu').toLowerCase(); // one fixed region, so everyone ends up on the same servers
 const MAX_PLAYERS = { lobby: 12, playground: 8, baboon: 20, arena: 20, roulette: 6 };
@@ -357,6 +357,7 @@ export async function startNet(G) {
   function onEvent(code, data, from) {
     if (code === EV.POSE) {
       remotes.push(from, data);   // (sets this player's clock, also for the bodies below)
+      if (data.o) NET.phys?.fromNet(data.o, from);
       if (data.b) for (const e of data.b) bodyUpdate(from, e, (data.t ?? 0) / 1000);
     } else if (code === EV.RIP) {
       if (applyRip(data, false)) ripLog.push(data);
@@ -367,7 +368,7 @@ export async function startNet(G) {
       G.resetDummies();
     } else if (code === EV.STATE_REQ) {
       const poses = posesOf(() => true);
-      send(EV.STATE, { seed: NET.lookSeed, rips: ripLog, gore: goreLog, poses, radio: net.map === 'lobby' ? NET.radioState?.() : undefined }, { targetActors: [from] });
+      send(EV.STATE, { seed: NET.lookSeed, rips: ripLog, gore: goreLog, poses, things: NET.phys?.all(), radio: net.map === 'lobby' ? NET.radioState?.() : undefined }, { targetActors: [from] });
     } else if (code === EV.STATE) {
       NET.lookSeed = data.seed;
       G.resetDummies();
@@ -537,13 +538,14 @@ export async function startNet(G) {
     const n = net.players, interval = 1 / Math.min(20, Math.max(4, 450 / (n * (n - 1) || 1)));
     if (sendTimer < interval || net.players < 2) return;
     sendTimer = Math.min(sendTimer - interval, interval);   // keeps an even beat (frames don't line up with it)
-    const bodies = ownedBodies();
+    const bodies = ownedBodies(), things = NET.phys?.out() ?? null;   // (loose things and weapons on the move: phys/world.js)
     if (G.renderer.xr.isPresenting || window.__netSendAlways) {
       const msg = myPose();
       msg.t = clock();
       if (bodies.length) msg.b = bodies;
+      if (things) msg.o = things;
       send(EV.POSE, msg);
-    } else if (bodies.length) send(EV.POSE, { t: clock(), b: bodies });
+    } else if (bodies.length || things) send(EV.POSE, { t: clock(), b: bodies, ...(things ? { o: things } : {}) });
   };
 
   window.addEventListener('pagehide', () => { try { client.disconnect(); } catch { /* ignore */ } });

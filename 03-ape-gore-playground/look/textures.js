@@ -44,7 +44,7 @@ export const NOISE = (() => {
 
 // ---------- colour + heights -> colour map and normal map ----------
 // depth: how strong the bumps are; cavity: how much hollows darken; grain: fine noise in both; shine(h 0..1, noise 0..1): 0..1
-function relief(n, paint, { depth = 2, cavity = 0.8, grain = 0.12, rough = 0.06, shine = () => 0.5 } = {}) {
+export function relief(n, paint, { depth = 2, cavity = 0.8, grain = 0.12, rough = 0.06, shine = () => 0.5 } = {}) {
   const make = () => { const c = document.createElement('canvas'); c.width = c.height = n; return c; };
   const cc = make(), hc = make(), c = cc.getContext('2d', { willReadFrequently: true }), h = hc.getContext('2d', { willReadFrequently: true });
   paint(c, h, n);
