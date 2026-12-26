@@ -78,7 +78,7 @@ export function createArms(G, W, sound, X) {
     items.set(id, it);
     return it;
   }
-  function removeItem(id) { const it = items.get(id); if (it) { it.mesh.removeFromParent(); items.delete(id); } }
+  function removeItem(id) { const it = items.get(id); if (it) { if (it.body) G.phys.dropItem(it); it.mesh.removeFromParent(); items.delete(id); } }
   const clearItems = () => { for (const id of [...items.keys()]) removeItem(id); claims.clear(); };
   // Two apes on the same thing within one network delay, and one of them has dropped it again before the other's grab
   // is heard: it must end up in the same place for everyone. A thing has a turn (0, then one more for every time it is put
@@ -106,6 +106,8 @@ export function createArms(G, W, sound, X) {
       if ((it.late = (it.late ?? 0) + dt) < (it.wait ?? 0)) return;
       it.in = null; it.v.set(0, 0, 0);
     }
+    if (it.on) { it.p.setFromMatrixPosition(it.mesh.matrix.multiplyMatrices(it.on.T.mesh.matrixWorld, it.on.rel)); it.mesh.position.copy(it.p); it.mesh.quaternion.setFromRotationMatrix(it.mesh.matrix); return; }   // (stuck in a crate)
+    if (tumbles(it, dt)) return;
     if (it.rest) return;
     it.acc = Math.min(0.5, it.acc + dt);
     while (it.acc >= STEP && !it.rest) {
@@ -131,6 +133,24 @@ export function createArms(G, W, sound, X) {
     it.mesh.position.copy(it.p);
     if (it.spin && !it.rest) { it.mesh.rotation.x -= it.spin * dt; if (it.t > 0.05) X.fire.flame(rag(it.mesh), 0.13, it.id); }
     else if (it.spin) { it.spin = 0; it.mesh.rotation.x = 0; }
+  }
+  // With the physics here (phys/world.js) it is a solid thing of its own shape that tumbles, slides, lies on crates and
+  // bodies and is knocked about. -> true: that moves it, not stepItem
+  const HEAVY = { dagger: 0.9, pistol: 1.2, molotov: 0.8, grenade: 0.6, disc: 0.9, cleaver: 1.2, katana: 1.6, hammer: 6, jawsaw: 7, rocket: 6, axe: 3.2, scythe: 3 };
+  function tumbles(it, dt) {
+    const ph = G.phys, sp = SPEC[it.kind];
+    if (!ph?.on || it.kind === 'fruit') return false;
+    if (!it.body) {
+      if (it.rest || !W.has(it.kind) || !(it.body = ph.addItem(it, W.shape(it.kind), { mass: HEAVY[it.kind] ?? 2.2, quat: it.mesh.quaternion, spin: it.turnV, mine: it.mine, from: it.from ?? null, bounce: sp.fuse ? 0.45 : 0.18, friction: sp.fuse ? 0.5 : 0.55 }))) return false;
+      it.knock = 0;
+    }
+    const T = it.body;
+    it.v.copy(T.v);
+    it.rest = T.rb.isSleeping();
+    if (sp.breaks && it.live && it.t > 0.06 && (it.knock > sp.breaks || hitsFlesh(it))) { it.rest = true; it.broke = (it.knockN ?? _n.copy(it.v).negate()).clone().normalize(); ph.dropItem(it); }
+    it.knock = 0;
+    if (it.spin && !it.rest) { if (it.t > 0.05) X.fire.flame(rag(it.mesh), 0.13, it.id); } else it.spin = 0;
+    return true;
   }
   const _rag = new THREE.Vector3();
   const rag = (mesh) => { mesh.updateWorldMatrix(true, false); return _rag.set(0, SPEC.molotov.rag, 0).applyMatrix4(mesh.matrixWorld); };
@@ -236,7 +256,7 @@ export function createArms(G, W, sound, X) {
     hands[S] = null;
     return H;
   }
-  function drop(S, vel) {
+  function drop(S, vel, ang) {
     const H = hands[S];
     if (!H) return;
     H.mesh.getWorldPosition(_v);
@@ -247,6 +267,9 @@ export function createArms(G, W, sound, X) {
     const yaw = r2(new THREE.Euler().setFromQuaternion(_q, 'YXZ').y), id = H.id ?? myNr() * 1000 + (uid++ % 1000), p = arr(_v), v = arr(_v2), b = X.flesh?.leave(H) ?? undefined;
     takeAway(S);
     const it = addItem(id, H.kind, H.ammo, p, v, yaw);
+    it.mine = true;
+    const turned = r4(_q), spin = ang ? arr(_v2.copy(ang).clampLength(0, 18)) : undefined;
+    if (!b) { it.mesh.quaternion.fromArray(turned); if (spin) it.turnV = _v2.fromArray(spin).clone(); }   // (it leaves the hand as it was held, turning as the hand turned)
     W.same(it.mesh, H.mesh);
     if (b) { it.in = b; X.flesh.lodged(b, it.mesh); }
     if (H.kind === 'molotov') { it.live = true; thrown(it); }
@@ -254,8 +277,9 @@ export function createArms(G, W, sound, X) {
     if (!it.nth) claims.delete(id);
     const f = !b && it.v.length() > (SPEC[H.kind].flies ? 4 : 1.8) && (SPEC[H.kind].flies || SPEC[H.kind].fuse) ? 1 : undefined;   // (put down it just lies there; thrown it flies, or its fuse burns)
     if (f) sendOff(it, true);
-    send({ k: 'dw', i: id, w: KINDS.indexOf(H.kind), n: H.ammo, p, v, y: yaw, b, f, o: it.nth || undefined });
+    send({ k: 'dw', i: id, w: KINDS.indexOf(H.kind), n: H.ammo, p, v, y: yaw, b, f, o: it.nth || undefined, q: turned, s: spin });
   }
+  const r4 = (q) => [q.x, q.y, q.z, q.w].map((x) => Math.round(x * 1e4) / 1e4);
   const sendOff = (it, mine) => { if (SPEC[it.kind].flies) air.start(it, mine); else { it.live = mine; it.fuse = SPEC[it.kind].fuse; } };
   const thrown = (it) => { if (it.v.length() > 2) it.spin = 9; };   // (a bottle turns over as it flies)
   const dropBoth = () => { drop('L'); drop('R'); };
@@ -296,7 +320,7 @@ export function createArms(G, W, sound, X) {
     const S = handSide(h);
     if (saws.onRelease(h)) return true;
     if (hands[S]?.h !== h) return false;
-    if (!teleporting) drop(S, h.vel);
+    if (!teleporting) drop(S, h.vel, h.ang);
     return true;
   }
   // somebody took something; two hands on it in the same moment: the lower number has it
@@ -401,7 +425,9 @@ export function createArms(G, W, sound, X) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * sp.spread;
       _pd.copy(d).addScaledVector(_rt, Math.cos(a) * r).addScaledVector(_up, Math.sin(a) * r).normalize();
       let t = rayWorld(o, _pd, sp.reach);
-      const wall = t < sp.reach && _hitN.lengthSq() > 0;
+      const thing = G.phys?.cast(o, _pd, t) ?? null, struckT = thing?.T;   // (a crate or a drum in the way stops it and is pushed)
+      if (thing) t = thing.t;
+      const wall = !thing && t < sp.reach && _hitN.lengthSq() > 0;
       const to = t;
       _end.copy(o).addScaledVector(_pd, t);
       if (mine) for (const it of items.values()) if (it.kind === 'molotov' && !it.broke && segSeg(o, _end, it.p, _v.copy(it.p).setY(it.p.y + 0.12)) < 0.07) { it.broke = new THREE.Vector3(0, 1, 0); it.live = it.rest = true; }   // (a bottle lying there: shot, it goes up)
@@ -420,6 +446,7 @@ export function createArms(G, W, sound, X) {
         }
         _end.copy(o).addScaledVector(_pd, t);
       }
+      if (struckT && !ape) { if (mine) G.phys.shot(struckT, _end, _pd, 8 + (sp.dmg ?? 10) * 0.25); if (i % 2 === 0) W.spray(_end, _v.copy(_pd).negate(), struckT.kind === 'wood' ? 0xc8a070 : struckT.kind === 'drum' ? 0xffc070 : 0xb0aca4, 5); }
       if (i < 5) W.tracer(o, _end);
       // its hole in the wall: a bullet goes on through an ape into it, shot stays in
       if (wall && (kind !== 'shotgun' || !(ape || body != null || (!mine && X.flesh?.ray(o, _pd, to))))) G.marks.bullet(_v.copy(o).addScaledVector(_pd, to), _pd, X.flesh?.GUN[kind]?.hole ?? 0.008);
@@ -706,16 +733,16 @@ export function createArms(G, W, sound, X) {
   const code = () => KINDS.indexOf(hands.L?.kind ?? '') + 64 * KINDS.indexOf(hands.R?.kind ?? '') + (hands.L?.on ? AW.onL : 0) + (hands.R?.on ? AW.onR : 0);
 
   // ---------- messages ----------
-  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0 && x[1] < 1e6), items: [...items.values()].filter((it) => !it.broke && !it.gone && !it.fly && it.fuse == null).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p), it.in ?? 0, it.nth ?? 0]) });
+  const list = () => ({ pads: X.pads().map((p, i) => [i, r2(p.t)]).filter((x) => x[1] > 0 && x[1] < 1e6), items: [...items.values()].filter((it) => !it.broke && !it.gone && !it.fly && it.fuse == null).map((it) => [it.id, KINDS.indexOf(it.kind), it.ammo, arr(it.p), it.in ?? 0, it.nth ?? 0, r4(it.mesh.quaternion)]) });
   function setList(d) {   // you came in while they were at it: what lies where
     (d.pads ?? []).forEach(([i, t]) => { const p = X.pads()[i]; if (p) p.t = t; });
-    for (const [id, w, n, p, b, turn] of d.items ?? []) if (W.has(KINDS[w])) { const it = addItem(id, KINDS[w], n, p, [0, 0, 0]); it.nth = turn ?? 0; if (b) { it.in = b; it.wait = 6; } }   // (its body may still be on the way)
+    for (const [id, w, n, p, b, turn, q] of d.items ?? []) if (W.has(KINDS[w])) { const it = addItem(id, KINDS[w], n, p, [0, 0, 0]); it.nth = turn ?? 0; if (q) it.mesh.quaternion.fromArray(q).normalize(); if (b) { it.in = b; it.wait = 6; } }   // (its body may still be on the way)
   }
   // the one they just let go of (their hand may be seen to open before or after): its blood stays on it
   function bloodied(nr, kind) { const t = theirs.get(nr); return [t?.R?.mesh, t?.L?.mesh, t?.put].find((m) => m?.userData.kind === kind) ?? null; }
   function onMessage(d, from) {   // true: it was one of these
     if (d.k === 'take') onTake(d, from);
-    else if (d.k === 'dw') { if (W.has(KINDS[d.w]) && !(d.o && (claims.get(d.i)?.[d.o - 1] ?? from) !== from)) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; it.nth = d.o ?? 0; W.same(it.mesh, bloodied(from, it.kind)); if (d.b) { it.in = d.b; it.wait = 1.5; X.flesh?.lodged(d.b, it.mesh); } if (it.kind === 'molotov') thrown(it); if (d.f) sendOff(it, false); } }
+    else if (d.k === 'dw') { if (W.has(KINDS[d.w]) && !(d.o && (claims.get(d.i)?.[d.o - 1] ?? from) !== from)) { const it = addItem(d.i, KINDS[d.w], d.n, d.p, d.v, d.y); it.moved = true; it.from = from; if (d.q) it.mesh.quaternion.fromArray(d.q).normalize(); if (d.s) it.turnV = new THREE.Vector3().fromArray(d.s); it.nth = d.o ?? 0; W.same(it.mesh, bloodied(from, it.kind)); if (d.b) { it.in = d.b; it.wait = 1.5; X.flesh?.lodged(d.b, it.mesh); } if (it.kind === 'molotov') thrown(it); if (d.f) sendOff(it, false); } }
     else if (d.k === 'sh') onShot(d, from);
     else if (d.k === 'hit') onMelee(d, from);
     else if (d.k === 'ws') onStain(d, from);

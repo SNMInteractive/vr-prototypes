@@ -46,10 +46,11 @@ export function createFlight(G, W, X, sound, A) {
       it.v.y -= f.grav * STEP;
       const speed = it.v.length(), len = speed * STEP + f.tip;
       if (speed < 0.5) { it.fly = false; break; }
-      const d = _d.copy(it.v).divideScalar(speed).clone(), t = rayWorld(it.p, d, len), wall = t < len, side = A.wallSide.clone();
+      const d = _d.copy(it.v).divideScalar(speed).clone(), t0 = rayWorld(it.p, d, len), side = A.wallSide.clone(), thing = G.phys?.cast(it.p, d, t0), on = thing?.T, t = thing ? thing.t : t0, wall = t < len;
+      if (thing) side.copy(thing.n);
       const ape = mine(it) ? rayApes(it.p, d, t) : null;
       if (ape && strikes(it, ape, d, speed)) break;
-      if (wall) { meets(it, d, t, side); break; }
+      if (wall) { meets(it, d, t, side, on); break; }
       it.p.addScaledVector(it.v, STEP);
       if (it.p.y < -3) { it.fly = false; it.rest = true; it.gone = true; }
     }
@@ -64,18 +65,20 @@ export function createFlight(G, W, X, sound, A) {
     }
   }
   // it came to a wall t along d
-  function meets(it, d, t, side) {
+  function meets(it, d, t, side, on = null) {
     const f = SPEC[it.kind].flies;
     it.fly = false;
     if (SPEC[it.kind].boom) { it.p.addScaledVector(d, Math.max(0, t - 0.08)); it.rest = true; if (mine(it)) boom(it); else it.gone = true; return; }
     // what it leaves there, seen once it is pulled out (look/marks.js); this runs on every screen
     const met = _p.copy(it.p).addScaledVector(d, t);
-    if (it.kind === 'disc') { _v.crossVectors(d, UP).normalize().multiplyScalar(0.08); G.marks.slash(_q.copy(met).add(_v), _e.copy(met).sub(_v), side); }
+    if (on) { if (mine(it)) G.phys.shot(on, met, d, 7); }
+    else if (it.kind === 'disc') { _v.crossVectors(d, UP).normalize().multiplyScalar(0.08); G.marks.slash(_q.copy(met).add(_v), _e.copy(met).sub(_v), side); }
     else G.marks.bullet(met, d, it.kind === 'bolt' ? 0.007 : 0.012);
     it.p.addScaledVector(d, t + f.wall - f.tip);
     it.rest = true; it.live = false; it.t = 0;
     const at = _p.copy(it.p).addScaledVector(d, f.tip - f.wall);
     if (it.kind === 'disc') { it.mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(_v.crossVectors(d, UP).normalize().clone(), d, _q.crossVectors(_v, d).clone())); it.p.addScaledVector(d, -0.08); }
+    if (on) it.on = { T: on, rel: new THREE.Matrix4().compose(it.p, it.mesh.quaternion, _v.set(1, 1, 1)).premultiply(new THREE.Matrix4().copy(on.mesh.matrixWorld).invert()) };   // (it goes along with the crate it is in)
     sound(it.kind === 'disc' ? 'clang' : 'thunk', at, 0.9, 1, 3);
     W.spray(at, side.lengthSq() ? side : _v.copy(d).negate(), it.kind === 'disc' ? 0xffd890 : 0xb89a70, 7);
   }
@@ -136,7 +139,7 @@ export function createFlight(G, W, X, sound, A) {
     X.send({ k: 'bo', i: it.id, w, p: arr(p), h });
     const me = G.camera.getWorldPosition(_e), d = Math.max(0, me.distanceTo(from) - 0.25);
     if (d < R && clear(from, me)) { const dir = _v.subVectors(me, from).normalize().clone(), n = Math.round(sp.boom.dmg * Math.min(1, 1.25 * (1 - d / R))); if (n > 0) X.takeHit(X.myNr(), X.myNr(), n, 'body', it.kind, dir, { a: arr(me), d: arr(dir) }); }
-    show(p, R);
+    show(p, R, true);
     X.flesh?.explode(from, R, clear);
     for (const o of items.values()) {                                  // what else goes up with it
       if (o.p.distanceTo(p) > R * 0.6 || o.broke || o.id === it.id) continue;
@@ -144,7 +147,8 @@ export function createFlight(G, W, X, sound, A) {
       else if (SPEC[o.kind].fuse && !(o.fuse != null && !o.live)) { o.live = true; o.fuse = Math.min(o.fuse ?? 9, 0.12 + Math.random() * 0.15); }
     }
   }
-  function show(p, R) {
+  function show(p, R, mine = false) {
+    G.phys?.blast(p, R, mine);
     blasts.push({ p: p.clone(), t: 0, r: R, seed: Math.abs(Math.sin(p.x * 12.9 + p.z * 78.2)) });
     if (blasts.length > 4) blasts.shift();
     W.flash(_p.copy(p).setY(p.y + 0.2), UP, R * 0.8);
