@@ -3,6 +3,7 @@
 // The Jawsaw has a short one to itself.
 // A rack faces +x: its back at x, its ends z0 and z1 (m), bench height, depth, board height.
 import * as THREE from 'three';
+import { makeSign, MARKER } from '../look/handmade.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { uvWorld } from '../lobby/lobby.js';
 
@@ -60,16 +61,10 @@ export function buildRack(world, colliders, look, TEX, rack) {
   const group = new THREE.Group();
   group.name = 'WeaponRack';
   for (const [mat, geos] of bins) { const m = new THREE.Mesh(mergeGeometries(geos), mat); m.renderOrder = mat.userData.late ?? 0; group.add(m); }
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 176;
-  const x = c.getContext('2d');
-  x.fillStyle = '#1c1512'; x.fillRect(0, 0, 1024, 176); x.strokeStyle = '#d8a040'; x.lineWidth = 8; x.strokeRect(10, 10, 1004, 156);
-  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#ffd77a'; x.font = 'bold 74px monospace'; x.fillText(rack.title, 512, 62);
-  x.fillStyle = '#f2e2b0'; x.font = 'bold 34px monospace'; x.fillText(rack.sub ?? 'GRIP: HOLD    TRIGGER: SHOOT    LET GO: THROW', 512, 126);
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const k = Math.min(1, (rack.z1 - rack.z0) / 2.2);   // (a short rack has a smaller sign)
   const up = high + (high < 1.5 ? 0.33 : 0.55);   // (the spear and the scythe reach over the second board)
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.1 * k, 0.361 * k), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-  sign.position.set(X + 0.012, up, zm); sign.rotation.y = Math.PI / 2;
+  const sign = makeSign([{ text: rack.title, size: 118 }, { text: rack.sub ?? 'grip holds, trigger shoots, let go to throw', size: 40, font: MARKER, color: '#8e2015' }], 2.1, 0.42, { style: 'enamel', bg: '#c4b489', surface: look });
+  sign.scale.set(k, k, 1); sign.position.set(X + 0.012, up, zm); sign.rotation.y = Math.PI / 2;
   const plate = new THREE.Mesh(uvWorld(new THREE.BoxGeometry(0.05, 0.43 * k, 2.18 * k).translate(X - 0.02, up, zm), 1), iron);
   for (const z of [zm - 0.8 * k, zm + 0.8 * k]) group.add(new THREE.Mesh(new THREE.BoxGeometry(0.03, up - high - 0.13, 0.05).translate(X - 0.025, (high + up - 0.13) / 2, z), iron));
   group.add(plate, sign);

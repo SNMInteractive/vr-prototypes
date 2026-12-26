@@ -23,6 +23,7 @@ import { buildBoombox } from './boombox.js';
 import { buildStore } from './store.js';
 import { dressLobby } from './decor.js';
 import { buildMonsterStore } from './monsters.js';
+import { makeSign, letters, handLine, daub, hewn, weave, wobble, createScribbles, leafShape, PAINT, THIN, MARKER, TYPED } from '../look/handmade.js';
 
 // ---- layout (m) ----
 const LOBBY = { x0: -8, x1: 8, z0: -7, z1: 7, h: 5 };
@@ -54,13 +55,17 @@ export function canvas(w, h, draw) {
 }
 const R = seeded(1212);
 const PIC = {
-  rug: canvas(512, 512, (x, n) => {
-    x.fillStyle = '#7a2a22'; x.beginPath(); x.ellipse(n / 2, n / 2, n / 2 - 2, n / 2 - 2, 0, 0, 7); x.fill();
-    for (const [r, c] of [[0.44, '#d8a040'], [0.4, '#7a2a22'], [0.3, '#2f6a5a'], [0.26, '#d8a040'], [0.22, '#7a2a22']]) { x.fillStyle = c; x.beginPath(); x.ellipse(n / 2, n / 2, n * r, n * r, 0, 0, 7); x.fill(); }
-    x.fillStyle = '#e8d8b0';   // a paw print in the middle
-    x.beginPath(); x.ellipse(n / 2, n / 2 + 20, 46, 38, 0, 0, 7); x.fill();
-    for (const [dx, dy] of [[-52, -36], [-18, -62], [18, -62], [52, -36]]) { x.beginPath(); x.ellipse(n / 2 + dx, n / 2 + dy, 16, 20, 0, 0, 7); x.fill(); }
-    for (let i = 0; i < 36; i++) { const a = i / 36 * Math.PI * 2; x.fillStyle = '#d8a040'; x.beginPath(); x.arc(n / 2 + Math.cos(a) * n * 0.35, n / 2 + Math.sin(a) * n * 0.35, 5, 0, 7); x.fill(); }
+  // woven by hand: the rings wander, the dye is uneven, a fringe all round it
+  rug: canvas(1024, 1024, (x, n) => {
+    const c = n / 2, r = seeded(61), ring = (k, col) => { x.fillStyle = col; x.beginPath(); for (let i = 0; i <= 60; i++) { const a = i / 60 * 6.2832, q = n * k * (1 + Math.sin(a * 3 + k * 40) * 0.008); x.lineTo(c + Math.cos(a) * q, c + Math.sin(a) * q); } x.fill(); };
+    for (let i = 0; i < 230; i++) { const a = (i + r() * 0.6) / 230 * 6.2832, l = 0.478 + r() * 0.018; handLine(x, c + Math.cos(a) * n * 0.45, c + Math.sin(a) * n * 0.45, c + Math.cos(a + (r() - 0.5) * 0.03) * n * l, c + Math.sin(a) * n * l, 5, i % 7 ? '#d8c69a' : '#a88a58', i); }
+    for (const [k, col] of [[0.46, '#6c241c'], [0.436, '#c08a34'], [0.405, '#6c241c'], [0.32, '#24574a'], [0.27, '#c08a34'], [0.232, '#6c241c']]) ring(k, col);
+    for (let i = 0; i < 31; i++) { const a = i / 31 * 6.2832; x.save(); x.translate(c + Math.cos(a) * n * 0.363, c + Math.sin(a) * n * 0.363); x.rotate(a + (r() - 0.5) * 0.2); x.fillStyle = i % 3 ? '#c08a34' : '#dccba0'; x.beginPath(); x.moveTo(-24, 0); x.lineTo(0, -15 - r() * 4); x.lineTo(24, 0); x.lineTo(0, 15 + r() * 4); x.fill(); x.restore(); }
+    for (let i = 0; i < 44; i++) { const a = i / 44 * 6.2832; daub(x, c + Math.cos(a) * n * 0.295, c + Math.sin(a) * n * 0.295, 8 + r() * 3, '#dccba0', i); }
+    daub(x, c, c + 46, 84, '#dccba0', 5);   // a paw print in the middle
+    for (const [dx, dy, q] of [[-104, -62, 34], [-38, -122, 38], [42, -118, 36], [108, -56, 33]]) daub(x, c + dx, c + dy, q, '#dccba0', q);
+    x.globalCompositeOperation = 'source-atop'; weave(x, n, n, 8, 1.5); x.globalCompositeOperation = 'source-over';
+    wobble(x.canvas, 7, 1, 2);
   }),
 };
 
@@ -86,14 +91,16 @@ export function buildLobby(G) {
   const lam = (color, extra = {}) => surface.dress(new THREE.MeshLambertMaterial({ color, ...extra }), { foot: 0 });
   const LEAF = { shine: 0.35, hard: 20, bump: 0.5, grain: 2.4, grainAmt: 0.8, foot: 0 };
   const MAT = {
-    floor: mat(0xffe2c8, TEX.planks(), { shine: 0.3, hard: 26, stain: 0.45, foot: 0, late: 2 }), stone: mat(0xccbca6, TEX.stone(), { late: 1 }), beam: mat(0xa08a78, TEX.planks(), { foot: 0, late: 1 }),
+    floor: mat(0xffe2c8, TEX.boards(), { shine: 0.3, hard: 26, stain: 0.45, foot: 0, late: 2 }), stone: mat(0xccbca6, TEX.stone(), { late: 1 }), beam: mat(0xa08a78, TEX.planks(), { foot: 0, late: 1 }),
     hallFloor: mat(0xd8ccc0, TEX.flags(), { shine: 0.35, hard: 26, foot: 0, late: 2 }), wood: mat(0xe0b890, TEX.planks(), { shine: 0.2, foot: 0.5 }), woodDark: mat(0x947a68, TEX.planks(), { foot: 0.5 }), bark: mat(0xc89a70, TEX.bark(), { foot: 0.3 }),
     crate: mat(0xffffff, TEX.box(), { stain: 0.45 }), metal: mat(0x44464a, null, { shine: 0.9, hard: 26, bump: 0.5, grain: 1.5, foot: 0.3 }), iron: mat(0x33353a, null, { shine: 0.9, hard: 26, bump: 0.6, grain: 1.6, foot: 0.3 }),
     leaf: mat(0x3f8a3a, null, LEAF, two), leafDark: mat(0x2a6430, null, LEAF, two), vine: mat(0x35602a, null, LEAF),
+    brick: mat(0xf2b496, TEX.brick(), { shine: 0.2, late: 1 }), cave: mat(0x8c7a78, TEX.cliff(), { shine: 0.3, late: 1 }), panel: mat(0x6f9a8c, TEX.planks(), { shine: 0.25, late: 1 }),   // (the mode room, the monsters' store, the cosmetics store)
     pot: mat(0xa85a38, null, { bump: 0.5, grain: 1.5, grainAmt: 0.6, stain: 0.6, foot: 0.7 }), bone: mat(0xe0d6bc, null, { shine: 0.3, hard: 24, bump: 0.3, grain: 2.2, foot: 0.35 }), rock: mat(0xb0aaa0, TEX.cliff()), white: mat(0xe8e4dc, null, { foot: 0 }),
     needles: mat(0x2a6a3a, null, { ...LEAF, bump: 1.2, grain: 3, grainAmt: 1.2 }), gold: mat(0xe8b830, null, { shine: 1.6, hard: 34, bump: 0.3, grain: 1.8, foot: 0 }, { emissive: 0x3a2400 }), red: mat(0xb82a26, null, { shine: 0.4, foot: 0 }), paper: mat(0xf0e6c8, null, { foot: 0 }),
   };
-  for (const m of [MAT.stone, MAT.hallFloor]) m.userData.tile = 2;   // (metres to a repeat; the rest: 1)
+  for (const m of [MAT.stone, MAT.hallFloor, MAT.brick, MAT.cave]) m.userData.tile = 2;
+  MAT.floor.userData.tile = 2.5;   // (metres to a repeat; the rest: 1)
 
   // ---- static geometry, merged per material at the end ----
   const lobbyBins = new Map(), storeBins = new Map();   // material -> [geometry]; the cosmetics store's apart, so each is only drawn when it is in view
@@ -118,7 +125,7 @@ export function buildLobby(G) {
 
   // ---- rooms: floor, ceiling, walls with openings ----
   // gaps: { n|s|e|w: [[from, to, height], ...] } along the wall (x for n/s, z for e/w); skip: sides with no wall
-  function room(r, floorMat, gaps = {}, skip = []) {
+  function room(r, floorMat, gaps = {}, skip = [], wallMat = MAT.stone) {
     box2(r.x0, -1, r.z0, r.x1, 0, r.z1, floorMat);
     // (a side with no wall: the ceiling and the other walls stop at the room's edge there, so nothing pokes
     // into the next room or hall: those stubs z-fought with the door frames, Shady's playtest, Dec 12)
@@ -131,7 +138,7 @@ export function buildLobby(G) {
       const fixed = { n: [r.z0 - T, r.z0], s: [r.z1, r.z1 + T], w: [r.x0 - T, r.x0], e: [r.x1, r.x1 + T] }[side];
       const seg = (b0, b1, y0, y1) => {
         if (b1 - b0 < 1e-3 || y1 - y0 < 1e-3) return;
-        if (alongX) box2(b0, y0, fixed[0], b1, y1, fixed[1], MAT.stone); else box2(fixed[0], y0, b0, fixed[1], y1, b1, MAT.stone);
+        if (alongX) box2(b0, y0, fixed[0], b1, y1, fixed[1], wallMat); else box2(fixed[0], y0, b0, fixed[1], y1, b1, wallMat);
       };
       let at = a0;
       for (const [g0, g1, gh] of (gaps[side] || []).slice().sort((p, q) => p[0] - q[0])) {
@@ -152,22 +159,25 @@ export function buildLobby(G) {
   room(LOBBY, MAT.floor, { n: [[HALL.x0, HALL.x1, H]] });
   room(HALL, MAT.hallFloor, { w: [[SIDE.z0, SIDE.z1, H]] }, ['n', 's']);
   room(SIDE, MAT.hallFloor, {}, ['e', 'w']);
-  room(MODE, MAT.floor, { e: [[SIDE.z0, SIDE.z1, H]] });
+  room(MODE, MAT.floor, { e: [[SIDE.z0, SIDE.z1, H]] }, [], MAT.brick);
   room(FOYER, MAT.hallFloor, { s: [[HALL.x0, HALL.x1, H]], n: [[STORE_DOOR.x0, STORE_DOOR.x1, STORE_DOOR.h]], w: [[BEAST_DOOR.z0, BEAST_DOOR.z1, BEAST_DOOR.h]] });
-  room(BEASTS, MAT.hallFloor, {}, ['e']);
-  room(ENTRY, MAT.floor, {}, ['n', 's']);
-  room(STORE, MAT.floor, { s: [[STORE_ARCH.x0, STORE_ARCH.x1, STORE_ARCH.h]] });
+  room(BEASTS, MAT.hallFloor, {}, ['e'], MAT.cave);
+  room(ENTRY, MAT.floor, {}, ['n', 's'], MAT.panel);
+  room(STORE, MAT.floor, { s: [[STORE_ARCH.x0, STORE_ARCH.x1, STORE_ARCH.h]] }, [], MAT.panel);
   box2(STORE_ARCH.x0, -1, STORE.z1 - 0.03, STORE_ARCH.x1, 0.012, ENTRY.z0 + 0.03, MAT.woodDark);   // the sill between their floors
-  // beams across the big rooms' ceilings
-  for (let x = LOBBY.x0 + 2; x < LOBBY.x1; x += 4) box2(x - 0.15, LOBBY.h - 0.35, LOBBY.z0, x + 0.15, LOBBY.h, LOBBY.z1, MAT.woodDark, false);
-  for (let z = MODE.z0 + 3; z < MODE.z1; z += 3) box2(MODE.x0, MODE.h - 0.35, z - 0.15, MODE.x1, MODE.h, z + 0.15, MAT.woodDark, false);
-  for (let z = HALL.z0 + 1; z < HALL.z1; z += 2.5) box2(HALL.x0, H - 0.25, z - 0.12, HALL.x1, H, z + 0.12, MAT.woodDark, false);
-  for (let x = SIDE.x0 + 1; x < SIDE.x1; x += 2.5) box2(x - 0.12, H - 0.25, SIDE.z0, x + 0.12, H, SIDE.z1, MAT.woodDark, false);
+  // beams across the big rooms' ceilings, cut by hand (their ends and tops go on into the walls)
+  const beam = (x0, y0, z0, x1, y1, z1, m = MAT.woodDark) => put(hewn(x0, y0, z0, x1, y1, z1, 1, 0.035), m);
+  for (let x = LOBBY.x0 + 2; x < LOBBY.x1; x += 4) beam(x - 0.15, LOBBY.h - 0.35, LOBBY.z0 - 0.05, x + 0.15, LOBBY.h + 0.05, LOBBY.z1 + 0.05);
+  for (let z = MODE.z0 + 3; z < MODE.z1; z += 3) beam(MODE.x0 - 0.05, MODE.h - 0.35, z - 0.15, MODE.x1 + 0.05, MODE.h + 0.05, z + 0.15);
+  for (let z = HALL.z0 + 1; z < HALL.z1; z += 2.5) beam(HALL.x0 - 0.05, H - 0.25, z - 0.12, HALL.x1 + 0.05, H + 0.05, z + 0.12);
+  for (let x = SIDE.x0 + 1; x < SIDE.x1; x += 2.5) beam(x - 0.12, H - 0.25, SIDE.z0 - 0.05, x + 0.12, H + 0.05, SIDE.z1 + 0.05);
   // wooden door frames where the halls meet the rooms
   // (posts and lintel sit inside the opening and stand 3 cm proud of both wall faces: no face shares a plane with the stone)
   const FW = 0.14, FD = T / 2 + 0.03;
-  const frameZ = (z, x0, x1, h) => { box2(x0, 0, z - FD, x0 + FW, h, z + FD, MAT.wood); box2(x1 - FW, 0, z - FD, x1, h, z + FD, MAT.wood); box2(x0, h - 0.18, z - FD, x1, h, z + FD, MAT.wood); };
-  const frameX = (x, z0, z1, h) => { box2(x - FD, 0, z0, x + FD, h, z0 + FW, MAT.wood); box2(x - FD, 0, z1 - FW, x + FD, h, z1, MAT.wood); box2(x - FD, h - 0.18, z0, x + FD, h, z1, MAT.wood); };
+  // (what you see is cut by hand, 4 cm on into the wall behind it; what you hit is the straight box it was)
+  const post = (x0, y0, z0, x1, y1, z1, [a, b, c, d]) => { put(hewn(x0 - a, y0 - 0.03, z0 - c, x1 + b, y1 + 0.03, z1 + d, 1, 0.022), MAT.wood); collide(x0, y0, z0, x1, y1, z1); };
+  const frameZ = (z, x0, x1, h) => { post(x0, 0, z - FD, x0 + FW, h, z + FD, [0.04, 0, 0, 0]); post(x1 - FW, 0, z - FD, x1, h, z + FD, [0, 0.04, 0, 0]); post(x0 - 0.12, h - 0.18, z - FD - 0.012, x1 + 0.12, h, z + FD + 0.012, [0, 0, 0, 0]); };
+  const frameX = (x, z0, z1, h) => { post(x - FD, 0, z0, x + FD, h, z0 + FW, [0, 0, 0.04, 0]); post(x - FD, 0, z1 - FW, x + FD, h, z1, [0, 0, 0, 0.04]); post(x - FD - 0.012, h - 0.18, z0 - 0.12, x + FD + 0.012, h, z1 + 0.12, [0, 0, 0, 0]); };
   frameZ(LOBBY.z0 - T / 2, HALL.x0, HALL.x1, H);
   frameZ(FOYER.z1 + T / 2, HALL.x0, HALL.x1, H);
   frameZ(FOYER.z0 - T / 2, STORE_DOOR.x0, STORE_DOOR.x1, STORE_DOOR.h);
@@ -176,43 +186,23 @@ export function buildLobby(G) {
   frameX(MODE.x1 + T / 2, SIDE.z0, SIDE.z1, H);
   frameX(HALL.x0 - T / 2, SIDE.z0, SIDE.z1, H);
 
-  // ---- signs (canvas on a wooden board) ----
+  // ---- signs: painted by hand on planks, tin or cardboard (look/handmade.js) ----
   const dynamic = [];   // meshes that aren't merged (signs, boards, buckets, flames)
-  function sign(lines, w, h, opts = {}) {
-    const px = 256;
-    const tex = canvas(Math.round(w * px), Math.round(h * px), (x, cw, ch) => {
-      x.fillStyle = opts.bg ?? '#5a3a1e'; x.fillRect(0, 0, cw, ch);
-      if (!opts.flat) { for (let i = 0; i < ch; i += 40) { x.fillStyle = 'rgba(0,0,0,0.12)'; x.fillRect(0, i, cw, 3); } x.strokeStyle = '#2a1a0c'; x.lineWidth = 14; x.strokeRect(7, 7, cw - 14, ch - 14); }
-      x.textAlign = 'center'; x.textBaseline = 'middle';
-      const total = lines.reduce((s, l) => s + l.size * 1.2, 0);
-      let y = ch / 2 - total / 2;
-      for (const l of lines) {
-        y += l.size * 0.6;
-        x.font = `bold ${l.size}px ${l.font ?? 'monospace'}`;
-        const fit = (cw * 0.88) / Math.max(1, x.measureText(l.text).width);   // too wide: shrink to fit
-        if (fit < 1) x.font = `bold ${Math.floor(l.size * fit)}px ${l.font ?? 'monospace'}`;
-        x.fillStyle = 'rgba(0,0,0,0.45)'; x.fillText(l.text, cw / 2 + 4, y + 4);
-        x.fillStyle = l.color ?? '#f2e2b0'; x.fillText(l.text, cw / 2, y);
-        y += l.size * 0.6;
-      }
-      opts.draw?.(x, cw, ch);
-    });
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-    return m;
-  }
+  const sign = (lines, w, h, opts = {}) => makeSign(lines, w, h, { surface, ...opts });
+  const YELLOW = '#e9b53c', CREAM = '#eadfbe', RED = '#c2402a';
   function place(obj, x, y, z, ry = 0) { obj.position.set(x, y, z); obj.rotation.y = ry; group.add(obj); dynamic.push(obj); return obj; }
   // the way a sign (a plane faces +z) or a torch looks: ry = 0 faces south, PI north, PI/2 east, -PI/2 west
   const FACE = { south: 0, north: Math.PI, east: Math.PI / 2, west: -Math.PI / 2 };
 
   // the big welcome board on the lobby's north wall, over the hall
-  place(sign([{ text: 'APE LOBBY', size: 120, color: '#ffd77a' }, { text: 'GORE PLAYGROUND', size: 44 }], 4.4, 1.3), 0, H + 0.75, LOBBY.z0 + 0.02, FACE.south);
+  place(sign([{ text: 'APE LOBBY', size: 235, color: YELLOW }], 4.0, 1.12), 0, H + 0.72, LOBBY.z0 + 0.02, FACE.south);
   // the hall: arrows to the mode room and the store
-  place(sign([{ text: '← MODE ROOM', size: 70 }], 1.9, 0.5), HALL.x1 - 0.02, 2.2, (SIDE.z0 + SIDE.z1) / 2, FACE.west);
-  place(sign([{ text: 'MODE ROOM', size: 64 }], 1.9, 0.42), HALL.x0 - T - 0.03, H - 0.45, (SIDE.z0 + SIDE.z1) / 2, FACE.east);
-  place(sign([{ text: 'STORES ↑', size: 64 }], 1.4, 0.42), HALL.x0 + 0.02, 2.2, -9.5, FACE.east);
-  place(sign([{ text: 'MODES ↑', size: 64 }, { text: 'STORES ↑', size: 44, color: '#c8b890' }], 1.4, 0.7), HALL.x1 - 0.02, 2.0, -9.5, FACE.west);
+  place(sign([{ text: '← MODE ROOM', size: 86, color: CREAM }], 1.9, 0.5, { bg: '#7c2d20', tilt: 2 }), HALL.x1 - 0.02, 2.2, (SIDE.z0 + SIDE.z1) / 2, FACE.west);
+  place(sign([{ text: 'MODE ROOM', size: 88, color: CREAM }], 1.9, 0.42, { bg: '#7c2d20' }), HALL.x0 - T - 0.03, H - 0.45, (SIDE.z0 + SIDE.z1) / 2, FACE.east);
+  place(sign([{ text: 'shops ↑', size: 84, font: MARKER }], 1.3, 0.42, { style: 'card', tilt: 3 }), HALL.x0 + 0.02, 1.95, -9.5, FACE.east);
+  place(sign([{ text: 'MODES ↑', size: 92, color: YELLOW }, { text: 'SHOPS ↑', size: 72, color: CREAM }], 1.4, 0.7, { tilt: 2 }), HALL.x1 - 0.02, 2.0, -9.5, FACE.west);
   // inside the mode room
-  place(sign([{ text: 'MODE ROOM', size: 110, color: '#ffd77a' }, { text: 'POKE A MODE, THEN GO', size: 40 }], 4.2, 1.2), (MODE.x0 + MODE.x1) / 2, 3.6, MODE.z0 + 0.02, FACE.south);
+  place(sign([{ text: 'WHERE TO?', size: 200, color: YELLOW }], 3.4, 1.0, { bg: '#274a44' }), (MODE.x0 + MODE.x1) / 2, 3.6, MODE.z0 + 0.02, FACE.south);
 
   // ---- torches: an iron bracket, a stick, a flame that flickers ----
   const flames = [];
@@ -235,7 +225,6 @@ export function buildLobby(G) {
   for (const x of [-3.5, 3.5]) torch(x, 2.4, FOYER.z1 - 0.02, FACE.north);
 
   // ---- vines hanging from the ceiling edges: a wobbly tube with leaves ----
-  const leafGeo = new THREE.PlaneGeometry(0.16, 0.09).translate(0.08, 0, 0);
   function vine(x, top, z, len, seed) {
     for (const o of dynamic) {   // it ends above a sign it would hang in front of
       const g = o.geometry?.parameters;
@@ -247,10 +236,11 @@ export function buildLobby(G) {
     const r = seeded(seed), pts = [];
     for (let i = 0; i <= 5; i++) pts.push(new THREE.Vector3(x + (r() - 0.5) * 0.18, top - (i / 5) * len, z + (r() - 0.5) * 0.18));
     const curve = new THREE.CatmullRomCurve3(pts);
-    put(new THREE.TubeGeometry(curve, 10, 0.022, 4), MAT.vine);
-    for (let i = 0; i < len * 6; i++) {
-      const p = curve.getPointAt(Math.min(1, (i + 0.5) / (len * 6)));
-      put(leafGeo, r() < 0.5 ? MAT.leaf : MAT.leafDark, p.x, p.y, p.z, r() * 6.3, -0.4 + r() * 0.3, 0.3 * (r() - 0.5));
+    put(new THREE.TubeGeometry(curve, 10, 0.012 + r() * 0.008, 4), MAT.vine);
+    const n = Math.round(len * (10 + r() * 5));   // leaves in ones and twos, bigger up where the vine is old
+    for (let i = 0; i < n; i++) {
+      const u = Math.min(1, (i + r()) / n), p = curve.getPointAt(u);
+      put(leafShape, r() < 0.45 ? MAT.leaf : MAT.leafDark, p.x, p.y, p.z, r() * 6.3, -0.25 - r() * 0.75, (r() - 0.5) * 1.1, (1.35 - u * 0.6) * (0.7 + r() * 0.6));
     }
   }
   let vs = 1;
@@ -264,7 +254,7 @@ export function buildLobby(G) {
   // Colliders follow each prop's shape (Shady, Dec 12: they were too big): crates stand square to the walls
   // (a turned crate's box was bigger than the crate), round things get a cross of two boxes inside the circle.
   function crate(x, z, s = 0.7, y = 0) {
-    put(uvWorld(new THREE.BoxGeometry(s, s, s), s), MAT.crate, x, y + s / 2, z);
+    put(uvWorld(new THREE.BoxGeometry(s, s, s), s), MAT.crate, x, y + s / 2, z, Math.sin(x * 7 + z * 13 + y * 5) * 0.055);   // (set down by hand: not square to the wall)
     collide(x - s / 2, y, z - s / 2, x + s / 2, y + s, z + s / 2);
   }
   function round(x, z, r, y0, y1) {   // a cylinder as two crossed boxes (their corners stay inside it)
@@ -293,24 +283,25 @@ export function buildLobby(G) {
     for (let i = 0; i < n; i++) put(i % 4 === 0 ? skullGeo : boneGeo, MAT.bone, x + (r() - 0.5) * 1.1, 0.04, z + (r() - 0.5) * 1.1, r() * 6.3, Math.PI / 2, 0);
   }
   function poster(x, y, z, ry, title, sub, seed) {   // a wanted poster, a bit crooked
-    const m = sign([], 0.62, 0.85, { flat: true, bg: '#e8d8a8', draw: (c, w, h) => {
-      c.fillStyle = 'rgba(120,80,30,0.25)'; for (let i = 0; i < 40; i++) { const r = seeded(seed + i); c.beginPath(); c.arc(r() * w, r() * h, 4 + r() * 18, 0, 7); c.fill(); }
-      c.fillStyle = '#3a1a0c'; c.textAlign = 'center'; c.font = 'bold 34px serif'; c.fillText('WANTED', w / 2, 44);
-      c.fillStyle = '#c8b888'; c.fillRect(20, 66, w - 40, 104);
-      c.fillStyle = '#2a1a10';   // a toothy grin with glowing eyes: the poster's idea of its face
-      c.beginPath(); c.ellipse(w / 2, 120, 48, 40, 0, 0, 7); c.fill();
-      c.fillStyle = '#e83a1c'; c.beginPath(); c.arc(w / 2 - 18, 108, 7, 0, 7); c.arc(w / 2 + 18, 108, 7, 0, 7); c.fill();
-      c.fillStyle = '#f0e8d0'; for (let i = 0; i < 6; i++) { c.beginPath(); c.moveTo(w / 2 - 27 + i * 9, 128); c.lineTo(w / 2 - 22 + i * 9, 142); c.lineTo(w / 2 - 18 + i * 9, 128); c.fill(); }
-      c.fillStyle = '#3a1a0c'; c.font = 'bold 26px serif'; c.fillText(title, w / 2, 196);
-      c.font = '16px serif'; c.fillText(sub, w / 2, 214);
+    const r = seeded(seed), ink = '#2c1710';
+    const m = sign([], 0.62, 0.85, { style: 'card', bg: ['#d9c79a', '#cdb98a', '#dccfae'][seed % 3], seed, tilt: 4, draw: (c, w, h) => {
+      letters(c, 'WANTED', w / 2, 42, 40, { font: TYPED, color: ink, maxW: w - 24 });
+      handLine(c, 16, 66, w - 16, 65, 2.5, ink, seed);
+      c.save(); c.translate(w / 2, 119); c.rotate((r() - 0.5) * 0.12);   // somebody drew him from memory
+      daub(c, 0, 0, 44, ink, seed); for (const e of [-1, 1]) daub(c, e * 40, -6, 11, ink, seed + e);
+      for (const e of [-1, 1]) daub(c, e * 15 + r() * 3, -10 + r() * 4, 7 + r() * 2, '#c2331c', seed + 2 + e);
+      for (let i = 0; i < 7; i++) { const a = -25 + i * 8; c.fillStyle = '#e6d9b4'; c.beginPath(); c.moveTo(a, 8 + r() * 3); c.lineTo(a + 3 + r() * 2, 20 + r() * 7); c.lineTo(a + 7, 9); c.fill(); }
+      for (let i = 0; i < 16; i++) { const a = r() * 6.28; handLine(c, Math.cos(a) * 40, Math.sin(a) * 40, Math.cos(a) * (47 + r() * 6), Math.sin(a) * (47 + r() * 6), 1.6, ink, i); }
+      c.restore();
+      letters(c, title, w / 2, 182, 27, { font: TYPED, color: ink, maxW: w - 20 });
+      letters(c, sub, w / 2, 204, 15, { font: TYPED, color: ink, maxW: w - 20 });
     } });
-    m.rotation.z = (seeded(seed)() - 0.5) * 0.12;
     place(m, x, y, z, ry);
   }
 
   // north wall of the lobby, either side of the hall: posters, plants, crates and a barrel
-  poster(-3.3, 1.8, LOBBY.z0 + 0.02, FACE.south, 'BONEGRIN', 'DEAD OR DEAD', 7);
-  poster(3.3, 1.8, LOBBY.z0 + 0.02, FACE.south, 'BONEGRIN', 'DO NOT FEED', 19);
+  poster(-3.3, 1.8, LOBBY.z0 + 0.02, FACE.south, 'BONEGRIN', 'Dead or dead', 7);
+  poster(3.3, 1.8, LOBBY.z0 + 0.02, FACE.south, 'BONEGRIN', 'do not feed', 19);
   plant(-2.2, LOBBY.z0 + 0.55, 1.1, 3); plant(2.2, LOBBY.z0 + 0.55, 1.1, 5);
   crate(-6.9, -6.2, 0.75); crate(-6.1, -6.25, 0.6); crate(-6.85, -6.15, 0.55, 0.75); barrel(-5.2, -6.35);
   // skull piles: north-east corner of the lobby and in a corner of the mode room
@@ -319,8 +310,8 @@ export function buildLobby(G) {
   for (const p of piles) { p.col = { min: new THREE.Vector3(p.x - 0.3 * p.s, 0, p.z - 0.3 * p.s), max: new THREE.Vector3(p.x + 0.3 * p.s, 0.3 * p.s, p.z + 0.3 * p.s) }; colliders.push(p.col); }
   bones(5.6, -6.1, 8, 31); bones(7.2, -4.6, 6, 37);
   // the round rug in the middle
-  const rug = new THREE.Mesh(new THREE.CircleGeometry(2.4, 40), mat(0xffffff, null, { shine: 0, bump: 0.7, grain: 5, grainAmt: 0.6, foot: 0 }, { map: PIC.rug, transparent: true }));
-  rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.006, 0.3); group.add(rug);
+  const rug = new THREE.Mesh(new THREE.CircleGeometry(2.4, 40), mat(0xffffff, null, { shine: 0, bump: 0.7, grain: 5, grainAmt: 0.6, foot: 0 }, { map: PIC.rug, transparent: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  rug.rotation.set(-Math.PI / 2, 0, 0.21); rug.position.set(0.12, 0.006, 0.3); group.add(rug);
 
   // south-west corner: log stairs up to a plank ledge. The ledge is 40 cm thick, so a jump from under it
   // can't pop you through to the top (Shady: "the ceiling of the plank platform has no collision")
@@ -388,11 +379,11 @@ export function buildLobby(G) {
   // paint splats on the wall behind, in every colour
   const splatTex = canvas(1024, 256, (x, w, h) => {
     const r = seeded(404);
-    for (let i = 0; i < 60; i++) { x.fillStyle = '#' + new THREE.Color(DYES[i % DYES.length]).getHexString(); x.globalAlpha = 0.5 + r() * 0.4; const px = r() * w, py = r() * h * 0.8 + h * 0.2; x.beginPath(); x.arc(px, py, 6 + r() * 26, 0, 7); x.fill(); x.fillRect(px - 2, py, 4, r() * 50); }
+    for (let i = 0; i < 60; i++) { x.fillStyle = '#' + new THREE.Color(DYES[i % DYES.length]).getHexString(); x.globalAlpha = 0.5 + r() * 0.4; const px = r() * w, py = r() * h * 0.8 + h * 0.2; const R = 6 + r() * 26; daub(x, px, py, R, x.fillStyle, i); for (let k = 0; k < 4; k++) daub(x, px + (r() - 0.5) * R * 4, py + (r() - 0.5) * R * 3, 1 + r() * 4, x.fillStyle, k); x.fillRect(px - 2, py, 2 + r() * 4, r() * 60); }
   });
   const splats = new THREE.Mesh(new THREE.PlaneGeometry(4, 1), mat(0xffffff, null, { shine: 0.8, hard: 40, foot: 0 }, { map: splatTex, transparent: true }));
   place(splats, LOBBY.x1 - 0.015, SHELF.y + 0.5, (SHELF.z0 + SHELF.z1) / 2, FACE.west);
-  place(sign([{ text: 'DYE STATION', size: 90, color: '#ffd77a' }, { text: 'DIP A HAND IN A BUCKET', size: 40 }], 2.6, 0.8), LOBBY.x1 - 0.02, 2.55, (SHELF.z0 + SHELF.z1) / 2, FACE.west);
+  place(sign([{ text: 'DYE STATION', size: 138, color: CREAM }, { text: 'stick your hand in one', size: 50, color: YELLOW, font: MARKER }], 2.6, 0.86, { bg: '#33506e' }), LOBBY.x1 - 0.02, 2.55, (SHELF.z0 + SHELF.z1) / 2, FACE.west);
   const buckets = [];
   const bucketGeo = new THREE.CylinderGeometry(0.115, 0.095, 0.2, 12, 1, true), bucketBottom = new THREE.CircleGeometry(0.095, 12);
   const bandGeo = new THREE.CylinderGeometry(0.108, 0.104, 0.07, 12, 1, true), paintGeo = new THREE.CircleGeometry(0.108, 16), handleGeo = new THREE.TorusGeometry(0.115, 0.006, 4, 12, Math.PI);
@@ -417,28 +408,26 @@ export function buildLobby(G) {
   // the mirror next to it (a Reflector, from index.html, with your head shown in it)
   G.makeMirror?.(group, new THREE.Vector3(LOBBY.x1 - 0.1, 1.3, 1.4), FACE.west, 1.6, 2.3);   // 2 cm in front of its frame (it z-fought with it)
   box2(LOBBY.x1 - 0.08, 0.1, 0.5, LOBBY.x1, 2.55, 2.3, MAT.woodDark, false);
-  place(sign([{ text: 'LOOKING GOOD', size: 46 }], 1.2, 0.24), LOBBY.x1 - 0.07, 2.66, 1.4, FACE.west);
-  const dyeLabel = sign([{ text: 'YOUR COAT: BLUE', size: 52 }], 1.8, 0.3, { bg: '#2a1a0e' });
+  place(sign([{ text: 'looking good!', size: 50 }], 1.1, 0.26, { style: 'card' }), LOBBY.x1 - 0.07, 2.66, 1.4, FACE.west);
+  const dyeLabel = sign([], 1.8, 0.3, { style: 'chalk' });
   place(dyeLabel, LOBBY.x1 - 0.02, 1.62, (SHELF.z0 + SHELF.z1) / 2, FACE.west);
   function drawDyeLabel(color) {
     const i = DYES.indexOf(color), name = i >= 0 ? DYE_NAMES[i] : 'CUSTOM';
-    const c = dyeLabel.material.map.image, x = c.getContext('2d');
-    x.fillStyle = '#2a1a0e'; x.fillRect(0, 0, c.width, c.height);
-    x.fillStyle = '#' + new THREE.Color(color).getHexString(); x.beginPath(); x.arc(46, c.height / 2, 24, 0, 7); x.fill();
-    x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = 'bold 46px monospace'; x.fillStyle = '#f2e2b0';
-    x.fillText(`YOUR COAT: ${name}`, c.width / 2 + 24, c.height / 2);
-    dyeLabel.material.map.needsUpdate = true;
+    const x = dyeLabel.clear(), c = x.canvas;
+    daub(x, 40, c.height / 2, 25, color, 4);
+    letters(x, `your coat: ${name.toLowerCase()}`, c.width / 2 + 30, c.height / 2, 46, { font: MARKER, color: '#e9e6d8', maxW: c.width - 100 });
+    dyeLabel.done();
   }
   drawDyeLabel(G.myColor);
 
   // ---- Shady's boombox (south wall, behind you at spawn): his music, PAUSE / PLAY / NEXT buttons on its top ----
-  const radioSign = place(sign([], 1.8, 0.55, { flat: true, bg: '#1a120c' }), 0.5, 1.25, LOBBY.z1 - 0.02, FACE.north);
+  const radioSign = place(sign([], 1.8, 0.55, { style: 'chalk', tilt: 0 }), 0.5, 1.25, LOBBY.z1 - 0.02, FACE.north);
   box2(0.5 - 0.96, 1.25 - 0.33, LOBBY.z1 - 0.018, 0.5 + 0.96, 1.25 + 0.33, LOBBY.z1, MAT.woodDark, false);   // its frame
   const radio = buildBoombox(G, { parent: group, colliders, pos: new THREE.Vector3(0.5, 0, LOBBY.z1 - 0.25), yaw: FACE.north, sign: radioSign });
 
   // ---- the leaderboard (west wall, over the computer): every ape in this lobby ----
   const BOARD_W = 3.2, BOARD_H = 1.75;   // 819 x 448 px: two columns of six apes
-  const board = sign([], BOARD_W, BOARD_H, { flat: true, bg: '#14100c' });
+  const board = sign([], BOARD_W, BOARD_H, { style: 'chalk', tilt: 0 });
   place(board, LOBBY.x0 + 0.03, 2.75, -1.0, FACE.east);
   box2(LOBBY.x0, 2.75 - BOARD_H / 2 - 0.08, -1 - BOARD_W / 2 - 0.08, LOBBY.x0 + 0.025, 2.75 + BOARD_H / 2 + 0.08, -1 + BOARD_W / 2 + 0.08, MAT.woodDark, false);
   let boardKey = '';
@@ -451,36 +440,30 @@ export function buildLobby(G) {
     const key = head + '|' + list.map((p) => `${p.nr}${p.me ? 'm' : ''}${p.host ? 'h' : ''}${p.color}`).join(',');
     if (key === boardKey) return;
     boardKey = key;
-    const c = board.material.map.image, x = c.getContext('2d'), w = c.width, h = c.height;
-    x.fillStyle = '#14100c'; x.fillRect(0, 0, w, h);
-    x.strokeStyle = '#d8a040'; x.lineWidth = 12; x.strokeRect(6, 6, w - 12, h - 12);
-    x.textAlign = 'left'; x.textBaseline = 'middle';
-    x.textAlign = 'center';
-    x.fillStyle = '#ffd77a'; x.font = 'bold 56px monospace'; x.fillText('APES IN THE LOBBY', w / 2, 58);
-    x.fillStyle = '#c8a870'; x.font = 'bold 28px monospace'; x.fillText(`${head} · ${list.length} / ${st?.max ?? '-'} APES`, w / 2, 104);
-    x.fillStyle = '#d8a040'; x.fillRect(36, 126, w - 72, 4);
+    const x = board.clear(), w = x.canvas.width, h = x.canvas.height, CHALK = '#e9e6d8';
+    letters(x, "WHO'S HERE", w / 2, 56, 66, { font: MARKER, color: '#ecc95c' });
+    letters(x, `${head.toLowerCase()}   ${list.length} of ${st?.max ?? '-'}`, w / 2, 106, 30, { font: MARKER, color: '#b9b8aa', maxW: w - 120 });
+    handLine(x, 44, 130, w - 40, 127, 4, 'rgba(233,230,216,0.7)', 3);
     const cols = 2, rows = 6, cw = (w - 80) / cols, rh = (h - 150) / rows;
     list.slice(0, cols * rows).forEach((p, i) => {
       const cx = 40 + Math.floor(i / rows) * cw, cy = 140 + (i % rows) * rh + rh / 2;
-      if (p.me) { x.fillStyle = 'rgba(216,160,64,0.18)'; x.beginPath(); x.roundRect(cx - 6, cy - rh / 2 + 4, cw - 20, rh - 8, 12); x.fill(); }
-      x.fillStyle = '#' + new THREE.Color(p.color).getHexString(); x.beginPath(); x.arc(cx + 30, cy, 22, 0, 7); x.fill();
-      x.strokeStyle = '#000'; x.lineWidth = 3; x.stroke();
-      x.textAlign = 'left'; x.fillStyle = '#f2e2b0'; x.font = 'bold 40px monospace';
-      x.fillText(p.nr ? `APE ${p.nr}` : 'YOU', cx + 66, cy);
-      x.font = 'bold 22px monospace'; x.fillStyle = '#c8a870';
-      x.fillText([p.me && p.nr ? 'YOU' : '', p.host ? 'HOST' : ''].filter(Boolean).join(' · '), cx + 210, cy + 2);
+      daub(x, cx + 30, cy, 19, p.color, i + 2);
+      const lw = letters(x, p.nr ? `ape ${p.nr}` : 'you', cx + 66, cy, 40, { font: MARKER, color: CHALK, align: 'left' });
+      const note = [p.me && p.nr ? 'you' : '', p.host ? 'host' : ''].filter(Boolean).join(', ');
+      if (note) letters(x, `(${note})`, cx + 82 + lw, cy + 3, 24, { font: MARKER, color: '#b9b8aa', align: 'left' });
+      if (p.me) handLine(x, cx + 64, cy + 21, cx + 68 + lw, cy + 19, 4, '#ecc95c', 9);   // (underlined: you)
     });
-    if (list.length > cols * rows) { x.fillStyle = '#c8a870'; x.font = 'bold 28px monospace'; x.textAlign = 'right'; x.fillText(`+${list.length - cols * rows} MORE`, w - 40, h - 30); }
-    board.material.map.needsUpdate = true;
+    if (list.length > cols * rows) letters(x, `+${list.length - cols * rows} more`, w - 40, h - 30, 28, { font: MARKER, color: '#b9b8aa', align: 'right' });
+    board.done();
   }
   drawBoard();
 
   // ---- the mode room: one low console facing the door (Shady, Dec 13: a better, lower mode picker instead of
   // the tall push buttons): poke a mode's tile on its sloped top, then GO ----
   const MODES = [
-    { label: 'PLAYGROUND', sub: 'RIP DUMMIES APART', color: 0x30c060, map: 'playground' },
-    { label: 'BONEGRIN', sub: 'THE DARK MAP. 2-20 APES', color: 0xd02020, map: 'baboon' },
-    { label: 'ARENA', sub: 'FREE FOR ALL. 2-20 APES', color: 0xe08a20, map: 'arena' },
+    { label: 'PLAYGROUND', sub: 'rip dummies apart', color: 0x30c060, map: 'playground' },
+    { label: 'BONEGRIN', sub: 'he hunts you. 2 to 20 apes', color: 0xd02020, map: 'baboon' },
+    { label: 'ARENA', sub: 'everybody fights. 2 to 20 apes', color: 0xe08a20, map: 'arena' },
     ...(G.rouletteOn ? [{ label: 'ROULETTE', sub: 'ONE GUN, ONE TABLE. 1-6 APES', color: 0x9a5ad0, map: 'roulette' }] : []),   // (taken out: index.html ROULETTE_ON)
   ];
   const pickX = MODE.x0 + 3.6, pickZ = -14;
@@ -488,22 +471,44 @@ export function buildLobby(G) {
   if (!picker) {   // (an older game page: the push buttons)
     MODES.filter((m) => !m.soon).forEach((b, i) => G.makeMapButton?.(group, new THREE.Vector3(pickX, 0, pickZ + 1.4 - i * 2.8), FACE.east, b.label, b.sub, b.color, () => G.setMap(b.map), colliders));
   }
-  place(sign([{ text: 'PICK A MODE', size: 84, color: '#ffd77a' }, { text: MODES.map((m) => m.label).join('  ·  '), size: 34 }], 3.2, 0.75), MODE.x0 + 0.03, 2.75, pickZ, FACE.east);
+  place(sign([{ text: 'hit one, then GO', size: 96, color: '#1b1512' }], 2.3, 0.55, { style: 'card', tilt: 2 }), MODE.x0 + 0.03, 2.55, pickZ, FACE.east);
   bones(-22.6, -17.2, 10, 41); bones(-20.5, -19.2, 6, 43);
   crate(-13, -19.3, 0.7); crate(-13.8, -19.35, 0.55); barrel(-13.1, -8.7);
   plant(-12.7, -10.8, 1.0, 9); plant(-12.7, -17.2, 1.0, 13);
-  poster(-17, 1.9, MODE.z0 + 0.02, FACE.south, 'BONEGRIN', 'SEEN IN THE WOODS', 23);
+  poster(-17, 1.9, MODE.z0 + 0.02, FACE.south, 'BONEGRIN', 'last seen: the woods', 23);
   const rug2 = new THREE.Mesh(new THREE.CircleGeometry(2.0, 40), rug.material);
-  rug2.rotation.x = -Math.PI / 2; rug2.position.set(-17.5, 0.006, -14); group.add(rug2);
+  rug2.rotation.set(-Math.PI / 2, 0, 1.4); rug2.position.set(-17.5, 0.006, -14); group.add(rug2);
 
   // ---- the store (north end): open since Dec 13 (Shady). The foyer keeps a few crates and planks ----
-  place(sign([{ text: 'COSMETICS STORE', size: 78, color: '#ffd77a' }], 3.4, 0.6), 0, STORE_DOOR.h + 0.55, FOYER.z0 + 0.02, FACE.south);
-  place(sign([{ text: 'OPEN', size: 72, color: '#ffffff' }], 0.9, 0.3, { bg: '#3a8a3a' }), STORE_DOOR.x1 + 0.7, 1.9, FOYER.z0 + 0.02, FACE.south).rotation.z = -0.06;
+  place(sign([{ text: 'COSMETICS', size: 138, color: '#f0c9c0' }], 3.2, 0.7, { bg: '#5a2748' }), 0, STORE_DOOR.h + 0.55, FOYER.z0 + 0.02, FACE.south);
+  place(sign([{ text: 'OPEN', size: 74, color: '#f3efe0', font: PAINT }], 0.8, 0.32, { style: 'enamel', bg: '#2f6d45' }), STORE_DOOR.x1 + 0.7, 1.9, FOYER.z0 + 0.02, FACE.south).rotation.z = -0.06;
   crate(3.6, FOYER.z0 + 0.6, 0.7); crate(3.9, FOYER.z0 + 1.45, 0.5); crate(3.6, FOYER.z0 + 0.6, 0.5, 0.7);
   for (let i = 0; i < 4; i++) put(new THREE.BoxGeometry(2.2, 0.04, 0.22), MAT.wood, 2.7, 0.02 + i * 0.045, FOYER.z1 - 0.8 - i * 0.03, 0.2 + i * 0.05);
   plant(-4.4, FOYER.z0 + 0.6, 1.0, 17); plant(-2.4, FOYER.z0 + 0.55, 0.8, 19);
-  place(sign([{ text: 'MONSTER STORE', size: 70, color: '#ff8a5a' }], 2.8, 0.55, { bg: '#2a1210' }), FOYER.x0 + 0.02, BEAST_DOOR.h + 0.5, (BEAST_DOOR.z0 + BEAST_DOOR.z1) / 2, FACE.east);
-  place(sign([{ text: '← MONSTERS', size: 58 }], 1.5, 0.36, { bg: '#2a1210' }), -2.6, 2.1, FOYER.z0 + 0.02, FACE.south);
+  place(sign([{ text: 'MONSTERS', size: 138, color: RED, font: MARKER }], 2.6, 0.66, { bg: '#17120f' }), FOYER.x0 + 0.02, BEAST_DOOR.h + 0.5, (BEAST_DOOR.z0 + BEAST_DOOR.z1) / 2, FACE.east);
+  place(sign([{ text: '← monsters', size: 66, color: '#a3261a' }], 1.4, 0.36, { style: 'card', tilt: 3 }), -2.6, 2.1, FOYER.z0 + 0.02, FACE.south);
+  // ---- what the apes who live here left on the walls ----
+  {
+    const on = createScribbles(surface, put), { south, north, east, west } = FACE, W0 = LOBBY.x0, W1 = LOBBY.x1, N0 = LOBBY.z0, S1 = LOBBY.z1;
+    on('heights', W0, 0.72, 3.0, east, 0.9, 1.3); on('paintHands', W1, 1.1, -5.7, west, 1.0); on('paintHands', W1, 1.0, -0.2, west, 0.8, 0.8, 1.2); on('tally', W1, 0.9, 4.0, west, 0.9);
+    on('me', -4.3, 1.0, N0, south, 0.6); on('banana', 5.0, 0.95, N0, south, 0.75); on('game', -5.0, 0.8, S1, north, 0.7); on('him', W0, 1.2, -4.9, east, 1.0, 1.0, 0.06);
+    on('arrow', HALL.x0, 0.95, -12.0, east, 0.9, 0.6, Math.PI); on('hears', HALL.x1, 0.9, -18.0, west, 1.1); on('dontrun', HALL.x1, 1.0, -8.9, west, 0.9); on('hands', HALL.x0, 0.9, -20.1, east, 0.9);
+    on('tally', -4.6, 0.9, SIDE.z1, north, 0.8); on('paintHands', -8.0, 0.95, SIDE.z0, south, 0.9); on('hands', -7.6, 1.1, SIDE.z1, north, 0.8, 0.8, 0.5);
+    on('him', MODE.x0, 1.1, -9.9, east, 1.1); on('game', -14.6, 1.0, MODE.z0, south, 0.8); on('dontrun', -21.2, 1.1, MODE.z1, north, 1.0); on('tally', MODE.x1, 1.0, -18.4, west, 0.9);
+    on('hands', BEASTS.x0 + 7.5, 1.0, BEASTS.z0, south, 1.0); on('hears', BEASTS.x0 + 2.9, 1.3, BEASTS.z1, north, 1.1); on('me', FOYER.x1, 0.9, -21.8, west, 0.6);
+    // the wall over a torch is black, and damp comes up and down where the stone lets it
+    for (const f of flames) if (!f.candle) for (const [ax, r0, r1, ry] of [['x', W0, 1, east], ['x', W1, -1, west], ['z', N0, 1, south], ['z', S1, -1, north], ['x', HALL.x0, 1, east], ['x', HALL.x1, -1, west], ['x', MODE.x0, 1, east], ['z', MODE.z0, 1, south], ['z', MODE.z1, -1, north], ['z', SIDE.z0, 1, south], ['z', FOYER.z1, -1, north]])
+      if (Math.abs(f[ax] - r0) < 0.4 && Math.sign(f[ax] - r0) === r1) { on('soot', ax === 'x' ? r0 : f.x, f.y + 0.5, ax === 'x' ? f.z : r0, ry, 1.0, 1.7); break; }
+    const r = seeded(4100), low = ['moss', 'damp', 'moss', 'drips', 'damp', 'plaster'];
+    for (const [Q, sides] of [[LOBBY, ['w', 'e', 'n', 's']], [HALL, ['w', 'e']], [SIDE, ['n', 's']], [MODE, ['w', 'n', 's']], [FOYER, ['e', 'n']], [BEASTS, ['n', 's']]]) for (const s of sides) {
+      const alongX = s === 'n' || s === 's', a0 = alongX ? Q.x0 : Q.z0, a1 = alongX ? Q.x1 : Q.z1, ry = { n: south, s: north, w: east, e: west }[s], at = { n: Q.z0, s: Q.z1, w: Q.x0, e: Q.x1 }[s];
+      for (let a = a0 + 0.8 + r() * 2; a < a1 - 0.8; a += 1.8 + r() * 2.6) {
+        const what = low[r() * 6 | 0], w = what === 'plaster' ? 0.7 + r() * 0.9 : 1.0 + r() * 1.3, high = what !== 'moss', y = high ? 1.4 + r() * (Q.h - 2.4) : 0.18 + w * 0.36;
+        if ((s === 'n' && Q === LOBBY && Math.abs(a) < 2.6) || (Q === HALL && s === 'w' && a > SIDE.z0 - 1.2 && a < SIDE.z1 + 1.2) || (Q === FOYER && s === 'n' && Math.abs(a) < 2.4)) continue;   // (the doors)
+        on(what, alongX ? a : at, y, alongX ? at : a, ry, w, w * (high ? 1 : 0.72), what === 'plaster' ? r() * 6 : 0);
+      }
+    }
+  }
   const decorGlows = dressLobby({ surface, put, collide, MAT, FACE, flames, LOBBY, HALL, SIDE, MODE, FOYER });
   const beasts = buildMonsterStore(G, { group, MAT, FACE, box2, put, collide, sign, place, torch, plant, ROOM: BEASTS });
   bins = storeBins;

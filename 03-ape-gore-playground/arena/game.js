@@ -11,6 +11,7 @@
 // fruit (message 'st'). Your own game decides what you hit, tells the ape you hit, and that ape's game takes
 // the damage and says when it died. Joining late drops you into the running match (message 'full').
 import * as THREE from 'three';
+import { PAINT, handBox } from '../look/handmade.js';
 import { loadBaboonKit } from '../baboon/monster.js';
 import { createHunt } from '../baboon/hunt.js';
 import { createSounds, sharedSounds } from '../baboon/sounds.js';
@@ -471,13 +472,13 @@ export async function createArenaGame(G) {
     panelKey = key;
     const x = pc.getContext('2d'), k = hp / max;
     x.fillStyle = '#140a08'; x.fillRect(0, 0, 256, 128);
-    x.strokeStyle = '#c8922a'; x.lineWidth = 6; x.strokeRect(3, 3, 250, 122);
+    handBox(x, 5, 5, 251, 123, 4, '#6a4a2a', 3);
     x.fillStyle = '#3a1410'; x.fillRect(16, 16, 224, 34);
     x.fillStyle = k > 0.5 ? '#58c850' : k > 0.25 ? '#e8a030' : '#e83020'; x.fillRect(16, 16, 224 * k, 34);
-    x.textBaseline = 'middle'; x.textAlign = 'center'; x.fillStyle = '#fff'; x.font = 'bold 28px monospace'; x.fillText(String(hp), 128, 34);
-    x.font = 'bold 30px monospace'; x.textAlign = 'left'; x.fillStyle = '#ffd77a'; x.fillText(`${list[at]?.pts ?? 0} PTS`, 16, 76);
+    x.textBaseline = 'middle'; x.textAlign = 'center'; x.fillStyle = '#fff'; x.font = `32px ${PAINT}`; x.fillText(String(hp), 128, 34);
+    x.font = `34px ${PAINT}`; x.textAlign = 'left'; x.fillStyle = '#ffd77a'; x.fillText(`${list[at]?.pts ?? 0} pts`, 16, 76);
     x.textAlign = 'right'; x.fillStyle = s <= 30 ? '#ff6a4a' : '#f2e2b0'; x.fillText(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, 240, 76);
-    x.textAlign = 'left'; x.fillStyle = '#c8a878'; x.font = 'bold 22px monospace'; x.fillText(hunt.on ? `BONEGRIN FOR ${Math.ceil(game.bgT)} S` : `PLACE ${at + 1} OF ${list.length}`, 16, 107);
+    x.textAlign = 'left'; x.fillStyle = '#c8a878'; x.font = `25px ${PAINT}`; x.fillText(hunt.on ? `Bonegrin for ${Math.ceil(game.bgT)} s` : `place ${at + 1} of ${list.length}`, 16, 107);
     ptex.needsUpdate = true;
   }
 

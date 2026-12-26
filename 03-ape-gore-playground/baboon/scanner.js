@@ -10,6 +10,7 @@
 // hand (net.js sends sc with your pose: which hand, and its tilt), where you drop it and when you scan
 // (game messages scd / scg / scs). Bonegrin has none.
 import * as THREE from 'three';
+import { makeSign, SCREEN as LCD } from '../look/handmade.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const SCANS = 3;               // per match
@@ -42,14 +43,7 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
     }
     map.colliders.push({ min: new THREE.Vector3(TABLE.x - TABLE.w / 2, 0, TABLE.z - TABLE.d / 2), max: new THREE.Vector3(TABLE.x + TABLE.w / 2, TABLE.top, TABLE.z + TABLE.d / 2) });
     // a little sign on the table's front edge, facing the spawn
-    const c = document.createElement('canvas'); c.width = 512; c.height = 96;
-    const x = c.getContext('2d');
-    x.fillStyle = '#16120e'; x.fillRect(0, 0, 512, 96);
-    x.strokeStyle = '#5a4630'; x.lineWidth = 6; x.strokeRect(3, 3, 506, 90);
-    x.textAlign = 'center'; x.fillStyle = '#7cf0ff'; x.font = 'bold 40px monospace'; x.fillText('BONEGRIN SCANNER', 256, 44);
-    x.fillStyle = '#d8c8b0'; x.font = 'bold 20px monospace'; x.fillText('GRIP: TAKE · TRIGGER: SCAN · 3 PER MATCH', 256, 78);
-    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(TABLE.w * 0.92, TABLE.w * 0.92 * 96 / 512), new THREE.MeshBasicMaterial({ map: tex }));
+    const sign = makeSign([{ text: 'he shows up on this', size: 58 }, { text: 'grip takes it, trigger scans, 3 goes', size: 34 }], TABLE.w * 0.92, TABLE.w * 0.92 * 96 / 512, { style: 'card', px: 512 / (TABLE.w * 0.92) });
     sign.position.set(TABLE.x, TABLE.top - 0.09, TABLE.z + TABLE.d / 2 + 0.004);
     group.add(sign);
   }
@@ -90,8 +84,8 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
     const x = plainScr.getContext('2d');
     x.fillStyle = '#04151a'; x.fillRect(0, 0, 256, 176);
     x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillStyle = '#7cf0ff'; x.font = 'bold 30px monospace'; x.fillText('SCANNER', 128, 66);
-    x.fillStyle = '#d8c8b0'; x.font = 'bold 15px monospace'; x.fillText('BONEGRIN TRACKER', 128, 104);
+    x.fillStyle = '#7cf0ff'; x.font = `39px ${LCD}`; x.fillText('SCANNER', 128, 66);
+    x.fillStyle = '#d8c8b0'; x.font = `20px ${LCD}`; x.fillText('BONEGRIN TRACKER', 128, 104);
   }
   const lensMat = () => new THREE.MeshBasicMaterial({ color: 0x7cf0ff, transparent: true, opacity: 0, toneMapped: false, fog: false, depthWrite: false });
   const standMats = [new THREE.MeshLambertMaterial({ color: 0x4a1aa0 }), new THREE.MeshLambertMaterial({ color: 0x2a2a2a })];
@@ -341,18 +335,18 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
       x.fillStyle = i < st.charges ? '#5cff9a' : 'rgba(255,255,255,0.12)';
       x.fillRect(16 + i * 34, 12, 28, 14);
     }
-    x.fillStyle = '#7cf0ff'; x.font = 'bold 16px monospace'; x.textAlign = 'right'; x.fillText(`${st.charges}/${SCANS}`, W - 14, 20);
+    x.fillStyle = '#7cf0ff'; x.font = `21px ${LCD}`; x.textAlign = 'right'; x.fillText(`${st.charges}/${SCANS}`, W - 14, 20);
     x.textAlign = 'center';
     if (st.msg && st.msgT > 0) {
-      x.fillStyle = st.msg[2]; x.font = 'bold 34px monospace'; x.fillText(st.msg[0], W / 2, 70);
-      if (st.msg[1]) { x.fillStyle = '#e8d8c8'; x.font = 'bold 16px monospace'; x.fillText(st.msg[1], W / 2, 106); }
+      x.fillStyle = st.msg[2]; x.font = `44px ${LCD}`; x.fillText(st.msg[0], W / 2, 70);
+      if (st.msg[1]) { x.fillStyle = '#e8d8c8'; x.font = `21px ${LCD}`; x.fillText(st.msg[1], W / 2, 106); }
     } else if (st.phase === 'scan') {
       const k = st.t / SCAN_TIME;
       x.strokeStyle = 'rgba(124,240,255,0.35)'; x.lineWidth = 2;
       for (const r of [16, 32, 48]) { x.beginPath(); x.arc(W / 2, 78, r, 0, Math.PI * 2); x.stroke(); }
       const a = k * Math.PI * 4;
       x.strokeStyle = '#7cf0ff'; x.lineWidth = 3; x.beginPath(); x.moveTo(W / 2, 78); x.lineTo(W / 2 + Math.cos(a) * 48, 78 + Math.sin(a) * 48); x.stroke();
-      x.fillStyle = '#7cf0ff'; x.font = 'bold 18px monospace'; x.fillText('SCANNING' + '.'.repeat(1 + ((st.t * 4) | 0) % 3), W / 2, 140);
+      x.fillStyle = '#7cf0ff'; x.font = `23px ${LCD}`; x.fillText('SCANNING' + '.'.repeat(1 + ((st.t * 4) | 0) % 3), W / 2, 140);
     } else if (st.phase === 'reveal' && st.target) {
       // an arrow toward Bonegrin (up = where the scanner points) and how far
       const p = st.target.root.position;
@@ -363,10 +357,10 @@ export function createScanner({ G, map, sound, canUse, target, say }) {
       x.save(); x.translate(W / 2, 66); x.rotate(ang); x.scale(0.8, 0.8);
       x.fillStyle = '#ff3a24'; x.beginPath(); x.moveTo(0, -46); x.lineTo(30, 6); x.lineTo(10, 0); x.lineTo(10, 40); x.lineTo(-10, 40); x.lineTo(-10, 0); x.lineTo(-30, 6); x.closePath(); x.fill();
       x.restore();
-      x.fillStyle = '#ff6a50'; x.font = 'bold 22px monospace'; x.fillText(`${st.target.monster?.name ?? 'BONEGRIN'} ${Math.round(dist)} M`, W / 2, 122);
+      x.fillStyle = '#ff6a50'; x.font = `29px ${LCD}`; x.fillText(`${st.target.monster?.name ?? 'BONEGRIN'} ${Math.round(dist)} M`, W / 2, 122);
     } else {
-      x.fillStyle = '#7cf0ff'; x.font = 'bold 30px monospace'; x.fillText(st.charges ? 'READY' : 'EMPTY', W / 2, 66);
-      x.fillStyle = st.charges ? '#d8c8b0' : '#ff5040'; x.font = 'bold 15px monospace';
+      x.fillStyle = '#7cf0ff'; x.font = `39px ${LCD}`; x.fillText(st.charges ? 'READY' : 'EMPTY', W / 2, 66);
+      x.fillStyle = st.charges ? '#d8c8b0' : '#ff5040'; x.font = `20px ${LCD}`;
       x.fillText(st.charges ? 'PULL TRIGGER TO SCAN' : 'NO SCANS LEFT', W / 2, 104);
     }
     scrTex.needsUpdate = true;

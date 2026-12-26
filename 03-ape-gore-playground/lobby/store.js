@@ -12,6 +12,7 @@
 // The hall is built with the lobby's helpers (ctx), so it merges into the lobby's meshes. Its lamps are in the
 // lobby's glow (look/surface.js), not real lights; the mirror is the only one here, as each draws the hall again.
 import * as THREE from 'three';
+import { letters, MARKER, hewn, runnerPicture, runnerShape } from '../look/handmade.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { COSMETICS, loadCosmetics } from '../cosmetics.js';
@@ -74,10 +75,8 @@ export function buildStore(G, ctx) {
     const LH = 0.4, [lx, lz] = at(0, STAND_OUT + 0.62);
     slab(-0.22, 0, STAND_OUT + 0.46, 0.22, LH, STAND_OUT + 0.78, MAT.woodDark, true);
     Object.assign(st, item, makeDeck(group, MAT, lx, LH, lz, sec.ry), { show: null });
-    const cc = document.createElement('canvas'); cc.width = 512; cc.height = 240;
-    const ctex = new THREE.CanvasTexture(cc); ctex.colorSpace = THREE.SRGBColorSpace; ctex.anisotropy = 4;
     const [px, pz] = at(0, 0.07);
-    st.card = place(new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.61), new THREE.MeshBasicMaterial({ map: ctex, toneMapped: false })), px, 1.72, pz, sec.ry);
+    st.card = place(sign([], 1.3, 0.61, { px: 394, layout: [{ size: 86 }, { size: 43 }, { size: 43 }], seed: Math.round(x * 31 + z * 17) }), px, 1.72, pz, sec.ry);
     return st;
   }
   // a stand for something worn on the back: a wooden pair of shoulders on a post, with two pegs
@@ -102,15 +101,15 @@ export function buildStore(G, ctx) {
     // the section's name over the middle of its stands
     const mid = [0, 1].map((k) => (Math.min(...sec.spots.map((w) => w[k])) + Math.max(...sec.spots.map((w) => w[k]))) / 2);
     const off = [Math.sin(sec.ry), Math.cos(sec.ry)];
-    place(sign([{ text: sec.title, size: 120, color: '#' + new THREE.Color(sec.color).lerp(new THREE.Color(0xffffff), 0.35).getHexString() }, { text: sec.sub, size: 44 }], 2.6, 0.95), mid[0] + off[0] * 0.05, 3.1, mid[1] + off[1] * 0.05, sec.ry);
+    place(sign([{ text: sec.title, size: 160, color: '#efe4c6' }, { text: sec.sub.toLowerCase(), size: 48, color: '#e9b53c', font: MARKER }], 2.6, 0.95, { bg: '#' + new THREE.Color(sec.color).multiplyScalar(0.45).getHexString() }), mid[0] + off[0] * 0.05, 3.1, mid[1] + off[1] * 0.05, sec.ry);
   }
   const ALL = stands.reduce((m, s) => m | s.bit, 0);   // (the DEV badge stays as it is)
   const live = [...stands, ...sets];
 
   // the "coming soon" cards: one picture, one mesh
   if (soonCards.length) {
-    const board = sign([{ text: 'COMING SOON', size: 64, color: '#ffd77a' }, { text: 'NEW PIECES ON THE WAY', size: 30, color: '#c8b890' }], 1.3, 0.5, { bg: '#2a1a0e' });
-    const m = new THREE.Mesh(mergeGeometries(soonCards.map(([x, z, ry]) => new THREE.PlaneGeometry(1.3, 0.5).rotateY(ry).translate(x, 1.72, z))), board.material);
+    const board = sign([{ text: 'nothing here yet', size: 50 }], 1.1, 0.4, { style: 'card' });
+    const m = new THREE.Mesh(mergeGeometries(soonCards.map(([x, z, ry]) => board.geometry.clone().rotateZ(Math.sin(x * 5 + z) * 0.05).rotateY(ry).translate(x, 1.72, z))), board.material);
     m.userData.side = 'store';
     group.add(m);
   }
@@ -166,21 +165,15 @@ export function buildStore(G, ctx) {
   }).catch((e) => console.warn('the store\'s wooden heads', e));
 
   function drawCard(st) {
-    const c = st.card.material.map.image, x = c.getContext('2d'), w = c.width, h = c.height;
+    const x = st.card.clear(), w = x.canvas.width, h = x.canvas.height;
     const mine = G.myCosmetics, on = st.set === undefined ? !!(mine & st.bit) : st.set ? (mine & ALL) === ALL : !(mine & ALL);
-    x.fillStyle = '#2a1a0e'; x.fillRect(0, 0, w, h);
-    x.strokeStyle = '#' + new THREE.Color(st.color).getHexString(); x.lineWidth = 12; x.strokeRect(6, 6, w - 12, h - 12);
-    x.textAlign = 'center'; x.textBaseline = 'middle';
-    const fit = (text, size, maxW) => { let f = size; x.font = `bold ${f}px monospace`; while (x.measureText(text).width > maxW && f > 14) { f -= 2; x.font = `bold ${f}px monospace`; } };
-    fit(st.label, 64, w - 50); x.fillStyle = '#ffd77a'; x.fillText(st.label, w / 2, 58);
+    letters(x, st.label, w / 2, h * 0.27, h * 0.36, { color: '#e9b53c', maxW: w - 50 });
     if (st.set === undefined) {
-      fit('BY SHADY  ·    FREE', 34, w - 50); x.fillStyle = '#bbb'; x.fillText('BY SHADY  ·    FREE', w / 2, 118);
-      const fw = x.measureText('BY SHADY  ·    FREE').width, ix = w / 2 + fw / 2 - x.measureText('FREE').width - 22;
-      drawCoinIcon(x, ix, 116, 17);   // the price: a coin, and FREE
-    } else { const t = st.set ? 'EVERY PIECE IN THE STORE' : 'BACK TO JUST FUR'; fit(t, 34, w - 50); x.fillStyle = '#bbb'; x.fillText(t, w / 2, 118); }
-    const msg = st.set !== undefined ? (on ? 'DONE' : 'POKE THE BUTTON') : on ? 'WEARING · POKE TO TAKE OFF' : 'POKE THE BUTTON TO WEAR';
-    fit(msg, 36, w - 50); x.fillStyle = on ? '#7ae07a' : '#f2e2b0'; x.fillText(msg, w / 2, 180);
-    st.card.material.map.needsUpdate = true;
+      const tw = letters(x, 'by Shady     free', w / 2, h * 0.55, h * 0.18, { font: MARKER, color: '#dcd2bc', maxW: w - 60 });
+      drawCoinIcon(x, w / 2 + tw * 0.13, h * 0.55, h * 0.08);   // the price: a coin, and free
+    } else letters(x, st.set ? 'the whole shop at once' : 'back to just fur', w / 2, h * 0.55, h * 0.18, { font: MARKER, color: '#dcd2bc', maxW: w - 60 });
+    letters(x, st.set !== undefined ? (on ? 'done' : 'hit the button') : on ? "you're wearing it" : 'hit the button', w / 2, h * 0.8, h * 0.18, { font: MARKER, color: on ? '#8fcf7c' : '#f2e2b0', maxW: w - 60 });
+    st.card.done();
     st.btnMat.color.setHex(st.set === undefined ? (on ? 0xc8423a : 0x4ac050) : on ? 0x4a4a4a : st.set ? 0x4ac050 : 0xc8423a);   // green: put on, red: take off, grey: nothing to do
   }
   for (const st of live) drawCard(st);
@@ -220,7 +213,7 @@ export function buildStore(G, ctx) {
   for (const s of [-1, 1]) box(cx + s * (MW / 2 + 0.8), STAGE.y + 1.05, ROOM.z0 + 0.17, 0.62, 0.07, 0.26, MAT.gold, false);
   put(new THREE.CylinderGeometry(0.035, 0.035, MW + 2.9, 8), MAT.gold, cx, TOP + 0.02, ROOM.z0 + 0.17, 0, 0, Math.PI / 2);
   for (let i = 0; i < 9; i++) put(new THREE.SphereGeometry(0.34, 12, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(1, 0.95, 0.42), velvet, cx + (i - 4) * 0.68, TOP + 0.02, ROOM.z0 + 0.17);   // (swags along the rail)
-  place(sign([{ text: 'COSMETICS STORE', size: 128, color: '#ffd77a' }, { text: 'POKE A BUTTON TO WEAR IT  ·  FREE FOR NOW', size: 44 }], 5.6, 1.25), cx, 4.55, ROOM.z0 + 0.03, FACE.south);
+  place(sign([{ text: 'COSMETICS', size: 230, color: '#f0c9c0' }], 4.6, 1.1, { bg: '#5a2748' }), cx, 4.55, ROOM.z0 + 0.03, FACE.south);
   glows.push([cx - 1.5, 2.5, ROOM.z0 + 1.2, 0xffe0b0, 9, 6, 1.6], [cx + 1.5, 2.5, ROOM.z0 + 1.2, 0xffe0b0, 9, 6, 1.6]);
   for (const x of [-4.9, 4.9]) glows.push([cx + x, 4.4, -38.9, 0xffc080, 9, 9, 1.6]);   // (two more over the floor)
   const stageLight = new THREE.Vector3(cx, 3.6, STAGE.z + 1.2);
@@ -258,7 +251,7 @@ export function buildStore(G, ctx) {
     collide(x - len / 2, y, z - 0.2, x + len / 2, y + 0.375, z + 0.2);
   };
   for (const x of [-4.5, 0, 4.5]) bench(cx + x, B.y, B.z0 + 1.2);
-  place(sign([{ text: 'LOOKOUT', size: 84, color: '#ffd77a' }, { text: 'JUMP TO THE TREES', size: 40 }], 2.4, 0.75), cx, B.y + 1.7, ROOM.z1 - 0.02, FACE.north);
+  place(sign([{ text: 'LOOKOUT', size: 124, color: '#e9b53c' }, { text: 'bet you can reach the trees', size: 42, font: MARKER }], 2.4, 0.75), cx, B.y + 1.7, ROOM.z1 - 0.02, FACE.north);
   crate(ROOM.x0 + 2.5, ROOM.z1 - 0.5, 0.7, B.y); crate(ROOM.x0 + 3.2, ROOM.z1 - 0.45, 0.5, B.y); crate(ROOM.x0 + 2.5, ROOM.z1 - 0.5, 0.5, B.y + 0.7);
   barrel(ROOM.x1 - 2.4, ROOM.z1 - 0.5, B.y); barrel(ROOM.x1 - 3.1, ROOM.z1 - 0.45, B.y);
   for (const x of [-6, 6]) { torch(cx + x, B.y + 1.4, ROOM.z1 - 0.02, FACE.north); glows.push([cx + x, B.y + 1.7, ROOM.z1 - 0.6, 0xffb060, 5, 6, 1.6]); }
@@ -320,8 +313,8 @@ export function buildStore(G, ctx) {
     put(new THREE.CylinderGeometry(r + 0.005, r + 0.005, 0.03, 12), MAT.woodDark, x, y + hh - 0.01, SH.z0 + 0.26);   // the lid
     bi++;
   }
-  place(sign([{ text: 'HATS · GLASSES · MORE SOON', size: 40 }], 2.4, 0.3), (SH.x0 + SH.x1) / 2, 2.2, ROOM.z1 - 0.02, FACE.north);
-  const tillSign = () => sign([{ text: 'TILL', size: 60 }, { text: `YOU HAVE ${G.wallet.coins} COINS`, size: 30, color: '#c8b890' }], 1.6, 0.5, { draw: (x, w, h) => { drawCoinIcon(x, 80, h / 2 - 18, 34); drawCoinIcon(x, w - 80, h / 2 - 18, 34); } });
+  place(sign([{ text: 'hats, glasses, no refunds', size: 54 }], 1.9, 0.32, { style: 'card' }), (SH.x0 + SH.x1) / 2, 2.2, ROOM.z1 - 0.02, FACE.north);
+  const tillSign = () => sign([{ text: 'TILL', size: 72 }, { text: `you have ${G.wallet.coins}`, size: 36, color: '#e9b53c', font: MARKER }], 1.6, 0.5, { seed: 77, draw: (x, w, h) => { drawCoinIcon(x, 80, h / 2 - 18, 34); drawCoinIcon(x, w - 80, h / 2 - 18, 34); } });
   const till = place(tillSign(), tx, 1.75, ROOM.z1 - 0.02, FACE.north);
   G.wallet.onChange(() => { till.material.map.dispose(); till.material.map = tillSign().material.map; });
   glows.push([tx, 2.2, ROOM.z1 - 1.9, 0xffc080, 5, 5, 1.6], [(SH.x0 + SH.x1) / 2, 2.2, ROOM.z1 - 1.9, 0xffc080, 5, 5, 1.6]);
@@ -360,11 +353,13 @@ export function buildStore(G, ctx) {
   for (const s of [-1, 1]) { torch(cx + s * 7.8, 1.9, ROOM.z0 + 0.02, FACE.south); plant(cx + s * 4.4, ROOM.z0 + 0.6, 1.2, 31 + s); plant(cx + s * (ROOM.x1 - 0.55), ROOM.z0 + 0.55, 1.1, 37 + s); }
   for (let x = ROOM.x0 + 1; x < ROOM.x1; x += 2.3) if (Math.abs(x - cx) > 3.2) vine(x, ROOM.h, ROOM.z0 + 0.2, 1.0 + (x * 7.3 % 1 + 1) % 1, 800 + Math.round(x));
   for (let z = ROOM.z0 + 1.2; z < B.z0; z += 2.1) { vine(ROOM.x0 + 0.2, ROOM.h, z, 0.9 + (-z * 3.7) % 1, 830 - Math.round(z)); vine(ROOM.x1 - 0.2, ROOM.h, z + 0.7, 0.9 + (-z * 5.3) % 1, 890 - Math.round(z)); }
-  for (let z = ROOM.z0 + 3; z < ROOM.z1; z += 3) box2(ROOM.x0, ROOM.h - 0.35, z - 0.15, ROOM.x1, ROOM.h, z + 0.15, MAT.woodDark, false);
-  const strip = (w, z0, z1, y, mat) => put(new THREE.PlaneGeometry(w, z1 - z0).rotateX(-Math.PI / 2), mat, cx, y, (z0 + z1) / 2);
-  strip(2.0, STAGE.z + 0.5, ROOM.z1 - 0.3, 0.008, velvet); strip(2.2, STAGE.z + 0.45, ROOM.z1 - 0.25, 0.004, brass);
+  for (let z = ROOM.z0 + 3; z < ROOM.z1; z += 3) put(hewn(ROOM.x0 - 0.05, ROOM.h - 0.35, z - 0.15, ROOM.x1 + 0.05, ROOM.h + 0.05, z + 0.15, 1, 0.035), MAT.woodDark);
+  for (const [z0, z1] of [[STAGE.z + 0.5, ROOM.z1 - 0.3]]) {   // the long carpet to the stage, woven
+    const m = surface.mat(0xffffff, null, { shine: 0, bump: 0.6, grain: 5, grainAmt: 0.5, foot: 0 }, { map: runnerPicture('#6c1a2a', '#b5852c'), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    put(runnerShape(1.9, z1 - z0, 5), m, cx + 0.03, 0, (z0 + z1) / 2);
+  }
   // the front room: which way to what
-  place(sign([{ text: '← HEAD    MIRROR ↑    FACE →', size: 62, color: '#ffd77a' }, { text: 'BACK AND OUTFITS AT THE FAR END', size: 38 }], 4.0, 0.8), cx, 3.45, ENTRY.z0 + 0.22, FACE.south);
+  place(sign([{ text: '← HEAD    MIRROR ↑    FACE →', size: 96, color: '#efe4c6' }, { text: 'backs and outfits: all the way down', size: 48, color: '#e9b53c', font: MARKER }], 4.0, 0.8, { bg: '#5a2748' }), cx, 3.45, ENTRY.z0 + 0.22, FACE.south);
   for (const s of [-1, 1]) { plant(cx + s * 3.0, ENTRY.z0 + 0.8, 1.1, 61 + s); torch(cx + s * 3.6, 2.2, ENTRY.z0 + 0.22, FACE.south); }
   glows.push([cx, 3.4, (ENTRY.z0 + ENTRY.z1) / 2, 0xffc080, 6, 6, 1.6]);
 

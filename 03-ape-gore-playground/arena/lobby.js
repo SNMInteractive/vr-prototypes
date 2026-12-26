@@ -4,6 +4,7 @@
 // is here and how the last match went, and the computer under it joins a room by code.
 // +z is south, -z north; you spawn facing north, looking at the vote board.
 import * as THREE from 'three';
+import { letters, handLine, daub, wobble, weave, MARKER } from '../look/handmade.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBuilder, seeded, canvas, lam, FACE, scatterBones, splat, clothGeo } from './build.js';
 import { createSurface } from '../look/surface.js';
@@ -53,7 +54,7 @@ export function buildArenaLobby(parent, maps) {
   for (const x of [-2.83, 2.83]) box(x, 1.65, z0 + 0.16, 0.2, 3.3, 0.32, M.dark);
   box(0, 3.12, z0 + 0.16, 5.9, 0.18, 0.34, M.dark, false);
   for (const x of [-2.83, 2.83]) put(new THREE.ConeGeometry(0.09, 0.42, 6), M.bone, x, 3.5, z0 + 0.16);
-  const head = place(sign([], 3.6, 0.72, { bg: '#1c0f0a', border: '#c8922a' }), 0, 2.38, boardZ);
+  const head = place(sign([], 3.6, 0.72, { tilt: 0.4, layout: [{ size: 100 }, { size: 46 }] }), 0, 2.38, boardZ);
   const panels = maps.map((m, i) => {
     const x = (i ? 1 : -1) * PANEL.x;
     const pic = new THREE.Mesh(new THREE.PlaneGeometry(PANEL.w, PANEL.h), new THREE.MeshBasicMaterial({ color: 0x777777, toneMapped: false }));
@@ -65,7 +66,7 @@ export function buildArenaLobby(parent, maps) {
       const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), frameMat); b.position.set(fx, fy, 0); frame.add(b);
     }
     place(frame, x, PANEL.y, boardZ);
-    const strip = place(sign([], PANEL.w, 0.34, { bg: '#120b08', border: null }), x, PANEL.y + PANEL.h / 2 + 0.26, boardZ);
+    const strip = place(sign([], PANEL.w, 0.34, { style: 'chalk', tilt: 0.6, seed: 11 + i }), x, PANEL.y + PANEL.h / 2 + 0.26, boardZ);
     return { i, m, pic, frame, frameMat, strip, x, inside: new Map() };
   });
   // the state of the vote: d = { title, sub, votes: [[colours], [colours]], mine }
@@ -74,14 +75,13 @@ export function buildArenaLobby(parent, maps) {
     const key = JSON.stringify(d);
     if (key === voteKey) return;
     voteKey = key;
-    head.redraw([{ text: d.title, size: 74, color: '#ffd77a' }, { text: d.sub, size: 40, color: '#f2e2b0' }]);
+    head.redraw([{ text: d.title, size: 100, color: '#e9b53c' }, { text: d.sub.toLowerCase(), size: 46, font: MARKER }]);
     for (const p of panels) {
-      const cs = d.votes[p.i], tex = p.strip.material.map, c = tex.image, x = c.getContext('2d');
-      p.strip.redraw([]);
-      x.textAlign = 'left'; x.fillStyle = '#fff'; x.font = 'bold 46px monospace'; x.fillText(p.m.name, 18, c.height / 2);
-      x.textAlign = 'right'; x.fillStyle = cs.length ? '#ffd77a' : '#8a7458'; x.font = 'bold 46px monospace'; x.fillText(String(cs.length), c.width - 18, c.height / 2);
-      cs.slice(0, 6).forEach((col, k) => { x.fillStyle = '#' + new THREE.Color(col).getHexString(); x.beginPath(); x.arc(c.width - 74 - k * 26, c.height / 2, 11, 0, 7); x.fill(); });
-      tex.needsUpdate = true;
+      const cs = d.votes[p.i], x = p.strip.clear(), w = x.canvas.width, h = x.canvas.height;
+      letters(x, p.m.name, 20, h / 2, 56, { align: 'left', color: '#e9e6d8' });
+      letters(x, cs.length, w - 22, h / 2, 56, { align: 'right', color: cs.length ? '#ecc95c' : '#8d8d84' });
+      cs.slice(0, 6).forEach((col, k) => daub(x, w - 76 - k * 26, h / 2, 11, col, k + 1));
+      p.strip.done();
       p.frameMat.color.setHex(d.mine === p.i ? 0xffc23a : 0x6a4a1a);
     }
   }
@@ -146,9 +146,9 @@ export function buildArenaLobby(parent, maps) {
     place(g, x, 0, z, ry);
     collide(x - 0.05, 0, z - 0.05, x + 0.05, 0.9, z + 0.05);
     shade(x, z, 0.5, 0.5);
-    const lab = place(sign([{ text: label, size: 40 }], 0.62, 0.2, { bg: '#1c0f0a' }), x, 1.14, z, ry);
+    const lab = place(sign([{ text: label, size: 40 }], 0.62, 0.2, { style: 'card', tilt: 3, seed: Math.round(x * 90) }), x, 1.14, z, ry);
     const d = { g, lab, wob: 0, vel: 0, t: 0, x, z, shapes: [{ part: 'head', a: new THREE.Vector3(x, 0.76, z), b: new THREE.Vector3(x, 0.77, z), r: 0.14 }, { part: 'body', a: new THREE.Vector3(x, 0.28, z), b: new THREE.Vector3(x, 0.6, z), r: 0.19 }] };
-    d.hit = (dmg) => { d.vel += Math.min(9, 2 + dmg * 0.08); d.t = 2.5; lab.redraw([{ text: `-${Math.round(dmg)}`, size: 48, color: '#ff6a3a' }]); };
+    d.hit = (dmg) => { d.vel += Math.min(9, 2 + dmg * 0.08); d.t = 2.5; lab.redraw([{ text: `-${Math.round(dmg)}`, size: 52, color: '#b3261a' }]); };
     d.idle = () => lab.redraw([{ text: label, size: 40 }]);
     dummies.push(d);
   };
@@ -158,7 +158,7 @@ export function buildArenaLobby(parent, maps) {
   box2(R.x1 - 0.1, 0.5, 2.0, R.x1, 1.7, 5.9, M.wood, false);
   for (const y of [0.55, 1.65]) box2(R.x1 - 0.14, y - 0.04, 1.95, R.x1 - 0.1, y + 0.04, 5.95, M.iron, false);
   shade(R.x1 - 0.24, 3.95, 0.4, 3.9);
-  const rackSign = place(sign([{ text: 'TRY THEM OUT', size: 62, color: '#ffd77a' }, { text: 'GRIP: HOLD   TRIGGER: SHOOT', size: 34 }], 2.7, 0.6), R.x1 - 0.03, 2.1, 3.95, FACE.west);
+  const rackSign = place(sign([{ text: 'TRY THEM OUT', size: 100, color: '#e9b53c' }, { text: 'grip holds, trigger shoots', size: 44, font: MARKER }], 2.7, 0.66), R.x1 - 0.03, 2.1, 3.95, FACE.west);
   const pads = [['sword', 2.3], ['katana', 2.9], ['axe', 3.5], ['dagger', 4.05], ['pistol', 4.55], ['shotgun', 5.1], ['molotov', 5.62], ['bloodglass', 1.7]].map(([kind, z]) => ({ kind, pos: new THREE.Vector3(R.x1 - 0.3, 0.56, z), wait: 4, still: true }));
 
   // the Jawsaw on a shelf of its own beside them
@@ -170,11 +170,11 @@ export function buildArenaLobby(parent, maps) {
   const more = { ...RACKS[1], x: R.x0 + 0.02, z: -0.44 };
   rackBoxes(more, (x0, y0, z0, x1, y1, z1, iron, solid) => box2(x0, y0, z0, x1, y1, z1, iron ? M.iron : M.wood, solid));
   shade(more.x + 0.23, (more.z0 + more.z1) / 2 + more.z, 0.46, more.z1 - more.z0);
-  place(sign([{ text: 'MORE TO TRY', size: 62, color: '#ffd77a' }, { text: 'GRIP: HOLD   TRIGGER: SHOOT   LET GO: THROW', size: 34 }], 2.7, 0.6), R.x0 + 0.05, 2.3, (more.z0 + more.z1) / 2 + more.z, FACE.east);
+  place(sign([{ text: 'THROW THESE', size: 100, color: '#e9b53c' }, { text: 'swing, then let go', size: 44, font: MARKER }], 2.7, 0.66), R.x0 + 0.05, 2.3, (more.z0 + more.z1) / 2 + more.z, FACE.east);
   pads.push(...rackPads(more).map((p) => ({ ...p, wait: 4 })));
 
   // ---- the board of who is here (west wall), the rules (south wall), the computer ----
-  const scores = place(sign([], 3.4, 1.9, { bg: '#140c08' }), R.x0 + 0.05, 2.35, 0, FACE.east);
+  const scores = place(sign([], 3.4, 1.9, { style: 'chalk', tilt: 0 }), R.x0 + 0.05, 2.35, 0, FACE.east);
   box2(R.x0, 2.35 - 1.02, -1.78, R.x0 + 0.035, 2.35 + 1.02, 1.78, M.dark, false);
   let scoreKey = '';
   // list: [{ name, color, me, pts, deaths }], best first
@@ -182,22 +182,21 @@ export function buildArenaLobby(parent, maps) {
     const key = JSON.stringify([title, list]);
     if (key === scoreKey) return;
     scoreKey = key;
-    scores.redraw([]);
-    const tex = scores.material.map, c = tex.image, x = c.getContext('2d'), w = c.width;
-    x.textAlign = 'center'; x.fillStyle = '#ffd77a'; x.font = 'bold 54px monospace'; x.fillText(title, w / 2, 56);
-    x.fillStyle = '#c8922a'; x.fillRect(30, 92, w - 60, 4);
+    const x = scores.clear(), c = x.canvas, w = c.width, CHALK = '#e9e6d8';
+    letters(x, title, w / 2, 52, 62, { font: MARKER, color: '#ecc95c', maxW: w - 80 });
+    handLine(x, 34, 94, w - 30, 91, 4, 'rgba(233,230,216,0.7)', 5);
     const two = list.length > 10, rows = 10, cw = two ? (w - 60) / 2 : w - 60, rh = (c.height - 112) / rows;
     list.slice(0, 20).forEach((p, i) => {
       const cx = 30 + Math.floor(i / rows) * cw, cy = 102 + (i % rows) * rh + rh / 2;
-      if (p.me) { x.fillStyle = 'rgba(216,160,64,0.2)'; x.fillRect(cx, cy - rh / 2 + 1, cw - 10, rh - 2); }
-      x.fillStyle = '#' + new THREE.Color(p.color).getHexString(); x.beginPath(); x.arc(cx + 22, cy, 13, 0, 7); x.fill();
-      x.textAlign = 'left'; x.fillStyle = '#f2e2b0'; x.font = 'bold 30px monospace'; x.fillText(p.name, cx + 46, cy + 1);
-      if (p.pts != null) { x.textAlign = 'right'; x.fillStyle = i === 0 ? '#ffd77a' : '#f2e2b0'; x.fillText(two ? `${p.pts}` : `${p.pts} PTS  ${p.deaths} DEATHS`, cx + cw - 24, cy + 1); }
+      daub(x, cx + 22, cy, 13, p.color, i + 1);
+      const lw = letters(x, p.name.toLowerCase(), cx + 46, cy, 32, { font: MARKER, color: CHALK, align: 'left' });
+      if (p.me) handLine(x, cx + 44, cy + 17, cx + 48 + lw, cy + 16, 3, '#ecc95c', 4);
+      if (p.pts != null) letters(x, two ? p.pts : `${p.pts} pts   died ${p.deaths}`, cx + cw - 24, cy, 32, { font: MARKER, color: i === 0 ? '#ecc95c' : CHALK, align: 'right' });
     });
-    tex.needsUpdate = true;
+    scores.done();
   }
-  place(sign([{ text: 'ARENA', size: 96, color: '#ff5030' }, { text: 'EVERY APE FOR ITSELF', size: 44, color: '#ffd77a' }, { text: 'FIND A WEAPON. MOST POINTS WINS', size: 34 }, { text: 'KILL AN APE: 1   KILL BONEGRIN: 3', size: 34 },
-    { text: 'AFTER 1 MINUTE A BONE FRUIT GROWS', size: 34, color: '#ff8a70' }, { text: 'FIND IT, EAT IT, BECOME BONEGRIN', size: 34, color: '#ff8a70' }], 3.8, 1.7, { bg: '#1c0f0a' }), -1.2, 2.1, R.z1 - 0.03, FACE.north);
+  place(sign([{ text: 'ARENA', size: 150, color: '#c2402a' }, { text: 'every ape for itself. most points wins', size: 46, font: MARKER, color: '#e9b53c' }, { text: 'kill an ape 1     kill Bonegrin 3', size: 46, font: MARKER },
+    { text: 'after a minute a bone fruit grows somewhere.', size: 42, font: MARKER }, { text: 'eat it and you ARE Bonegrin', size: 42, font: MARKER, color: '#d8604a' }], 3.8, 1.7, { tilt: 0.3 }), -1.2, 2.1, R.z1 - 0.03, FACE.north);
   box2(-1.2 - 1.98, 2.1 - 0.93, R.z1 - 0.02, -1.2 + 1.98, 2.1 + 0.93, R.z1, M.dark, false);
 
   // ---- the gate to the pit in the south-east corner: bars, spikes, sand blown in under them ----
@@ -224,6 +223,8 @@ export function buildArenaLobby(parent, maps) {
     for (let i = -3; i <= 3; i++) x.fillRect(c + i * 13 - 1.5, c + 54, 3, 32);
     x.globalCompositeOperation = 'source-atop'; x.strokeStyle = 'rgba(30,14,8,0.5)'; x.lineWidth = 2;   // laid in little stones
     for (let i = 0; i < n; i += 17) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, n); x.moveTo(0, i); x.lineTo(n, i); x.stroke(); }
+    for (let i = 0; i < 900; i++) { x.fillStyle = `rgba(${i % 2 ? '30,14,8' : '255,226,170'},${0.05 + rnd() * 0.16})`; x.fillRect((rnd() * 30 | 0) * 17 + 1, (rnd() * 30 | 0) * 17 + 1, 15, 15); }   // no two stones the same
+    x.globalCompositeOperation = 'source-over'; wobble(x.canvas, 5, 2, 4);
   }) });
   put(new THREE.CircleGeometry(2.5, 48).rotateX(-Math.PI / 2), mosaic, 0, 0.004, 0);
   // chains from the beams

@@ -4,6 +4,7 @@
 // coins you earned on Bonegrin's maps (wallet.js; coins can't be bought), and once it's yours, equips it: the one that
 // is equipped is what you turn into when the wheel picks you. Built with the lobby's helpers (ctx), like store.js.
 import * as THREE from 'three';
+import { letters, MARKER, PAINT } from '../look/handmade.js';
 import { MONSTERS } from '../baboon/monsters.js';
 import { loadMonsterKit, createBaboon } from '../baboon/monster.js';
 import { createSounds } from '../baboon/sounds.js';
@@ -34,9 +35,7 @@ export function buildMonsterStore(G, ctx) {
     const kx = x1 + 0.75, LH = 0.4;
     box2(kx - 0.16, 0, z - 0.22, kx + 0.16, LH, z + 0.22, MAT.woodDark);
     const deck = makeDeck(group, MAT, kx, LH, z, FACE.east);
-    const cc = document.createElement('canvas'); cc.width = 640; cc.height = 300;
-    const tex = new THREE.CanvasTexture(cc); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-    const card = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.703), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    const card = sign([], 1.5, 0.703, { style: 'chalk', px: 427, seed: Math.round(z * 50) });
     place(card, x1 + 0.09, 2.62, z, FACE.east);
     box2(x1 + 0.02, 2.62 - 0.4, z - 0.8, x1 + 0.07, 2.62 + 0.4, z + 0.8, MAT.woodDark, false);
     const st = { ...deck, m, x: x0 + CAGE.d * 0.4, z, card, live: null, show: null, loading: false, rearT: 9 };
@@ -45,18 +44,15 @@ export function buildMonsterStore(G, ctx) {
   });
 
   function drawCard(st) {
-    const { m } = st, c = st.card.material.map.image, x = c.getContext('2d'), w = c.width, h = c.height;
+    const { m } = st, x = st.card.clear(), w = x.canvas.width, h = x.canvas.height;
     const has = W.owns(m), on = W.equipped === m, short = m.price - W.coins;
-    x.fillStyle = '#160e0a'; x.fillRect(0, 0, w, h);
-    x.strokeStyle = on ? '#7ae07a' : '#' + new THREE.Color(m.color).getHexString(); x.lineWidth = 12; x.strokeRect(6, 6, w - 12, h - 12);
-    x.textAlign = 'center'; x.textBaseline = 'middle';
-    const line = (text, size, y, color) => { x.font = `bold ${size}px monospace`; const f = (w - 50) / x.measureText(text).width; if (f < 1) x.font = `bold ${Math.floor(size * f)}px monospace`; x.fillStyle = color; x.fillText(text, w / 2, y); return x.measureText(text).width; };
-    line(m.name, 76, 62, '#ffd77a');
-    line(m.line, 40, 124, '#d8c8b8');
-    if (has) line(on ? 'EQUIPPED' : W.allFree ? 'FREE' : 'YOURS', 50, 184, on ? '#7ae07a' : '#f2e2b0');
-    else { const tw = line(`  ${m.price}`, 54, 184, '#ffd77a'); drawCoinIcon(x, w / 2 - tw / 2 + 14, 182, 26); }
-    line(on ? 'YOU TURN INTO THIS ONE' : has ? 'POKE THE BUTTON TO EQUIP' : short > 0 ? `YOU NEED ${short} MORE COINS` : 'POKE THE BUTTON TO BUY', 40, 250, on ? '#a8c8a0' : !has && short > 0 ? '#ff8a60' : '#f2e2b0');
-    st.card.material.map.needsUpdate = true;
+    const line = (text, size, y, color, font = MARKER) => letters(x, text, w / 2, y, size, { font, color, maxW: w - 60 });
+    line(m.name, 104, 66, '#e9b53c', PAINT);
+    line(m.line.toLowerCase(), 42, 130, '#dcd2bc');
+    if (has) line(on ? 'yours now' : W.allFree ? 'free' : 'yours', 54, 188, on ? '#8fcf7c' : '#f2e2b0');
+    else { const tw = line(`  ${m.price}`, 58, 188, '#e9b53c'); drawCoinIcon(x, w / 2 - tw / 2 + 14, 186, 26); }
+    if (!on) line(has ? 'hit the button to pick it' : short > 0 ? `${short} coins short` : 'hit the button to buy it', 38, 246, !has && short > 0 ? '#e0744c' : '#dcd2bc');
+    st.card.done();
     st.btnMat.color.setHex(on ? 0x2a5a30 : has ? 0xe8b830 : short > 0 ? 0x5a3030 : 0x4ac050);   // green: buy, gold: equip
   }
   let snd = null;
@@ -78,16 +74,15 @@ export function buildMonsterStore(G, ctx) {
   box2(backX + CAGE.d + 0.06, 3.52 - 0.35, cz - 1.54, backX + CAGE.d + 0.1, 3.52 + 0.35, cz + 1.54, MAT.woodDark, false);
   for (const s of [-1.3, 1.3]) box2(backX + CAGE.d + 0.07, 3.87, cz + s - 0.02, backX + CAGE.d + 0.09, ROOM.h, cz + s + 0.02, MAT.iron, false);
   const drawPurse = () => {
-    const c = purse.material.map.image, x = c.getContext('2d'), w = c.width, h = c.height;
-    x.fillStyle = '#160e0a'; x.fillRect(0, 0, w, h); x.strokeStyle = '#d8a040'; x.lineWidth = 10; x.strokeRect(5, 5, w - 10, h - 10);
-    x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = 'bold 76px monospace'; x.fillStyle = '#ffd77a';
-    const t = W.allFree ? 'ALL FREE FOR NOW' : `YOUR COINS: ${W.coins}`; x.fillText(t, w / 2 + (W.allFree ? 0 : 44), h / 2 + 4); if (!W.allFree) drawCoinIcon(x, w / 2 - x.measureText(t).width / 2 - 14, h / 2, 40);
-    purse.material.map.needsUpdate = true;
+    const x = purse.clear(), w = x.canvas.width, h = x.canvas.height, t = W.allFree ? 'ALL FREE, TAKE ONE' : `YOUR COINS: ${W.coins}`;
+    const tw = letters(x, t, w / 2 + (W.allFree ? 0 : 44), h / 2, 92, { color: '#e9b53c', maxW: w - 160 });
+    if (!W.allFree) drawCoinIcon(x, w / 2 - tw / 2 - 14, h / 2, 40);
+    purse.done();
   };
   drawPurse();
-  place(sign(W.allFree ? [{ text: 'PICK YOUR MONSTER', size: 80, color: '#ffd77a' }, { text: 'EVERY ONE IS FREE FOR NOW', size: 48 }, { text: 'POKE THE BUTTON BY ITS CAGE', size: 44 }, { text: 'TO EQUIP IT', size: 44 }]
-    : [{ text: 'EARN COINS', size: 80, color: '#ffd77a' }, { text: "BY PLAYING BONEGRIN'S MAPS", size: 40 }, { text: 'SURVIVE A ROUND        40', size: 40 }, { text: 'WIN AS THE MONSTER     30', size: 40 }, { text: 'EACH APE YOU RIP       15', size: 40 }, { text: 'ALONE: 1 EVERY 4 S OUT THERE', size: 40 }], 2.8, 1.5), ROOM.x0 + 7.0, 1.95, ROOM.z0 + 0.02, FACE.south);
-  place(sign([{ text: 'IF THE WHEEL PICKS YOU', size: 56 }, { text: 'YOU PLAY AS THE ONE YOU EQUIPPED', size: 44, color: '#ffd77a' }], 3.4, 0.7), ROOM.x0 + 6.6, 2.0, ROOM.z1 - 0.02, FACE.north);
+  place(sign(W.allFree ? [{ text: 'PICK YOUR MONSTER', size: 112, color: '#e9b53c' }, { text: 'they are free for now.', size: 56, font: MARKER }, { text: 'hands out of the cages', size: 56, font: MARKER, color: '#d0503a' }]
+    : [{ text: 'WHAT PAYS', size: 104, color: '#e9b53c' }, { text: 'living through a round .... 40', size: 46, font: MARKER }, { text: 'winning as the monster .... 30', size: 46, font: MARKER }, { text: 'every ape you rip .... 15', size: 46, font: MARKER }, { text: 'out there alone: 1 every 4 s', size: 46, font: MARKER }], 2.8, 1.5), ROOM.x0 + 7.0, 1.95, ROOM.z0 + 0.02, FACE.south);
+  place(sign([{ text: 'WHEEL LANDS ON YOU?', size: 84, color: '#e9b53c' }, { text: 'then you are the one you picked', size: 50, font: MARKER }], 3.4, 0.7), ROOM.x0 + 6.6, 2.0, ROOM.z1 - 0.02, FACE.north);
   for (const [x, z, f] of [[ROOM.x0 + 4.2, ROOM.z0 + 0.02, FACE.south], [ROOM.x0 + 4.2, ROOM.z1 - 0.02, FACE.north]]) torch(x, 2.4, z, f);
   plant(ROOM.x1 - 0.95, ROOM.z0 + 0.6, 1.0, 51); plant(ROOM.x1 - 0.95, ROOM.z1 - 0.6, 1.0, 53);
   W.onChange(() => { for (const s of stands) drawCard(s); drawPurse(); });

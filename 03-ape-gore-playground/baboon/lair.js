@@ -7,6 +7,7 @@
 // gets the same map. No place is out of Bonegrin's reach: doors and tunnels are wide and high enough for him to follow,
 // and what you can climb is low enough for his leap (nav.js finds his way round, tools/net-test LAIR_ONLY=1 checks it).
 import * as THREE from 'three';
+import { letters } from '../look/handmade.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBuilder, seeded, canvas, scatterBones, splat, clothGeo } from '../arena/build.js';
 import { createSurface } from '../look/surface.js';
@@ -71,10 +72,8 @@ function signAtlas(words) {   // a row of pixels each: burnt into the plank
       const r = seeded(i + 5);
       x.fillStyle = '#5e452e'; x.fillRect(0, i * 96, w, 96);
       for (let k = 0; k < 22; k++) { x.fillStyle = `rgba(20,10,4,${0.1 + r() * 0.2})`; x.fillRect(0, i * 96 + r() * 96, w, 1 + r() * 3); }
-      x.font = 'bold 62px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
-      const f = Math.min(1, 440 / x.measureText(t).width);
-      x.font = `bold ${Math.floor(62 * f)}px monospace`;
-      x.fillStyle = '#140a04'; x.fillText(t, w / 2 + 2, i * 96 + 52); x.fillStyle = '#e6d2a4'; x.fillText(t, w / 2, i * 96 + 49);
+      letters(x, t, w / 2 + 2, i * 96 + 51, 74, { color: '#140a04', maxW: 440 }); letters(x, t, w / 2, i * 96 + 48, 74, { color: i === words.length - 1 ? '#a8301e' : '#dcc896', maxW: 440 });
+      for (let k = 0; k < 90; k++) { x.fillStyle = 'rgba(74,54,36,0.8)'; x.fillRect(r() * w, i * 96 + r() * 96, 2 + r() * 12, 1 + r() * 1.6); }
     });
   });
 }

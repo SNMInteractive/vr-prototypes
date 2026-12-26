@@ -18,6 +18,8 @@
 // The room's master client keeps the clock and the rules and sends the state to everyone; the baboon's
 // own game decides when its grab catches someone and tells everyone (net/net.js carries the messages).
 import * as THREE from 'three';
+import { seeded } from '../look/textures.js';
+import { letters, handLine, handBox, daub, MARKER } from '../look/handmade.js';
 import { loadMonsterKit, HAND_LEN, TAIL_STRIKE } from './monster.js';
 import { MONSTERS, monsterOf } from './monsters.js';
 import { createHunt } from './hunt.js';
@@ -112,8 +114,7 @@ export async function createBaboonGame(G) {
     c.clearRect(0, 0, 512, 512);
     c.fillStyle = '#111'; c.beginPath(); c.arc(256, 256, 255, 0, Math.PI * 2); c.fill();
     if (!slots.length) {
-      c.fillStyle = '#c8b090'; c.font = 'bold 44px monospace'; c.textAlign = 'center';
-      c.fillText('BONEGRIN', 256, 240); c.fillText('WHEEL', 256, 300);
+      letters(c, 'BONEGRIN', 256, 170, 78, { color: '#c8b090' }); letters(c, 'WHEEL', 256, 350, 78, { color: '#c8b090' });
     }
     slots.forEach(({ label, color }, i) => {
       // segment i is centred at (i + 0.5) / n of a turn clockwise from the top
@@ -121,12 +122,18 @@ export async function createBaboonGame(G) {
       c.fillStyle = '#' + new THREE.Color(color).multiplyScalar(i % 2 ? 0.75 : 1).getHexString();
       c.beginPath(); c.moveTo(256, 256); c.arc(256, 256, 250, a0, a1); c.closePath(); c.fill();
       c.save(); c.translate(256, 256); c.rotate(am);
-      const px = Math.min(n > 10 ? 22 : 30, 195 / (0.62 * label.length));   // (a map's name is long)
-      c.fillStyle = '#fff'; c.font = `bold ${Math.floor(px)}px monospace`; c.textAlign = 'right';
-      c.fillText(label, 236, px / 3);
+      letters(c, label, 234, 0, n > 10 ? 27 : 42, { color: '#f3ead2', align: 'right', maxW: 190 });   // (a map's name is long)
       c.restore();
     });
-    c.fillStyle = '#2a1a10'; c.beginPath(); c.arc(256, 256, 28, 0, Math.PI * 2); c.fill();
+    // planks painted over: the grain shows, the lines between the colours were drawn by hand, the paint is chipped
+    const r = seeded(31), wood = Math.max(1, slots.length);
+    c.save(); c.beginPath(); c.arc(256, 256, 250, 0, 7); c.clip();
+    for (let y = 0; y < 512; y += 4) { c.fillStyle = `rgba(${r() < 0.6 ? '0,0,0' : '255,235,200'},${r() * 0.13})`; c.fillRect(0, y, 512, 1 + r() * 2); }
+    for (let y = 78; y < 512; y += 84) { c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(0, y + r() * 10, 512, 4); }
+    if (slots.length) for (let i = 0; i < wood; i++) { const a = -Math.PI / 2 + i / wood * Math.PI * 2; handLine(c, 256, 256, 256 + Math.cos(a) * 250, 256 + Math.sin(a) * 250, 5, '#1a100a', i); }
+    for (let i = 0; i < 260; i++) { c.fillStyle = `rgba(66,42,24,${0.3 + r() * 0.6})`; c.beginPath(); c.ellipse(r() * 512, r() * 512, 1 + r() * r() * 9, 1 + r() * 2.5, 0, 0, 7); c.fill(); }
+    c.restore();
+    daub(c, 256, 256, 30, '#2a1a10', 3); daub(c, 252, 251, 9, '#8a7a66', 4);
     wheelTex.needsUpdate = true;
   }
   drawWheel([]);
@@ -156,13 +163,21 @@ export async function createBaboonGame(G) {
   const boardPost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.0, 0.12), wm.metal);
   boardPost.position.copy(map.board).add(_v.set(-Math.sin(board.rotation.y) * 0.09, 1.0, -Math.cos(board.rotation.y) * 0.09));
   stage.add(boardPost);
+  let slate = null;
+  function drawSlate(c) {   // an old slate, wiped with a sleeve (drawn once)
+    if (!slate) {
+      slate = document.createElement('canvas'); slate.width = 512; slate.height = 320;
+      const x = slate.getContext('2d'), r = seeded(8);
+      x.fillStyle = '#181616'; x.fillRect(0, 0, 512, 320);
+      for (let i = 0; i < 20; i++) { x.save(); x.translate(r() * 512, r() * 320); x.rotate(r() - 0.6); x.scale(1, 0.3); const R = 40 + r() * 110, g = x.createRadialGradient(0, 0, 0, 0, 0, R); g.addColorStop(0, `rgba(220,200,180,${0.03 + r() * 0.05})`); g.addColorStop(1, 'rgba(220,200,180,0)'); x.fillStyle = g; x.beginPath(); x.arc(0, 0, R, 0, 7); x.fill(); x.restore(); }
+      handBox(x, 7, 7, 505, 313, 13, '#4a321e', 6);
+    }
+    c.drawImage(slate, 0, 0);
+  }
   function drawBoard() {
     const c = boardCanvas.getContext('2d');
-    c.fillStyle = '#0b0606'; c.fillRect(0, 0, 512, 320);
-    c.strokeStyle = '#5a1010'; c.lineWidth = 8; c.strokeRect(4, 4, 504, 312);
-    c.fillStyle = '#ff5030'; c.font = 'bold 44px monospace'; c.textAlign = 'center';
-    c.fillText('BONEGRIN', 256, 58);
-    c.font = 'bold 28px monospace'; c.fillStyle = '#e8d0b0';
+    drawSlate(c);
+    letters(c, 'BONEGRIN', 256, 46, 72, { color: '#e2553a' });
     const r = roster(), n = r ? r.players.length : 1;
     const lines = [];
     if (game.ph === 'solo') lines.push(...(soloSpin > 0 ? ['SPINNING FOR THE MAP...'] : [map.name, `${monsterNow().name} IS HUNTING YOU`]), 'NEED 2-20 APES FOR A GAME');
@@ -173,20 +188,11 @@ export async function createBaboonGame(G) {
       const alive = game.order.filter((nr) => nr !== game.pick && !game.dead.has(nr) && r?.players.includes(nr)).length;
       lines.push(`${monsterNow().name}: ${wheelLabel(game.pick)}`, `${alive} APES STILL WHOLE`, `TIME ${Math.floor(game.tLeft / 60)}:${String(Math.floor(game.tLeft % 60)).padStart(2, '0')}`);
     } else if (game.ph === 'end') lines.push(game.win === 'baboon' ? `${monsterNow().name} WINS` : 'THE APES SURVIVED', `NEXT SPIN IN ${Math.ceil(game.tLeft)}`);
-    lines.forEach((l, i) => {
-      const w = c.measureText(l).width;
-      if (w > 480) c.font = `bold ${Math.floor(28 * 480 / w)}px monospace`;
-      c.fillText(l, 256, 118 + i * 46);
-      c.font = 'bold 28px monospace';
-    });
-    if (G.wallet) { c.fillStyle = '#ffc940'; c.font = 'bold 24px monospace'; c.fillText(`YOUR COINS: ${G.wallet.coins}`, 256, 246); }
+    lines.forEach((l, i) => letters(c, l.toLowerCase(), 256, 112 + i * 42, 33, { font: MARKER, color: '#eadfcb', maxW: 460 }));
+    if (G.wallet) letters(c, `your coins: ${G.wallet.coins}`, 256, 246, 27, { font: MARKER, color: '#ecc95c', maxW: 460 });
     // the little words at the bottom: big and bright enough to read from the spawn
-    c.fillStyle = '#5a1010'; c.fillRect(8, 262, 496, 4);
-    c.font = 'bold 24px monospace'; c.fillStyle = '#ffd9a8';
-    const tip = 'A: FLASHLIGHT  ONLY THE MONSTER CAN RIP';
-    const w = c.measureText(tip).width;
-    if (w > 480) c.font = `bold ${Math.floor(24 * 480 / w)}px monospace`;
-    c.fillText(tip, 256, 298);
+    handLine(c, 24, 268, 490, 266, 4, 'rgba(226,85,58,0.8)', 2);
+    letters(c, 'A is your light. only the monster can rip', 256, 294, 24, { font: MARKER, color: '#f0d6ae', maxW: 474 });
     boardTex.needsUpdate = true;
   }
 

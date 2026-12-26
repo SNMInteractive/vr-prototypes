@@ -9,6 +9,7 @@
 // players apart with your hands and bite their heads off (baboon/hunt.js, as in the Arena). Here nobody rules over it:
 // each game knows if its own player is Bonegrin and says so with its pose (AW.bone), so there can be more than one.
 import * as THREE from 'three';
+import { makeSign } from '../look/handmade.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createSounds, sharedSounds } from '../baboon/sounds.js';
 import { loadBaboonKit } from '../baboon/monster.js';
@@ -52,14 +53,8 @@ export function buildFruitStand(world, colliders, look, TEX) {
   const group = new THREE.Group();
   group.name = 'FruitStand';
   for (const [mat, geos] of [[stone, st], [bone, bo]]) { const m = new THREE.Mesh(mergeGeometries(geos), mat); m.renderOrder = mat.userData.late ?? 0; group.add(m); }
-  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
-  const x = c.getContext('2d');
-  x.fillStyle = '#1c1512'; x.fillRect(0, 0, 512, 256); x.strokeStyle = '#d8a040'; x.lineWidth = 8; x.strokeRect(8, 8, 496, 240);
-  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#ff8a70'; x.font = 'bold 74px monospace'; x.fillText('BONEGRIN', 256, 70); x.fillText('FRUIT', 256, 138);
-  x.fillStyle = '#f2e2b0'; x.font = 'bold 34px monospace'; x.fillText('HOLD TO YOUR MOUTH', 256, 206);
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.15), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-  plate.position.set(X + Math.cos(face) * 0.222, 0.47, Z + Math.sin(face) * 0.222); plate.rotation.set(-0.12, Math.PI / 2 - face, 0, 'YXZ');
+  const plate = makeSign([{ text: "BONEGRIN'S", size: 76, color: '#8e2015' }, { text: 'FRUIT', size: 76, color: '#8e2015' }, { text: 'go on, eat it', size: 44 }], 0.3, 0.2, { style: 'card', px: 1100, surface: look });
+  plate.position.set(X + Math.cos(face) * 0.222, 0.47, Z + Math.sin(face) * 0.222); plate.rotation.set(-0.12, Math.PI / 2 - face, 0.05, 'YXZ');
   group.add(plate);
   world.add(group);
   colliders.push({ min: new THREE.Vector3(X - 0.26, 0, Z - 0.26), max: new THREE.Vector3(X + 0.26, 0.1, Z + 0.26) }, { min: new THREE.Vector3(X - 0.17, 0.1, Z - 0.17), max: new THREE.Vector3(X + 0.17, top, Z + 0.17) });

@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { uvWorld } from '../lobby/lobby.js';
 import { seeded } from './textures.js';
+import { runnerPicture, runnerShape, wobble, letters, TYPED, STENCIL, PAINT } from './handmade.js';
 
 // ---------- colours: one small texture, a shape's corners all point at one square of it ----------
 const COLORS = {
@@ -48,7 +49,7 @@ function pictureSheet() {
     x.fillStyle = fur; for (const e of [-1, 1]) x.fillRect(cx + e * 17 * s - 11 * s, cy - 17 * s, 22 * s, 9 * s);   // the lids
     x.strokeStyle = '#1a1210'; x.lineWidth = 3 * s; x.beginPath(); x.arc(cx, cy + 20 * s, 17 * s, 0.35, 2.8); x.stroke();
   };
-  const text = (t, y, size, color, font = 'monospace') => { x.fillStyle = color; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `bold ${size}px ${font}`; const f = 220 / x.measureText(t).width; if (f < 1) x.font = `bold ${size * f | 0}px ${font}`; x.fillText(t, S / 2, y); };
+  const text = (t, y, size, color, font = PAINT) => letters(x, t, S / 2, y, size, { font: font === 'serif' ? TYPED : font, color, maxW: 216, shaky: 0.7 });
   const film = () => { const g = x.createRadialGradient(128, 128, 10, 128, 128, 180); g.addColorStop(0, '#2c5872'); g.addColorStop(1, '#0c2230'); x.fillStyle = g; x.fillRect(0, 0, S, S); x.fillStyle = '#d8f2ff'; x.strokeStyle = '#d8f2ff'; x.lineCap = 'round'; };
   const bone = (x0, y0, x1, y1, w) => { x.lineWidth = w; x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke(); for (const [a, b] of [[x0, y0], [x1, y1]]) { x.beginPath(); x.arc(a, b, w * 0.72, 0, 7); x.fill(); } };
   const paper = (a) => { x.fillStyle = a; x.fillRect(0, 0, S, S); for (let i = 0; i < 26; i++) { x.fillStyle = `rgba(90,60,20,${0.03 + r() * 0.07})`; x.beginPath(); x.arc(r() * S, r() * S, 6 + r() * 34, 0, 7); x.fill(); } };
@@ -68,6 +69,7 @@ function pictureSheet() {
     cheese() { paper('#c8dcd8'); text('APE OF THE MONTH', 30, 24, '#24403c'); x.fillStyle = '#f4f0e0'; x.fillRect(48, 52, 160, 150); x.fillStyle = '#7a9a8a'; x.fillRect(58, 62, 140, 130); x.save(); x.beginPath(); x.rect(58, 62, 140, 130); x.clip(); head(128, 142, 0.86, '#2a2a30', '#b88a68'); x.restore(); text('NOBODY LEFT', 228, 22, '#8a1a12'); },
   };
   PICS.forEach((name, i) => { x.save(); x.translate((i % 4) * S, (i / 4 | 0) * S); x.beginPath(); x.rect(0, 0, S, S); x.clip(); draw[name](); x.restore(); });
+  wobble(c, 5, 3, 1);   // (drawn by hand: no straight line, no round circle)
   sheet = new THREE.CanvasTexture(c); sheet.colorSpace = THREE.SRGBColorSpace; sheet.anisotropy = 4;
   return sheet;
 }
@@ -115,6 +117,7 @@ export function createDecor({ surface, put, collide, M, colliders = [], seed = 1
     return T;
   }
   const pick = (a) => a[(r() * a.length) | 0];
+  const rugMats = {};
   const D = { at, mats, tint };
   const empty = (x0, y0, z0, x1, y1, z1) => !colliders.some(({ min: a, max: b }) => a.x < x1 && b.x > x0 && a.y < y1 && b.y > y0 && a.z < z1 && b.z > z0);
   // is there room on the floor (at height y) for something r wide each way and h high; is a piece of wall w x h free
@@ -261,7 +264,12 @@ export function createDecor({ surface, put, collide, M, colliders = [], seed = 1
     return T;
   };
   D.fruit = (T, x, y, z) => { T.c(cyl(0.15, 0.08, 0.07, 12, true), 'brown', x, y + 0.035, z).c(cyl(0.085, 0.085, 0.008, 10), 'brown', x, y + 0.006, z); for (let i = 0; i < 4; i++) T.c(ring(0.1, 0.02, 6, 9, 1.9), 'yellow', x - 0.03 + i * 0.022, y + 0.02 + i * 0.006, z - 0.035 + i * 0.025, 0.25 * i, -0.3, 0.6); for (const [a, b, c] of [[-0.07, 0.04, 'red'], [0.06, -0.06, 'orange'], [0.075, 0.05, 'red']]) T.c(ball(0.038, 8, 6), c, x + a, y + 0.075, z + b); };
-  D.rug = (x, z, ry, w, d, a = 'wine', b = 'gold', y = 0) => { const T = at(x, y, z, ry); T.cb(b, -w / 2, 0, -d / 2, w / 2, 0.006, d / 2).cb(a, -w / 2 + 0.07, 0.004, -d / 2 + 0.07, w / 2 - 0.07, 0.009, d / 2 - 0.07); for (let o = -w / 2 + 0.05; o < w / 2; o += 0.1) for (const s of [-1, 1]) T.cb('cream', o - 0.012, 0, s > 0 ? d / 2 : -d / 2 - 0.07, o + 0.012, 0.004, s > 0 ? d / 2 + 0.07 : -d / 2); for (let o = -d / 2 + 0.45; o < d / 2 - 0.3; o += 0.75) T.c(new THREE.CircleGeometry(Math.min(0.2, w * 0.22), 4).rotateX(-Math.PI / 2), b, 0, 0.0115, o); };
+  const RUG = { wine: '#5e1a22', gold: '#b5852c', navy: '#26324a', teal: '#23675f', cream: '#cdbb8c', red: '#7a2a22' };
+  D.rug = (x, z, ry, w, d, a = 'wine', b = 'gold', y = 0) => {   // woven (look/handmade.js), its fringe at both ends
+    const T = at(x, y, z, ry), m = rugMats[a + b] ??= whole(surface.mat(0xffffff, null, { shine: 0, bump: 0.6, grain: 5, grainAmt: 0.5, foot: 0 }, { map: runnerPicture(RUG[a], RUG[b]), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    T.g(runnerShape(w, d, w * 31 + d * 7), m);
+    for (let o = -w / 2 + 0.02; o < w / 2; o += 0.045) for (const s of [-1, 1]) T.c(new THREE.BoxGeometry(0.014, 0.004, 0.06 + r() * 0.05), 'cream', o + (r() - 0.5) * 0.02, 0.006, s * (d / 2 + 0.03), (r() - 0.5) * 0.7);
+  };
   D.candelabra = (x, z, flames, h = 1.1) => {
     const T = at(x, 0, z).g(cyl(0.05, 0.17, 0.06, 10), metal, 0, 0.03, 0).g(cyl(0.018, 0.024, h, 7), metal, 0, h / 2, 0).solid(-0.05, 0, -0.05, 0.05, h, 0.05); for (const o of [-0.2, 0, 0.2]) { const y = h + (o ? 0 : 0.08); if (o) T.g(ring(0.1, 0.012, 4, 8, Math.PI), metal, o / 2, h - 0.0, 0, 0, 0, Math.PI); T.g(cyl(0.045, 0.02, 0.03, 8), metal, o, y + 0.01, 0).c(cyl(0.021, 0.023, 0.13, 7), 'cream', o, y + 0.09, 0); flames?.push({ x: x + o, y: y + 0.2, z, s: 0.085, candle: true }); }
   };
