@@ -419,6 +419,7 @@ export function createPhysics(D) {
         const d = r - skin(s, sP, sN);
         if (d <= 0) continue;
         sN.applyQuaternion(T.mesh.quaternion);
+        if (sN.y < -0.15) continue;                              // (nothing loose pushes you down into the floor)
         let out = d;
         if (sN.y < 0.55 && T.mass < PHYS.stand.side && (r < 0.2 || (out -= 0.1) <= 0)) continue;   // (its side: it is pushed away instead; only your body stops there when it can't get away)
         sC.addScaledVector(sN, out);

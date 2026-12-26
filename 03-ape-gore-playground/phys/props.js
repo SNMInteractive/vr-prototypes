@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { relief, seeded } from '../look/textures.js';
+import { STENCIL } from '../look/handmade.js';
 
 const N = 1024, C = 256;                                  // the picture: 4 x 4 fields
 const FIELD = { slats: [0, 0], stencil: [1, 0], board: [2, 0], end: [3, 0], drum: [0, 1, 2], lid: [2, 1], steel: [3, 1], block: [0, 2], tread: [1, 2], wall: [2, 2], hide: [3, 2], stripes: [0, 3], marble: [1, 3], rope: [2, 3], tape: [3, 3] };
@@ -33,8 +34,8 @@ function paint(c, h) {
   field('slats', () => boards(4, [170, 128, 80]));
   field('stencil', () => {
     boards(4, [164, 122, 76]);
-    c.save(); c.translate(C / 2 + 5, C / 2); c.rotate(-0.05); c.fillStyle = 'rgba(38,26,22,0.72)'; c.textAlign = 'center'; c.font = '900 47px Impact, "Arial Black", sans-serif'; c.fillText('BANANAS', 0, -6);
-    c.font = '700 21px "Courier New", monospace'; c.fillText('KEEP DRY  No 14', 2, 28); c.fillRect(-84, 40, 170, 4);
+    c.save(); c.translate(C / 2 + 5, C / 2); c.rotate(-0.05); c.fillStyle = 'rgba(38,26,22,0.72)'; c.textAlign = 'center'; c.font = `44px ${STENCIL}`; c.fillText('BANANAS', 0, -6);
+    c.font = `21px ${STENCIL}`; c.fillText('KEEP DRY  No 14', 2, 28); c.fillRect(-84, 40, 170, 4);
     c.globalCompositeOperation = 'source-over'; for (let i = 0; i < 46; i++) { c.fillStyle = `rgba(164,122,76,${0.3 + r() * 0.5})`; c.fillRect(-100 + r() * 200, -46 + r() * 96, 2 + r() * 13, 1 + r() * 2); }   // (worn stencil)
     c.restore();
   });
@@ -44,14 +45,14 @@ function paint(c, h) {
     fill('#e4e2da', 150);
     for (let i = 0; i < 70; i++) { c.fillStyle = `rgba(40,30,20,${0.02 + r() * 0.06})`; const x = r() * w; c.fillRect(x, r() * 60, 1 + r() * 5, 40 + r() * 190); }   // (what ran down it)
     for (const y of [0, 82, 168, 244]) both('rgba(30,24,20,0.22)', 235, (x) => x.fillRect(0, y, w, 12));
-    c.fillStyle = 'rgba(28,26,24,0.8)'; c.save(); c.translate(118, 138); c.rotate(0.03); c.font = '900 42px Impact, "Arial Black", sans-serif'; c.fillText('PULP', 0, 0); c.restore();
+    c.fillStyle = 'rgba(28,26,24,0.8)'; c.save(); c.translate(118, 138); c.rotate(0.03); c.font = `44px ${STENCIL}`; c.fillText('PULP', 0, 0); c.restore();
     chips(60, '#5b3a26', 90, 12); chips(26, '#8a4c26', 80, 7);
   });
   field('lid', () => { fill('#c9c6bd', 120); for (const [R, w, s] of [[119, 14, 220], [92, 5, 160]]) both('rgba(35,28,22,0.35)', s, (x) => { x.lineWidth = w; x.beginPath(); x.arc(C / 2, C / 2, R, 0, 7); x.stroke(); }); both('#35302c', 210, (x) => { x.beginPath(); x.arc(C / 2 + 58, C / 2 - 28, 15, 0, 7); x.fill(); }); chips(34, '#5b3a26', 80); });
   field('steel', () => { fill('#6d6c6a', 130); chips(40, '#54402f', 100); });
   field('block', () => { fill('#9a978f', 150); for (let i = 0; i < 1500; i++) { const x0 = r() * C, y0 = r() * C, s = 1 + r() * 3.4; both(r() < 0.55 ? `rgba(58,55,50,${0.1 + r() * 0.22})` : `rgba(208,203,190,${0.1 + r() * 0.2})`, 128 + r() * 40, (x) => { x.beginPath(); x.arc(x0, y0, s, 0, 7); x.fill(); }); } });
   field('tread', () => { fill('#262524', 190); for (let i = 0; i < 8; i++) for (const s of [0, 1]) both('#100f0f', 20, (x) => { x.lineWidth = 9; x.beginPath(); x.moveTo(s ? C : 0, i * 32 + 2); x.lineTo(s ? 146 : 110, i * 32 + 20); x.stroke(); }); both('#121111', 25, (x) => x.fillRect(122, 0, 12, C)); });
-  field('wall', () => { fill('#2b2a29', 130); for (const y of [40, 210]) both('#1a1918', 200, (x) => x.fillRect(0, y, C, 7)); c.fillStyle = 'rgba(214,208,192,0.5)'; c.font = '900 36px Impact, sans-serif'; c.fillText('KNUCKLE', 20, 140); chips(20, '#5a5148', 110, 6); });
+  field('wall', () => { fill('#2b2a29', 130); for (const y of [40, 210]) both('#1a1918', 200, (x) => x.fillRect(0, y, C, 7)); c.fillStyle = 'rgba(214,208,192,0.5)'; c.font = `34px ${STENCIL}`; c.fillText('KNUCKLE', 20, 140); chips(20, '#5a5148', 110, 6); });
   field('hide', () => { fill('#8f8a84', 150); for (let i = 0; i < 60; i++) { c.fillStyle = `rgba(30,16,10,${0.03 + r() * 0.08})`; c.beginPath(); c.ellipse(r() * C, r() * C, 6 + r() * 34, 4 + r() * 20, r() * 3, 0, 7); c.fill(); } for (let i = 0; i < 16; i++) both('#d9cdb4', 230, (x) => { x.lineWidth = 3; x.beginPath(); x.moveTo(122, i * 16 + 3); x.lineTo(134, i * 16 + 9); x.stroke(); }); both('#3a2a22', 40, (x) => x.fillRect(127, 0, 2, C)); });
   field('stripes', () => { fill('#e9e1cc', 140); both('#b8392c', 140, (x) => x.fillRect(0, 84, C, 88)); both('rgba(40,30,24,0.6)', 60, (x) => { x.fillRect(0, 82, C, 3); x.fillRect(0, 171, C, 3); }); chips(40, 'rgba(70,58,46,0.35)', 130, 14); });
   field('marble', () => { fill('#1f2b3c', 150); for (let i = 0; i < 34; i++) { const y = r() * C; both(`rgba(${120 + r() * 80 | 0},150,190,${0.06 + r() * 0.16})`, 150, (x) => { x.lineWidth = 2 + r() * 9; x.beginPath(); x.moveTo(0, y); x.bezierCurveTo(90, y + 60 - r() * 120, 170, y + 40 - r() * 80, C, y); x.stroke(); }); } });
