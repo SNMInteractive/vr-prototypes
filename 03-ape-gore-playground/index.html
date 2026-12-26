@@ -22,6 +22,17 @@
   #tune select, #tune button { font: inherit; }
   #tune output { text-align: right; }
   #VRButton { font: 900 26px/1 Londrina, Impact, sans-serif !important; color: #1d130a !important; background: #d99a2b !important; border: 0 !important; border-radius: 0 !important; opacity: 1 !important; padding: 12px 22px 14px !important; }
+  #loading { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2.4vh; box-sizing: border-box; padding: 20px 20px 100px; text-align: center; background: #0a0c0d url(assets/start.webp) 68% 50% / cover no-repeat; transition: opacity .35s; }
+  #loading::before { content: ''; position: absolute; inset: 0; background: #07080ac9; }
+  #loading > * { position: relative; margin: 0; }
+  #loading.gone { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .35s, visibility 0s .35s; }
+  #loading h2 { font: 900 clamp(46px, 9vw, 104px)/.86 Londrina, Impact, sans-serif; color: #e8dcc0; transform: rotate(-1.2deg); }
+  #loading h2 span { display: block; color: #d99a2b; font-size: .62em; margin-top: .1em; }
+  #loading div { width: min(460px, 80vw); height: 16px; background: #2a2018; transform: rotate(-.4deg); }
+  #loading i { display: block; height: 100%; background: #b3261c; transform-origin: 0 50%; transform: scaleX(.06); }
+  #loading p { max-width: 31em; font-size: 17px; text-shadow: 0 1px 3px #000; }
+  #loading p b { color: #e8dcc0; }
+  #loading small { font-size: 13.5px; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -31,6 +42,17 @@
 </script>
 </head>
 <body>
+<div id="loading" role="status">
+  <h2>Beta version <span>loading</span></h2>
+  <div><i></i></div>
+  <p><b>© 2026 SNM Interactive. All rights reserved.</b><br>Do not copy, rip, re-upload or sell this game or anything in it: code, models, art, sounds, maps.</p>
+  <p><small>Other people's work in it stays theirs, see Credits. It's a beta, so things can break.</small></p>
+  <p id="stuck" hidden><b>It's stuck.</b> Check your internet and reload the page.</p>
+</div>
+<script>
+// (a file that didn't come, or a mistake in one: the game never starts, so say so instead of loading for ever)
+addEventListener('error', () => { document.getElementById('stuck')?.removeAttribute('hidden'); }, true);
+</script>
 <div id="info">
   <h1>Ape <span>gore</span> playground</h1>
   <p>Press Enter VR. No legs, so push off the floor and walls with your hands.</p>
@@ -82,6 +104,7 @@ import { createSurface, watchFrameRate, FX } from './look/surface.js';
 import { quickMatrices, quickNormals, doze, placeAll, createLods, createPace, mergeStill, fewer } from './look/speed.js';
 import { makeSounds } from './baboon/sounds.js';
 import { sendTextures } from './look/pieces.js';
+import { createLoading, pieces, drawPiece } from './look/loading.js';
 import { TEX } from './look/textures.js';
 import { createAir, createBeams } from './look/fx.js';
 import { loadTorch, TORCH_IN_FIST, TORCH_MATS } from './look/torch.js';
@@ -224,6 +247,12 @@ const ENV_MAP = (() => {
   return tex;
 })();
 document.body.appendChild(VRButton.createButton(renderer));
+// The loading screen, on until the first map has been drawn all round (look/loading.js). ?loading=0: without (tests).
+// You can enter VR while it is on. Between the slow parts of what follows it gets a moment to draw (loading.at)
+const loading = createLoading(renderer, { off: URLQ.get('loading') === '0' });
+{ let was = performance.now(); renderer.setAnimationLoop(() => { const t = performance.now(); loading.draw(Math.min(0.1, (t - was) / 1000)); was = t; }); }
+let toDraw = [], settling = false;   // (drawAllOnce, near the end)
+await loading.at(0.35);
 
 const scene = new THREE.Scene();
 scene.environment = ENV_MAP;   // reflections for the glossy materials (see ENV_MAP)
@@ -2626,6 +2655,7 @@ function setAxisScale(m, a, s, r) {
   return m;
 }
 
+await loading.at(0.42);
 // ---------- Ape dummies from the Blender model ----------
 // Shady's own ape (assets/ape-dummy.glb, made with Tripo; tools/blender/build_dummy_shady.py, so the dummies
 // and the torn bodies of players look like the player) cut into ten parts: head and torso halves, upper arms,
@@ -5398,6 +5428,7 @@ function posePlayerArm(S, sh, el, wr, hinge, h, k = 1) {
 }
 
 
+await loading.at(0.5);
 // ---------- Mirror next to spawn, so you can see your ape ----------
 // (the lobby's dye station has one too: makeMirror is in G)
 // Frame rate (Shady, Dec 13: drops from 90 to 25-30 fps). A mirror draws the whole scene again for each
@@ -6333,9 +6364,14 @@ async function setMap(name) {
   if (name === currentMap || mapBusy || (name === 'roulette' && !ROULETTE_ON)) return;
   mapBusy = true;
   try {
-    const game = name === 'baboon' ? await loadBaboon() : name === 'arena' ? await loadArena() : name === 'roulette' ? await loadRoulette() : null;
-    if (name === 'playground') await loadArmory();
-    applyMap(name, game);
+    settling = false;
+    await loading.behind(async () => {   // (you see the loading screen until it has all been drawn once)
+      const game = name === 'baboon' ? await loadBaboon() : name === 'arena' ? await loadArena() : name === 'roulette' ? await loadRoulette() : null;
+      if (name === 'playground') await loadArmory();
+      await loading.at(0.75);
+      applyMap(name, game);
+      await drawAllOnce((game?.maps ?? game?.areas ?? []).map((x) => x.group));
+    });
   } catch (e) {
     console.warn('map change failed', e);
   } finally { mapBusy = false; }
@@ -6401,14 +6437,17 @@ function applyEnv() {   // the light, fog and sky colour of where you are (envNo
   hemi.color.setHex(envNow.hemiColors[0]); hemi.groundColor.setHex(envNow.hemiColors[1]);
   applySettings();
 }
+await loading.at(0.56);
 lobby = buildLobby(G);
+await loading.at(0.66);
 G.lobby = lobby;
+let firstMap = null;
 {   // where you start: the lobby; ?map=playground, ?map=baboon, ?map=arena or ?map=roulette start on those maps (the goretest scene is in the playground)
   const want = URLQ.get('map');
   const start = want === 'playground' ? 'playground' : currentMap;
   currentMap = '';
   applyMap(start, null);
-  if (want === 'baboon' || want === 'arena' || want === 'roulette') setMap(want);   // (its map loads first)
+  if (want === 'baboon' || want === 'arena' || want === 'roulette') firstMap = setMap(want);   // (its map loads first)
 }
 
 window.addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') setFlashlight(!flashlight.on); });
@@ -6418,6 +6457,7 @@ window.addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') 
 // more on the Quest. The gore (flesh, organs, cut faces, strands, bone, blood) first shows on your first tear,
 // and the other maps' materials when you go there, so they are all built now, in the background
 // (compileAsync), with the lights of the scene (the light count is the same on every map).
+let shadersReady = null;
 const PREWARM_GEO = new THREE.BoxGeometry(0.01, 0.01, 0.01);
 function prewarmShaders(root, extra = []) {
   if (!root) { root = new THREE.Group(); for (const m of extra) if (m?.isMaterial) root.add(new THREE.Mesh(PREWARM_GEO, m)); }
@@ -6429,7 +6469,7 @@ function prewarmShaders(root, extra = []) {
   // (what draws them all together, gore/batch.js and skins.js, are shaders of their own; warmGore() has filled the batches by then)
   for (const m of [M.bone, M.boneRim]) batches.ready(m);
   const together = () => { const g = new THREE.Group(), s = new THREE.SkinnedMesh(PREWARM_GEO, M.wound); g.add(s, new THREE.Mesh(PREWARM_GEO, marks.mat), new THREE.SkinnedMesh(PREWARM_GEO, HOLE_MAT), new THREE.SkinnedMesh(PREWARM_GEO, APE_LOOKS[0].body.userData.bloody(CLEAN))); return prewarmShaders(batches.root).then(() => prewarmShaders(g)); };
-  prewarmShaders(null, [...gore, ...TORCH_MATS]).then(() => prewarmShaders(blood.root)).then(together).then(() => prewarmShaders(world)).then(() => prewarmShaders(lobby.group));
+  shadersReady = prewarmShaders(null, [...gore, ...TORCH_MATS]).then(() => prewarmShaders(blood.root)).then(together).then(() => prewarmShaders(world)).then(() => prewarmShaders(lobby.group));
 }
 
 // ---------- Loop ----------
@@ -6457,7 +6497,7 @@ function run(steps, dt) { for (const step of steps) { try { step(dt); } catch (e
 
 const pace = createPace(renderer);   // a refresh rate the headset can keep (look/speed.js)
 const loose = createLoose({ bodies, eye: (v) => camera.getWorldPosition(v), slow: () => !FX.value });   // how many torn parts are worked out in full (gore/limits.js)
-window.__proto.loose = loose; window.__proto.pace = pace; window.__proto.lods = lods;
+window.__proto.loading = loading; window.__proto.loose = loose; window.__proto.pace = pace; window.__proto.lods = lods;
 const lodged = [];   // parts stuck in another body (stepStabs: lodge) move after everything else has, so they don't lag
 const STEPS = [
   function you(dt) { if (renderer.xr.isPresenting) stepYou(dt); else stepPreview(dt); },
@@ -6506,14 +6546,38 @@ const DRAW = [
   function lodsDone() { lods.end(); },
 ];
 const mapGame = () => (currentMap === 'baboon' ? baboonGame : currentMap === 'arena' ? arenaGame : currentMap === 'roulette' ? rouletteGame : currentMap === 'playground' ? armory : null);
+// Behind the loading screen the game stands still: only the others are listened to, and sounds are made. Then the map is
+// drawn bit by bit, all the way round, and runs until it runs smoothly (or for 2 s); then you see it.
+const BEHIND = [function netStep(dt) { NET.step?.(dt); }, function feelStep() { goreSounds.work(6); makeSounds(6); }];
+async function drawAllOnce(hidden = []) {
+  if (URLQ.get('loading') === '0') return;
+  SKIN_TICK++; placeAll(scene);
+  toDraw = pieces(scene, hidden);
+  for (const all = toDraw.length || 1; toDraw.length;) { await loading.frames(1); loading.at(0.75 + 0.25 * (1 - toDraw.length / all)); }
+  await loading.enough(0.3);
+  jumpRig(() => {});   // (your hands have moved on meanwhile: that was no throw and no punch)
+  settling = true;
+  for (let n = 0, calm = 0, t = performance.now(); n < 60 && calm < 4 && performance.now() - t < 2000; n++) { await loading.frames(1); calm = frameTime < 0.03 ? calm + 1 : 0; }
+}
+function behindLoading() {
+  run(settling ? STEPS : BEHIND, Math.min(frameTime, 0.05));
+  const piece = toDraw.shift();
+  if (piece) drawPiece(piece, () => run(DRAW, 0));
+  else if (settling) run(DRAW, 0);
+  else if (renderer.xr.isPresenting) renderer.xr.updateCamera(camera);   // (where your head is: a new map puts you down by it)
+  loading.draw(frameTime, !!piece || settling);
+}
 renderer.setAnimationLoop(() => {
   frameTime = Math.min(Math.max(clock.getDelta(), 0.001), 0.5);
   const dt = Math.min(frameTime, 0.05);
   frames++; fpsTime += dt;
   for (const b of bodies) unstretch(b);   // the parts as the ragdoll has them (applyStretch, before drawing)
+  if (loading.on) { behindLoading(); return; }
+  settling = false;
   if (fpsTime >= 0.5) { fps = frames / fpsTime; frames = 0; fpsTime = 0; }
   run(STEPS, dt);
   run(DRAW, dt);
+  if (loading.busy) loading.draw(frameTime, true);   // (it fades)
 });
 // you in the headset: moving, your hands, tearing, your body, voice, watch
 function stepYou(dt) {
@@ -6592,9 +6656,21 @@ function onXRStart() {
   apeHead.visible = false;
   respawn();
   for (const h of hands) { h.tracked = false; h.velHist.clear(); }
+  const first = loading.greet();   // (loaded before you came in: the headset's own first pictures and the warning)
+  if (first) loading.behind(() => drawAllOnce(), first);
 }
 renderer.xr.addEventListener('sessionstart', onXRStart);
 if (renderer.xr.isPresenting) onXRStart();
+// the first map is there: its shaders, its pictures, then all of it drawn once
+(async () => {
+  try {
+    await Promise.race([shadersReady.then(() => sendTextures(renderer, currentMap === 'playground' ? world : lobby.group)), new Promise((go) => setTimeout(go, 30000))]);   // (30 s: rather a few hitches than no game)
+    await loading.at(0.75);
+    if (currentMap === 'playground') await loadArmory();
+    if (firstMap) await firstMap; else await drawAllOnce();
+  } catch (e) { console.warn('loading', e); }
+  await loading.done();
+})();
 renderer.xr.addEventListener('sessionend', () => { camera.layers.enable(HEAD_LAYER); apeHead.visible = true; playerBody.position.y = 0; });
 
 window.addEventListener('resize', () => {

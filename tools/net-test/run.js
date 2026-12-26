@@ -33,6 +33,7 @@
 // JAWSAW_ONLY=1: only the Jawsaw (IWER too).
 // ROULETTE_ONLY=1: only the Russian roulette den (IWER too).
 // LIMITS_ONLY=1: only how much gore may move at once (gore/limits.js): slots used again, torn parts coming to rest.
+// LOADING_ONLY=1: only the loading screen: the game stands still behind it, and after it nothing on the map is new to the graphics chip (IWER too).
 // TORCH_ONLY=1: only another player's flashlight.
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). MORE_ONLY=1: only the later twelve (IWER too; =a and =b: a half of them each).
 // SOLID_ONLY=1: only that held weapons are solid, and the sword that cuts straight through (IWER too; =a and =b: half each).
@@ -147,7 +148,7 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
     if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: 'nope' });
     route.fulfill({ status: 200, body: fs.readFileSync(file), contentType: types[path.extname(file)] || 'application/octet-stream' });
   });
-  await page.goto(`${ORIGIN}/${query}`);
+  await page.goto(`${ORIGIN}/${query}${query.includes('loading=') ? '' : `${query.includes('?') ? '&' : '?'}loading=0`}`);   // (without the loading screen, unless a check is about it)
   await page.waitForFunction(() => window.__net?.net?.joined, null, { timeout: 120000 });   // (a third page loads slowly on a busy machine)
   await page.waitForFunction(() => window.__net.remotes.kitReady.then(() => true), null, { timeout: 120000 });
   return page;
@@ -2425,6 +2426,43 @@ async function hiccupChecks(browser) {
   leave(C); leave(D); await C.close(); await D.close();
 }
 
+// ---------- the loading screen (look/loading.js) ----------
+async function loadingChecks(browser) {
+  const iwer = process.env.IWER_JS && fs.readFileSync(process.env.IWER_JS, 'utf8');
+  if (!iwer) { console.log('  (loading: no IWER_JS, skipped)'); return; }
+  const A = await openClient(browser, 'A', '?map=lobby&loading=1', iwer);
+  const over = () => A.waitForFunction(() => !window.__proto.loading.busy, null, { timeout: 180000 }).then(() => true, () => false);
+  // turns the eye all the way round: how many shapes, pictures and shaders come up that weren't there before
+  const round = () => A.evaluate(async () => { const G = window.__net.G, I = G.renderer.info, n = () => [I.memory.geometries, I.memory.textures, I.programs.length], was = n(), cam = G.camera.clone();
+    G.scene.add(cam); G.camera.getWorldPosition(cam.position); G.scene.updateMatrixWorld();
+    for (let i = 0; i < 6; i++) { cam.rotation.set(0, i * Math.PI / 3, 0); cam.updateMatrixWorld(true); G.renderer.xr.enabled = false; G.renderer.render(G.scene, cam); G.renderer.xr.enabled = true; }
+    cam.removeFromParent(); return n().map((v, i) => v - was[i]); });
+  ok(await A.evaluate(() => /beta version/i.test(document.getElementById('loading').textContent) && /all rights reserved/i.test(document.getElementById('loading').textContent)), 'the page says beta version, loading, and whose it is');
+  ok(await over(), 'the first map comes up');
+  const first = await round(); console.log('  new when you look round the lobby (shapes, pictures, shaders)', first);
+  ok(first[0] <= 3 && first[2] === 0, 'nothing in the lobby is new to the graphics chip any more');
+  await A.evaluate(() => document.querySelector('#VRButton').click());
+  await A.waitForFunction(() => window.__net.G.renderer.xr.isPresenting);
+  ok(await A.waitForFunction(() => window.__proto.loading.on, null, { timeout: 5000 }).then(() => true, () => false), 'coming into the headset you see it too');
+  ok(await over(), 'and then the lobby');
+  for (const map of ['playground', 'baboon', 'arena', 'lobby']) {
+    const o = await A.evaluate(async (m) => { const P = window.__proto, G = window.__net.G; let seen = false, jump = 0; const go = P.setMap(m); await new Promise((r) => setTimeout(r, 50)); seen = P.loading.on; await go; for (const h of G.hands) jump = Math.max(jump, h.vel.length()); return { seen, jump, map: P.currentMap }; }, map);
+    ok(o.seen && o.map === map && o.jump < 1 && await over(), `${map}: loads behind it, and your hands haven't thrown anything ${JSON.stringify(o)}`);
+    const n = await round(); console.log(`  new when you look round (${map})`, n);
+    ok(n[0] <= 6 && n[2] === 0, `${map}: nothing you see is new to the graphics chip`);
+  }
+  // a map that doesn't come: you are back where you were
+  await A.evaluate(() => { window.__proto.loading.behind(() => Promise.reject(new Error('gone'))).catch(() => {}); });
+  ok(await over(), 'work that fails behind it does not leave you in the dark');
+  await A.close();
+  for (const map of ['playground', 'baboon', 'arena']) {   // a link straight to a map
+    const B = await openClient(browser, 'B', `?map=${map}&loading=1`, iwer);
+    const up = await B.waitForFunction(() => !window.__proto.loading.busy, null, { timeout: 180000 }).then(() => true, () => false), at = await B.evaluate(() => window.__proto.currentMap);
+    ok(up && at === map, `a link straight to ${map} opens it (${at})`);
+    await B.close();
+  }
+}
+
 // ---------- turning with the stick, new spots, the playground's edge ----------
 // Your hands jump round with you when you turn: that is no throw, punch or cut, and what you hold comes along as it is.
 async function jumpChecks(browser) {
@@ -2475,6 +2513,7 @@ async function jumpChecks(browser) {
 
 (async () => {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  if (process.env.LOADING_ONLY) { await loadingChecks(browser); await browser.close(); return; }
   if (process.env.LIMITS_ONLY) { await limitChecks(browser); await browser.close(); return; }
   if (process.env.ARENA_ONLY) { await arenaChecks(browser); await browser.close(); return; }
   if (process.env.ROULETTE_ONLY) { await rouletteChecks(browser); await browser.close(); return; }
