@@ -3,7 +3,8 @@
 //
 // One world of solid things, worked out by Rapier (rapier.js + rapier.wasm: every contact between them, with weight, friction and
 // stacking). In it are:
-//   props      the loose things of a map (props.js): crates, barrels, bricks, balls, what hangs or tips on a hinge
+//   props      the loose things of a map (props.js): crates, barrels, bricks, balls, what hangs or tips on a hinge. Wood and
+//              stone break when a knock is hard enough for them (tough); their pieces are props too
 //   items      weapons that were dropped or thrown (weapons/arms.js), in their own shapes
 //   apes       every part of every body. How a body hangs together, tears and lies on the map is still the ragdoll in
 //              index.html (stepRagdoll); this world only tells it what ran into it. Each part goes in with the speed the
@@ -32,6 +33,9 @@ export const PHYS = {
   hurt: { v: 2.4, p: [5, 60] },   // m/s and kg m/s a thing needs to hurt a living ape: the least, and a full blow
   topple: 34,                  // kg m/s that knock a standing dummy off its spot
   foe: { v: 3.2, dmg: [6, 45] },   // a thrown thing hitting a player: m/s, damage
+  shove: { from: 3, step: 15, over: 62, fade: 2.2 },   // kg m/s a standing dummy takes from pushes (they fade, a second's part): it sways, stumbles a step, goes over
+  break: { from: 0.35, most: 48, burst: 1.5 },          // part of a thing's `tough` a knock needs to hurt it at all; loose pieces about; m/s they fly apart
+  swing: 2.6,                  // m/s from which the weapon in your hand hits and doesn't just push
   wake: 0.35,                  // m/s of something near it that wakes a body lying still
   far: 14,                     // m from you: bodies further off are only solid when something moves there
 };
@@ -43,10 +47,12 @@ const GROUP = {
   hand: G_(HAND, PROP), slap: G_(HAND, PROP | APES), you: G_(YOU, PROP), off: 0,
 };
 const apeGroup = (id) => { const bit = 1 << (Math.abs(id | 0) % 10); return G_(bit, PROP | ITEM | HAND | (APES & ~bit)); };   // (the parts of one ape don't push each other: its ragdoll does that)
+const FELT = 140;                      // N between two things from which the engine tells about it (knocks())
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep;
 
 // D: scene, hands, bodies, camera, rig, HOOKS, colliders(), map(), edges() (extra boxes round the map), gravity(), ragFromNodes(body),
 // sound(kind, at, loud), pulse, feel, hitApe(body, link, at, dir, k, power), topple(body), foes() (a map's `punch`, or null), net() ({ me, master } or null),
+// heft(kind) (how much harder than its weight a weapon hits), dust(kind, at, dir, n), shoved(body, link, dir, k),
 // place(hand, position, quaternion) (puts the hand you see somewhere), alone(body) (nothing should push it now)
 export function createPhysics(D) {
   let R = null, W = null, events = null, on = false, errors = 0, time = 0, jumps = -1;
@@ -57,6 +63,9 @@ export function createPhysics(D) {
   const sets = new Map();              // map name -> its props' list (props.js)
   const apes = new Map();              // body -> { rag, parts: [{ L, rb, col }], mode }
   let here = null, props = 0, waiting = null;                     // the map whose props are in the world
+  const drives = new Map();            // collider handle -> what of yours it is (youIn)
+  const bits = [];                     // the pieces of what broke, oldest first
+  let cleared = -1e9;                  // when everything was last put back (ms)
   const near = [];                     // props you could be standing on this frame
 
   // ---------- the map ----------
@@ -91,7 +100,7 @@ export function createPhysics(D) {
     T.rb = W.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(pos.x, pos.y, pos.z).setRotation(quat).setLinearDamping(T.damp ?? 0.05).setAngularDamping(T.spinDamp ?? 0.25).setGravityScale(1).setCcdEnabled(true));
     const all = T.shape.reduce((n, s) => n + volume(s), 0);
     T.cols = T.shape.map((s) => {
-      const c = W.createCollider(descOf(s).setMass(T.mass * volume(s) / all).setFriction(T.friction ?? 0.7).setRestitution(T.bounce ?? 0.1).setCollisionGroups(T.prop ? GROUP.prop : GROUP.item), T.rb);
+      const c = W.createCollider(descOf(s).setMass(T.mass * volume(s) / all).setFriction(T.friction ?? 0.7).setRestitution(T.bounce ?? 0.1).setCollisionGroups(T.prop ? GROUP.prop : GROUP.item).setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(FELT), T.rb);
       byCol.set(c.handle, T);
       return c;
     });
@@ -104,14 +113,16 @@ export function createPhysics(D) {
   }
   // a map's loose things: called as the map is made, before or after the engine is here
   function addProps(name, list) {
-    list.forEach((p, i) => { p.key = -1 - i; p.prop = true; p.held = []; p.owner = null; p.home = { p: p.mesh.position.clone(), q: p.mesh.quaternion.clone() }; p.reach = p.reach ?? reachOf(p.shape); });
+    const base = 1 + 100 * ['playground', 'lobby', 'THE BONE PIT', 'THE MEATWORKS'].indexOf(name);   // (every map's things have keys of their own: a message that comes late can't move another map's)
+    list.forEach((p, i) => { p.key = -base - i; p.prop = true; p.held = []; p.owner = null; p.home = { p: p.mesh.position.clone(), q: p.mesh.quaternion.clone() }; p.reach = p.reach ?? reachOf(p.shape); p.harm = 0; });
     sets.set(name, list);
     if (here === name) here = null;
   }
   const reachOf = (shape) => Math.max(...shape.map((s) => v1.fromArray(s.at ?? [0, 0, 0]).length() + (s.t === 'box' ? Math.hypot(...s.h) : s.t === 'cyl' ? Math.hypot(s.h, s.r) : s.r)));
   function enter(name) {
     if (here === name) return;
-    for (const T of [...things.values()]) if (T.prop) { unbuild(T); for (const H of T.held) H.h.thing = null; T.held.length = 0; things.delete(T.key); }
+    for (const p of [...bits]) sweep(p);
+    for (const T of [...things.values()]) if (T.prop) { unbuild(T); for (const H of T.held) H.h.thing = null; T.held.length = 0; mend(T); things.delete(T.key); }
     here = name; props = (sets.get(name) ?? []).length;
     for (const p of sets.get(name) ?? []) {
       things.set(p.key, p);
@@ -128,6 +139,8 @@ export function createPhysics(D) {
   }
   const v = (a) => ({ x: a[0], y: a[1], z: a[2] });
   function home(p) {
+    if (p.broken) { mend(p); build(p, p.home.p, p.home.q); hinge(p); }
+    p.harm = 0; p.sure = null;
     for (const H of p.held) H.h.thing = null;
     p.held.length = 0; p.owner = null; p.moved = false; p.aim = null; p.said = true;
     if (!p.rb) return;
@@ -135,7 +148,43 @@ export function createPhysics(D) {
     p.mesh.position.copy(p.home.p); p.mesh.quaternion.copy(p.home.q); p.mesh.updateMatrixWorld(true);
     p.v.set(0, 0, 0); p.rb.sleep();
   }
-  function reset() { for (const T of things.values()) if (T.prop) home(T); }
+  // ---------- breaking ----------
+  // T.bits: what it falls into, [{ geo, p, q, shape, mass }] (props.js), each a loose thing of its own from then on. Their keys follow
+  // from its own, so every screen means the same piece by one
+  const mend = (T) => { T.broken = false; T.tell = 0; T.mesh.visible = true; };
+  function sweep(p) {                                           // a piece goes away
+    for (const H of p.held) H.h.thing = null;
+    p.held.length = 0; unbuild(p); p.mesh.removeFromParent(); things.delete(p.key);
+    const i = bits.indexOf(p); if (i >= 0) bits.splice(i, 1);
+  }
+  function hurt(T, k) { if (T.bits && !T.broken && T.rb && k > 0 && (T.owner === me() || (T.owner == null && master()))) { T.harm += k; if (T.harm >= 1 && !breaking.includes(T)) breaking.push(T); } }
+  const breaking = [];
+  function shatter(T, mine = true) {
+    if (T.broken || !T.rb || !T.bits) return;
+    for (const H of [...T.held]) { release(H.h); if (mine) { D.feel.play(H.h, 'chop', 0.7); D.pulse(H.h, 0.8, 70); } }
+    const from = mine ? me() : T.owner, lv = new THREE.Vector3().copy(T.rb.linvel()), av = new THREE.Vector3().copy(T.rb.angvel()), hit = T.hitDir ?? new THREE.Vector3();
+    if (lv.length() > 3) lv.multiplyScalar((3 + (lv.length() - 3) * 0.35) / lv.length());   // (breaking took the rest of it)
+    show(T);
+    unbuild(T);
+    T.broken = true; T.mesh.visible = false; T.v.set(0, 0, 0); T.aim = null; T.moved = true; T.said = true; T.tell = mine ? 4 : 0; T.harm = 0;
+    while (bits.length && bits.length + T.bits.length > PHYS.break.most) sweep(bits.find((p) => !p.held.length && p.rb?.isSleeping()) ?? bits.find((p) => !p.held.length) ?? bits[0]);
+    T.bits.forEach((b, i) => {
+      const mesh = new THREE.Mesh(b.geo, T.mesh.material);
+      mesh.quaternion.copy(T.mesh.quaternion).multiply(b.q); mesh.position.copy(b.p).applyQuaternion(T.mesh.quaternion).add(T.mesh.position);
+      T.mesh.parent.add(mesh); mesh.updateMatrixWorld(true); T.show?.(mesh);
+      const p = { key: T.key * 1000 - i, prop: true, piece: true, held: [], owner: from, by: T.by, mesh, kind: T.kind, mass: b.mass, friction: 0.7, bounce: T.kind === 'wood' ? 0.18 : 0.08, spinDamp: 0.5, shape: b.shape, reach: reachOf(b.shape), moved: true, said: false, harm: 0 };
+      build(p, mesh.position, mesh.quaternion);
+      const r = v5.copy(mesh.position).sub(T.mesh.position), out = v3.copy(r).normalize().multiplyScalar(PHYS.break.burst * (0.6 + 0.8 * Math.random()));
+      out.add(lv).add(v2.copy(av).cross(r)).addScaledVector(hit, 1.6 * Math.random());
+      p.rb.setLinvel(out, true); p.v.copy(out);
+      p.rb.setAngvel(v2.set(rnd(), rnd(), rnd()).multiplyScalar(5), true);
+      things.set(p.key, p); bits.push(p);
+    });
+    D.sound(T.kind === 'wood' ? 'crack' : 'crumble', T.mesh.position, clamp(0.45 + T.mass / 40, 0.5, 1));
+    D.dust(T.kind, T.mesh.position, hit, T.mass > 9 ? 16 : 9);
+    T.hitDir = null;
+  }
+  function reset() { for (const p of [...bits]) sweep(p); breaking.length = 0; cleared = performance.now(); for (const T of things.values()) if (T.prop) home(T); }
 
   // a weapon let go of (weapons/arms.js): it: { p, v, mesh }, slices: its shape. mine: thrown from here
   function addItem(it, slices, { mass = 2, quat, spin, mine = false, from = null, bounce = 0.12, friction = 0.6 }) {
@@ -161,7 +210,7 @@ export function createPhysics(D) {
     const A = { rag: b.rag, mode: '', parts: [], group: apeGroup(b.ape.id) };
     for (const L of b.rag.links) {
       const I = L.invI, rb = W.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(L.x.x, L.x.y, L.x.z).setRotation(L.q).setGravityScale(0).setAdditionalMassProperties(L.mass, ZERO, { x: 1 / I.x, y: 1 / I.y, z: 1 / I.z }, { x: 0, y: 0, z: 0, w: 1 }).setCanSleep(true));
-      const col = W.createCollider(hullOf(L).setDensity(0).setFriction(0.8).setRestitution(0).setCollisionGroups(A.group), rb);
+      const col = W.createCollider(hullOf(L).setDensity(0).setFriction(0.8).setRestitution(0).setCollisionGroups(A.group).setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(FELT), rb);
       const P = { b, L, rb, col, p0: new THREE.Vector3(), v0: new THREE.Vector3(), w0: new THREE.Vector3(), g: 0 };
       byCol.set(col.handle, P); A.parts.push(P);
       L.touch = 0;
@@ -248,18 +297,20 @@ export function createPhysics(D) {
     let d = drivers.get(name);
     if (d) return d;
     const rb = W.createRigidBody(R.RigidBodyDesc.dynamic().setGravityScale(0).setCanSleep(false).setCcdEnabled(true));
-    d = { rb, cols: make().map((c) => W.createCollider(c.setFriction(0.9).setCollisionGroups(GROUP.off), rb)), m: mass, group: GROUP.off, fresh: true };
+    d = { rb, cols: make().map((c) => W.createCollider(c.setFriction(0.9).setCollisionGroups(GROUP.off), rb)), m: mass, group: GROUP.off, fresh: true, name, way: new THREE.Vector3() };
+    for (const c of d.cols) drives.set(c.handle, d);
     drivers.set(name, d);
     return d;
   }
-  function undrive(name) { const d = drivers.get(name); if (d) { W.removeRigidBody(d.rb); drivers.delete(name); } }
+  function undrive(name) { const d = drivers.get(name); if (d) { for (const c of d.cols) drives.delete(c.handle); W.removeRigidBody(d.rb); drivers.delete(name); } }
   function setGroup(d, g) { if (d.group !== g) { d.group = g; for (const c of d.cols) c.setCollisionGroups(g); } }
   // toward p (and q), at most `force` newtons; the speed it is coming at goes along
   function steer(d, p, q, force, dt) {
     const t = d.rb.translation();
     v1.copy(p).sub(t);
-    if (d.fresh || v1.lengthSq() > 0.16) { d.rb.setTranslation(p, true); if (q) d.rb.setRotation(q, true); d.rb.setLinvel(ZERO, true); d.rb.setAngvel(ZERO, true); d.fresh = false; return; }
+    if (d.fresh || v1.lengthSq() > 0.16) { d.rb.setTranslation(p, true); if (q) d.rb.setRotation(q, true); d.rb.setLinvel(ZERO, true); d.rb.setAngvel(ZERO, true); d.fresh = false; d.way.set(0, 0, 0); return; }
     v1.divideScalar(dt).clampLength(0, 14);
+    d.way.copy(v1);                                          // (how fast it wants to go there)
     const lv = d.rb.linvel();
     v2.set(v1.x - lv.x, v1.y - lv.y, v1.z - lv.z).clampLength(0, force * dt / d.m);
     d.rb.setLinvel(v3.set(lv.x + v2.x, lv.y + v2.y, lv.z + v2.z), true);
@@ -276,6 +327,7 @@ export function createPhysics(D) {
     jumps = D.HOOKS.jumps;
     for (const h of D.hands) {
       const d = driver(`hand${h.i}`, () => [R.ColliderDesc.ball(PHYS.hand.r).setMass(PHYS.hand.m)], PHYS.hand.m), H = PHYS.hand;
+      d.h = h;
       h.grip.getWorldPosition(v4);
       const sp = d.last && !jumped ? v5.subVectors(v4, d.last).length() / dt : 0;
       (d.last ??= new THREE.Vector3()).copy(v4);
@@ -298,7 +350,7 @@ export function createPhysics(D) {
       const slices = D.shapeOf(H.kind);
       if (!slices?.length) continue;
       const d = driver(name, () => slices.map((p) => (R.ColliderDesc.roundConvexHull(new Float32Array(p), 0.006) ?? R.ColliderDesc.ball(0.02)).setMass(3 / slices.length)), 3);
-      if (!d.of) { d.of = H; d.t = 0; }
+      if (!d.of) { d.of = H; d.t = 0; d.h = H.h; d.heft = D.heft(H.kind); }
       if (first) d.t += dt;
       H.mesh.updateWorldMatrix(true, false);
       H.mesh.matrixWorld.decompose(v4, q2, s1);
@@ -326,14 +378,14 @@ export function createPhysics(D) {
     if (x > y && x > z) n.set(Math.sign(v5.x) || 1, 0, 0); else if (y > z) n.set(0, Math.sign(v5.y) || 1, 0); else n.set(0, 0, Math.sign(v5.z) || 1);
     return Math.max(x, y, z);
   }
-  // a grip closes; than: how near something else is that it could take
+  // a grip closes; than: how near something else is that it could take (a board lies flat on the floor, further under your palm: its reach is longer)
   function grab(h, than = Infinity) {
     if (!on || h.thing || D.big()) return false;
     let best = null, bestD = Math.min(PHYS.grab, than);
     for (const T of things.values()) {
       if (!T.prop || !T.rb || T.mesh.position.distanceTo(h.pos) > T.reach + 0.2) continue;
       local(T, h.pos, v4);
-      for (const s of T.shape) { const d = skin(s, v4, v3); if (d < bestD) { bestD = d; best = T; } }
+      for (const s of T.shape) { const d = skin(s, v4, v3) - (T.piece ? 0.05 : 0); if (d < bestD) { bestD = d; best = T; } }
     }
     if (!best) return false;
     take(best, h);
@@ -435,6 +487,24 @@ export function createPhysics(D) {
   function load(T, at, k = 1) { if (T?.rb && loads.length < 4) loads.push({ T, at: at.clone(), k }); }
   const still = (T) => near.includes(T);
 
+  // how deep p is in one of them (n: the way out), for the bits and organs that fall on them (stepBody in index.html). about: those near
+  // the bit (nearBy), so its every point doesn't ask all of them
+  const abouts = [];
+  function nearBy(p, r) {
+    abouts.length = 0;
+    if (on && things.size) for (const T of things.values()) if (T.prop && T.rb && T.mass > 0.5 && T.mesh.position.distanceToSquared(p) < (T.reach + r) ** 2) abouts.push(T);
+    return abouts;
+  }
+  function inside(p, n, least = 0) {
+    let best = least, who = null;
+    for (const T of abouts) {
+      sP.copy(p).sub(T.mesh.position).applyQuaternion(q1.copy(T.mesh.quaternion).invert());
+      for (const s of T.shape) { const d = -skin(s, sP, sN); if (d > best) { best = d; who = T; n.copy(sN).applyQuaternion(T.mesh.quaternion); } }
+    }
+    inside.depth = best;
+    return who;
+  }
+
   // ---------- shots, blasts ----------
   const ray = { t: 0, n: new THREE.Vector3(), T: null };
   // the first thing on the way, nearer than max: { t, n, T } or null
@@ -449,9 +519,9 @@ export function createPhysics(D) {
     ray.t = h.timeOfImpact; ray.n.copy(h.normal); ray.T = T;
     return ray;
   }
-  function shot(T, at, d, push) {                              // p in kg m/s
+  function shot(T, at, d, push) {                              // push in kg m/s
     if (!T?.rb) return;
-    claim(T); T.rb.applyImpulseAtPoint(v1.copy(d).multiplyScalar(push), at, true);
+    claim(T); (T.hitDir ??= new THREE.Vector3()).copy(d); hurt(T, T.tough ? push / T.tough * 1.25 : 0); D.dust(T.kind, at, v2.copy(d).negate(), 5); T.rb.applyImpulseAtPoint(v1.copy(d).multiplyScalar(push), at, true);
     D.sound(T.kind, at, 0.6);
   }
   function blast(p, r, mine) {
@@ -464,10 +534,99 @@ export function createPhysics(D) {
       v1.normalize().multiplyScalar(9 * k).y += 4.5 * k;
       T.rb.applyImpulse(v1.multiplyScalar(T.mass * clamp(9 / Math.sqrt(T.mass), 0.7, 1.35)), true);
       T.rb.setAngvel(v2.set(rnd(), rnd(), rnd()).multiplyScalar(14 * k), true);
-      if (mine) claim(T);
+      if (mine) { claim(T); (T.hitDir ??= new THREE.Vector3()).copy(v1).normalize(); hurt(T, 2.6 * k * k); }
     }
   }
   const rnd = () => Math.random() * 2 - 1;
+
+  // ---------- knocks: what the engine felt between two things in the last step ----------
+  const felt = [];
+  let feltN = 0;
+  const jolt = new Map();                                       // hand -> when it was last shaken
+  function shake(h, p) {
+    if (!h || p < 1.6 || time - (jolt.get(h) ?? -1) < 0.07) return;
+    jolt.set(h, time); D.pulse(h, clamp(p / 34, 0.08, 1), 18 + Math.min(50, p * 1.6));
+  }
+  function knocks(h) {
+    feltN = 0;
+    events.drainContactForceEvents((e) => { const f = (felt[feltN] ??= { a: 0, b: 0, p: 0, side: 0 }); f.a = e.collider1(); f.b = e.collider2(); f.p = e.totalForceMagnitude() * h; const F = e.totalForce(); f.side = Math.hypot(F.x, F.z) * h; if (!(f.p >= 0) || !(f.side >= 0)) { return; } feltN++; });
+    for (let i = 0; i < feltN; i++) {
+      const f = felt[i]; touch(f.a, f.b, f.p, f.side); touch(f.b, f.a, f.p, f.side);
+    }
+    for (const T of breaking.splice(0, 2)) shatter(T);          // (a blast breaks many at once: a few each step, or the frame would hang)
+  }
+  // a was knocked by b with p kg m/s (a is a collider of a thing, a body or of yours)
+  function touch(a, b, p, side) {
+    const A = byCol.get(a), B = byCol.get(b), d = drives.get(b);
+    if (!A) return;
+    if (A.L) { if (d || B) push(A, B, d, side); return; }
+    const swing = d?.heft && d.way.length() > PHYS.swing && time - (d.hitAt ?? -9) > 0.3;
+    if (d) {
+      shake(d.h, p * 0.8);
+      if (swing) {                                              // (a hammer is more than its 3 kg here)
+        d.hitAt = time; claim(A);
+        v1.copy(d.way).clampLength(0, 9).multiplyScalar(Math.min(d.heft * 3, A.mass * 0.8)); (A.hitDir ??= new THREE.Vector3()).copy(d.way).normalize();
+        A.rb.applyImpulseAtPoint(v1, d.rb.translation(), true);
+        D.sound(A.kind, d.rb.translation(), clamp(d.way.length() / 9, 0.2, 1)); D.dust(A.kind, v2.copy(d.rb.translation()), v3.copy(A.hitDir).negate(), 5);
+        p += v1.length();
+      }
+    }
+    if (A.held.length) for (const H of A.held) if (p > 2.4 * (A.press ?? 0) + 1.2) shake(H.h, p);
+    A.press = (A.press ?? 0) + (p - (A.press ?? 0)) * 0.2;
+    if (A.tough && d?.name !== 'you') { const k = p / A.tough - PHYS.break.from; if (k > 0) { if (d && d.name !== 'you' && !swing) (A.hitDir ??= new THREE.Vector3()).copy(d.way).normalize(); hurt(A, k); } }
+  }
+  // something leans on a standing dummy: it sways, stumbles, goes over
+  function push(P, B, d, p) {
+    const b = P.b, A = apes.get(b);
+    if (!A || !b.ape?.lives || b.ape.dead || !(b.pinned || b.drive) || b.netHeld || b.primary || !(p >= 0.4)) return;
+    const from = d ? d.rb.translation() : B.L ? B.L.x : B.rb.translation(), way = v1.set(P.L.x.x - from.x, 0, P.L.x.z - from.z);
+    if (d) way.addScaledVector(v2.copy(d.way).setY(0), 0.06);
+    if (way.lengthSq() < 1e-6) return;
+    way.normalize();
+    if (!d && !B.held?.length && v2.copy(B.L ? B.L.v : B.v).dot(way) < 0.4) return;   // (it walked into that, or it only leans there)
+    (A.lean ??= new THREE.Vector3()).addScaledVector(way, p); A.leanAt = P; A.byMe = !!d || B?.owner === me() || master();
+    if (d) shake(d.h, p * 0.6);
+  }
+  function balance(dt) {
+    for (const [b, A] of apes) {
+      if (!A.lean) continue;
+      const k = A.lean.length(), S = PHYS.shove;
+      if (k < 0.3 || !(b.pinned || b.drive) || b.primary) { A.lean = null; continue; }
+      if (A.byMe && k > S.from && b.ape && !b.ape.dead && (b.pinned || b.drive)) {
+        const dir = v3.copy(A.lean).divideScalar(k).clone();
+        if (k > S.over) { A.lean = null; D.shoved(b, A.leanAt.L, dir, 1); fell(b, A.leanAt.L, dir, 1.5); continue; }
+        const at = k > S.step ? 0.5 : 0.1 + 0.25 * k / S.step;
+        if (time - (A.swayT ?? -9) > 0.45 || (at === 0.5 && A.sway < 0.5)) { A.swayT = time; A.sway = at; D.shoved(b, A.leanAt.L, dir, at); }
+      }
+      A.lean.multiplyScalar(Math.exp(-S.fade * dt));
+    }
+  }
+  // off its feet, thrown along dir with v m/s
+  function fell(b, L0, dir, v) {
+    D.topple(b);
+    for (const L of b.rag.links) { L.v.copy(dir).multiplyScalar(v * (L === L0 ? 1.3 : 0.85)); L.w.set(dir.z, 0, -dir.x).multiplyScalar(2.2); }
+  }
+
+  // ---------- sliding and rolling: quiet little knocks, so many a metre ----------
+  function drag(T, dt, up) {
+    if (up < 0.45 || T.item) { return; }                          // (nothing under it)
+    const sp = Math.hypot(T.v.x, T.v.z);
+    if (sp < 0.3) return;
+    const av = T.rb.angvel(), round = T.shape[0].t !== 'box' && T.shape[0].t !== 'hull', rolls = round && Math.hypot(av.x, av.z) > sp * 1.5;
+    T.way = (T.way ?? 0) + sp * dt;
+    if (T.way < (rolls ? 0.16 : 0.055) || time - (T.rasp ?? -1) < 0.045) return;
+    T.way = 0; T.rasp = time;
+    D.sound(T.kind, T.mesh.position, clamp(sp / 5, 0.03, 0.2) * clamp(0.3 + T.mass / 25, 0.3, 1), rolls ? 0.8 : 1.25);
+    for (const H of T.held) D.pulse(H.h, clamp(sp / 9, 0.05, 0.3), 14);
+  }
+
+  // it trembles on an edge without getting anywhere: 1.5 s of that and it lies still
+  function creeps(T) {
+    if (T.held.length || T.aim || T.joint) return false;
+    const t = T.rb.translation(), q = T.rb.rotation(), M = (T.mark ??= { p: new THREE.Vector3(1e6, 0, 0), q: new THREE.Quaternion(), t: 0 });
+    if (M.p.distanceToSquared(t) > 0.0002 || Math.abs(M.q.x * q.x + M.q.y * q.y + M.q.z * q.z + M.q.w * q.w) < 0.9995) { M.p.copy(t); M.q.copy(q); M.t = time; return false; }
+    return time - M.t > 1.5;
+  }
 
   // ---------- hits ----------
   const saidAt = new Map(), cool = new Map();
@@ -476,11 +635,12 @@ export function createPhysics(D) {
     for (const T of things.values()) {
       if (!T.rb || T.rb.isSleeping()) { T.v?.set(0, 0, 0); continue; }
       const lv = T.rb.linvel(), dv = v1.set(lv.x, lv.y, lv.z).sub(T.was); dv.y += PHYS.gravity * dt;
+      drag(T, dt, dv.y / (PHYS.gravity * dt));
       const k = T.held.length ? 0 : dv.length(), was = v2.copy(T.was), speed = was.length();
       T.v.set(lv.x, lv.y, lv.z);
       const av = T.rb.angvel();                               // (at rest a little sooner than the engine would have it)
       T.quiet = !T.held.length && !T.aim && T.v.lengthSq() < 0.0012 && av.x * av.x + av.y * av.y + av.z * av.z < 0.02 ? (T.quiet ?? 0) + dt : 0;
-      if (T.quiet > 0.4) { T.quiet = 0; T.rb.sleep(); T.v.set(0, 0, 0); continue; }
+      if (T.quiet > 0.4 || creeps(T)) { T.quiet = 0; T.rb.sleep(); T.v.set(0, 0, 0); continue; }
       if (T.item && k > (T.item.knock ?? 0)) { T.item.knock = k; (T.item.knockN ??= new THREE.Vector3()).copy(dv).normalize(); }
       const met = T.held.length ? T.v.length() > PHYS.hurt.v : k > 0.7;
       if (!met) continue;
@@ -499,9 +659,7 @@ export function createPhysics(D) {
     const at = v4.copy(T.prop ? T.mesh.position : T.item.p), dir = v5.copy(way).normalize(), k = clamp((p - PHYS.hurt.p[0]) / (PHYS.hurt.p[1] - PHYS.hurt.p[0]), 0, 1);
     D.hitApe(P.b, P.L, at.clone(), dir.clone(), k, T);
     if ((P.b.pinned || P.b.drive) && p > PHYS.topple && !P.b.primary) {
-      D.topple(P.b);
-      const all = P.b.rag.links.reduce((n, L) => n + L.mass, 0), push = dir.clone().multiplyScalar(Math.min(4.5, p / all));
-      for (const L of P.b.rag.links) { L.v.copy(push).multiplyScalar(L === P.L ? 1.3 : 0.85); L.w.set(dir.z, 0, -dir.x).multiplyScalar(2.2); }
+      fell(P.b, P.L, dir.clone(), Math.min(4.5, p / P.b.rag.links.reduce((n, L) => n + L.mass, 0)));
     }
   }
   // a thing you threw against the other players: their shapes are this screen's (the map's own game takes it from there)
@@ -535,9 +693,20 @@ export function createPhysics(D) {
     if (T.owner !== me() && T.aim?.held && time - T.aim.t < 0.4) return;   // (it is in somebody's hand)
     T.owner = me(); T.aim = null; T.moved = true; T.said = false;
   }
-  function owners() {
+  // Something nobody has their hands on was knocked about here and not where it counts (at the room's first ape, or whoever last moved it):
+  // once it lies still it goes back to where they said it is
+  function settle(T, dt) {
+    const at = T.sure ?? (T.piece ? null : T.home);
+    if (!at || T.owner != null || !T.rb.isSleeping()) { T.lost = 0; return; }
+    if (at.p.distanceToSquared(T.rb.translation()) < 0.0004) return;
+    if ((T.lost = (T.lost ?? 0) + dt) < 0.6) return;
+    T.lost = 0; T.rb.setTranslation(at.p, false); T.rb.setRotation(at.q, false); T.rb.sleep(); show(T);
+  }
+  function owners(dt) {
     for (const d of drivers.values()) if (d.group !== GROUP.off) for (const c of d.cols) W.contactPairsWith(c, (o) => { const T = byCol.get(o.handle); if (T?.prop && T.owner !== me() && !T.rb.isSleeping()) W.contactPair(c, o, (m) => { if (m.numContacts() > 0) claim(T); }); });
+    const sees = !master();
     for (const T of things.values()) {
+      if (T.rb && T.prop && sees) settle(T, dt);
       if (!T.rb || T.rb.isSleeping()) continue;
       T.moved = true; T.said = false;
       if (T.owner !== me()) { if (T.owner != null && time - (T.aim?.t ?? -9) > 2) T.owner = null; continue; }
@@ -553,25 +722,34 @@ export function createPhysics(D) {
   // what to send now: yours that move (and once more when they have come to rest). At most 14 a time, one after the other
   function out() {
     if (!on) return null;
-    const list = [];
+    const list = [], msg = [];
+    for (const T of things.values()) if (T.tell > 0) { T.tell--; msg.push(gone(T)); }   // (it broke: said a few times, one may get lost)
     for (const T of things.values()) if (T.rb && !T.said && (T.owner === me() || (T.owner == null && master()))) list.push(T);
-    if (!list.length) return null;
-    const n = Math.min(14, list.length), msg = [];
+    if (!list.length) return msg.length ? msg : null;
+    const n = Math.min(14, list.length);
     for (let i = 0; i < n; i++) {
       const T = list[(turn + i) % list.length], done = T.rb.isSleeping();
       msg.push(pack(T, done ? 1 : T.held.length ? 2 : 0));
-      if (done) { T.said = true; T.owner = null; }
+      if (done) { T.said = true; T.owner = null; T.sure = { p: new THREE.Vector3().copy(T.rb.translation()), q: new THREE.Quaternion().copy(T.rb.rotation()) }; }
     }
     turn += n;
     return msg;
   }
-  const all = () => [...things.values()].filter((T) => T.rb && T.prop && T.moved).map((T) => pack(T, 1));   // for someone who joins
+  const gone = (T) => { const t = T.mesh.position, q = T.mesh.quaternion; return [T.key, 3, mm(t.x), mm(t.y), mm(t.z), q4(q.x), q4(q.y), q4(q.z), q4(q.w)]; };
+  const all = () => [...things.values()].filter((T) => T.prop && T.moved && (T.rb || T.broken)).map((T) => (T.broken ? gone(T) : pack(T, 1)));   // for someone who joins
   function fromNet(list, from) {
     if (!Array.isArray(list)) return;
     if (!on || here !== D.map()) { waiting = [list, from]; return; }
     for (const e of list) {
+      if (!Array.isArray(e) || !e.every(Number.isFinite)) continue;
+      const whole = things.get(e[1] === 3 ? e[0] : Math.trunc(e[0] / 1000));   // (a piece of something that is still whole here: that broke too)
+      if (whole?.bits && !whole.broken && (e[1] === 3 || (e[0] <= -1000 && !things.has(e[0]))) && performance.now() - cleared > 300) {
+        whole.owner = from;
+        if (e[1] === 3) { whole.rb.setTranslation(v1.set(e[2], e[3], e[4]).divideScalar(1000), true); whole.rb.setRotation(q2.set(e[5], e[6], e[7], e[8]).normalize(), true); }
+        shatter(whole, false);
+      }
       const T = things.get(e[0]);
-      if (!T?.rb || !e.every(Number.isFinite)) continue;
+      if (!T?.rb || e[1] === 3) continue;
       const state = e[1], held = state === 2;
       if (T.owner === me() && from !== me()) {                  // both of you at it: whoever holds it, else the lower number
         if (T.held.length ? !(held && from < me()) : !held && me() < from && !T.rb.isSleeping()) continue;
@@ -579,6 +757,7 @@ export function createPhysics(D) {
       }
       T.owner = from; T.moved = true; T.said = true;
       const p = new THREE.Vector3(e[2], e[3], e[4]).divideScalar(1000), q = new THREE.Quaternion(e[5], e[6], e[7], e[8]).normalize();
+      T.sure = { p, q };
       if (state === 1) { T.rb.setTranslation(p, true); T.rb.setRotation(q, true); T.rb.setLinvel(ZERO, true); T.rb.setAngvel(ZERO, true); T.rb.sleep(); T.owner = null; T.aim = null; T.v.set(0, 0, 0); show(T); continue; }
       T.aim = { p, q, v: new THREE.Vector3(e[9], e[10], e[11]).divideScalar(100), w: new THREE.Vector3(e[12], e[13], e[14]).divideScalar(100), t: time, held };
       if (p.distanceTo(T.rb.translation()) > 0.8) { T.rb.setTranslation(p, true); T.rb.setRotation(q, true); }
@@ -631,20 +810,22 @@ export function createPhysics(D) {
       }
       apesIn(h);
       W.step(events);
+      knocks(h);
       impacts(h);
       apesOut(h);
     }
+    balance(dt);
     near.length = 0;
     for (const T of things.values()) {
       if (!T.rb) continue;
       if (!T.rb.isSleeping() || T.item) show(T);
       const t = T.rb.translation();
-      if (t.y < -4 || !Number.isFinite(t.x + t.y + t.z)) { if (T.prop) home(T); else T.rb.setTranslation({ x: eye.x, y: 0.3, z: eye.z }, true); continue; }
+      if (t.y < -4 || !Number.isFinite(t.x + t.y + t.z)) { if (T.piece) sweep(T); else if (T.prop) home(T); else T.rb.setTranslation({ x: eye.x, y: 0.3, z: eye.z }, true); continue; }
       if (firm(T) && T.mesh.position.distanceTo(eye) < T.reach + 2.2) near.push(T);
     }
     handsOn();
     foes();
-    owners();
+    owners(dt);
   }
   // the engine comes in while you are in the lobby; until then things lie where they are and dropped weapons fall the old way
   const ready = import('./rapier.js').then(async (m) => {
@@ -656,7 +837,7 @@ export function createPhysics(D) {
   }).catch((e) => console.warn('no physics engine', e));
 
   return {
-    PHYS, ready, step, addProps, reset, addItem, dropItem, grab, release, holds, surface, still, load, cast, shot, blast, out, all, fromNet, things, apes, sets, take,
+    PHYS, ready, step, addProps, reset, addItem, dropItem, grab, release, holds, surface, still, load, cast, shot, blast, out, all, fromNet, things, apes, sets, take, nearBy, inside, shatter, hurt, bits,
     get on() { return on; }, get world() { return W; }, get near() { return near; },
     get time() { return time; },
   };

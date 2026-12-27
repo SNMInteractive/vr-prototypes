@@ -4,7 +4,7 @@
 // Only 03-ape-gore-playground and the start page go in: not 01, 02, tools/ or .claude/.
 import * as esbuild from 'esbuild';
 import * as acorn from 'acorn';
-import JsObf from '/tmp/w/node_modules/javascript-obfuscator/dist/index.js';
+import JsObf from 'javascript-obfuscator';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -193,7 +193,7 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
       Object.assign(s.uniforms, U, own);
       const defs = (hasSun ? `#define A_SUN ${sun}\n` : '') + (glow ? `#define A_GLOW\n#define GLOW_MAX ${GLOW_MAX.toFixed(1)}\n` : '') + (wet ? '#define A_WET\n' : '') + (wet && lamps ? '#define A_LAMPS\n' : '') + (shine ? '#define A_SHINE\n' : '');
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAW;')
-        .replace('#include <fog_vertex>', '#include <fog_vertex>\nvAW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
+        .replace('#include <fog_vertex>', '#include <fog_vertex>\n#ifdef USE_BATCHING\nvAW = ( modelMatrix * batchingMatrix * vec4( transformed, 1.0 ) ).xyz;\n#else\nvAW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\n#endif');
       s.fragmentShader = defs + s.fragmentShader.replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\n' + HEAD)
         .replace('#include <normal_fragment_maps>', SURFACE)
         .replace('#include <lights_fragment_begin>', LIGHTS)

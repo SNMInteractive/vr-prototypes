@@ -912,7 +912,7 @@ async function physChecks(browser) {
   await sleep(1500);
   const calm = await A.evaluate(() => X.props().filter((T) => T.mesh.position.distanceTo(T.home.p) > 0.02).map((T) => [T.key, T.kind, X.pos(T.key)]));
   ok(!calm.length, `left alone, the stacks stand (${JSON.stringify(calm)})`);
-  const rest = (k, ms = 12000) => Promise.all([A, B].map((p) => until(p, (k) => X.t(k).rb.isSleeping(), k, ms)));
+  const rest = (k, ms = 12000) => Promise.all([A, B].map((p) => until(p, (k) => !X.t(k).rb || X.t(k).rb.isSleeping(), k, ms)));
   const same = async (k) => { await rest(k); await sleep(400); const [a, b] = await Promise.all([A, B].map((p) => p.evaluate((k) => X.pos(k), k))); return { a, b, off: +Math.hypot(...a.map((v, i) => v - b[i])).toFixed(3) }; };
   // an open hand shoves the ball, and you stay where you are
   const ball = await A.evaluate(() => X.key('rubber', 0.9));
@@ -957,16 +957,57 @@ async function physChecks(browser) {
   // a shot and a blast push things
   const shot = await A.evaluate(async () => { await X.take('pistol'); const k = X.key('wood', 11), p = X.pos(k); await X.head(p[0], 0, p[2] + 1.6, [0, -1]); await X.aim('right', [p[0], 0.45, p[2] + 1.2], p); await X.shoot(); await X.frames(20); return { k, p, q: X.pos(k), ammo: X.w.hands.R?.ammo }; });
   s = await same(shot.k); ok(Math.hypot(s.a[0] - shot.p[0], s.a[2] - shot.p[2]) > 0.01 && s.off < 0.05, `a bullet knocks a crate back (${JSON.stringify([shot, s])})`);
-  const boom = await A.evaluate(async () => { const at = X.pos(X.key('wood', 11, 1)), was = X.props().map((T) => T.mesh.position.clone()); X.ph.blast(X.V([at[0], 0.1, at[2] + 0.4]), 2, true); let top = 0; for (let i = 0; i < 40; i++) { await X.frames(1); top = Math.max(top, ...X.props().map((T) => T.v.length())); } return { n: X.props().filter((T, i) => T.mesh.position.distanceTo(was[i]) > 0.1).length, top }; });
+  const boom = await A.evaluate(async () => { const at = X.pos(X.key('wood', 11, 1)), was = X.props().map((T) => [T, T.mesh.position.clone()]); X.ph.blast(X.V([at[0], 0.1, at[2] + 0.4]), 2, true); let top = 0; for (let i = 0; i < 40; i++) { await X.frames(1); top = Math.max(top, ...X.props().map((T) => T.v.length())); } return { n: was.filter(([T, p]) => T.broken || T.mesh.position.distanceTo(p) > 0.1).length, top }; });
   ok(boom.n >= 4 && boom.top < 15, `a blast throws the stack about (${JSON.stringify(boom)})`);
-  await Promise.all([A, B].map((p) => until(p, () => X.props().every((T) => T.rb.isSleeping()), null, 20000))); await sleep(1200);
-  const offs = async () => { const [a, b] = await Promise.all([A, B].map((p) => p.evaluate(() => X.props().map((T) => X.pos(T.key))))); return a.map((v, i) => +Math.hypot(...v.map((x, k) => x - b[i][k])).toFixed(3)); };
+  await Promise.all([A, B].map((p) => until(p, () => X.props().every((T) => !T.rb || T.rb.isSleeping()), null, 20000))); await sleep(1200);
+  let ruin = [];
+  const offs = async () => { const [a, b] = await Promise.all([A, B].map((p) => p.evaluate(() => X.props().map((T) => [T.key, !!T.broken, ...X.pos(T.key)])))), other = new Map(b.map((v) => [v[0], v])); ruin = [a, b].map((l) => l.filter((v) => v[1]).map((v) => v[0]).join()); return a.filter((v) => !v[1] && other.has(v[0])).map((v) => +Math.hypot(...v.slice(2).map((x, k) => x - other.get(v[0])[k + 2])).toFixed(3)); };
   let d = await offs(); ok(Math.max(...d) < 0.06, `after all that everything lies the same for both (${Math.max(...d)} m at most, ${d.filter((x) => x > 0.06).length} off)`);
+  ok(ruin[0] === ruin[1], `and the same things are in pieces (${ruin.join(' / ')})`);
 
   await A.evaluate(() => window.__proto.resetDummies());
   await sleep(300);
   ok(await A.evaluate(() => X.props().every((T) => T.mesh.position.distanceTo(T.home.p) < 0.02)), 'a reset puts everything back');
   const errs = await A.evaluate(() => X.ph.on); ok(errs, 'the engine ran through it all without an error');
+  // ---- round two (Dec 27): what breaks, what lands on things, who sways ----
+  const again = () => A.evaluate(() => { const N = window.__proto.G.NET; N.lookSeed = 3; window.__proto.resetDummies(); N.onReset(3); });
+  await again();
+  await sleep(1300);   // (a break right after a reset is taken for a late message)
+  const smash = await A.evaluate(async () => {   // a war hammer comes down on a crate
+    await X.press('right', 'squeeze', 0); await X.frames(10); await X.take('hammer'); const all = X.props().filter((T) => T.kind === 'wood' && T.mass === 11), T = all[0], p = X.pos(T.key);
+    await X.head(p[0], 0, p[2] + 1.0, [0, -1]);
+    const how = X.turn('right', [0, 0, -1], [1, 0, 0]);
+    let n = 0; for (; n < 5 && !T.broken; n++) { const q = X.pos(T.key); await X.sweep('right', [q[0] - 0.75, 0.2, q[2] + 0.66], [q[0] + 0.5, 0.2, q[2] + 0.66], 170, [how, how]); await X.frames(12); }
+    return { k: T.key, n, broken: !!T.broken, harm: T.harm, bits: X.ph.bits.length };
+  });
+  ok(smash.broken && smash.bits >= 6, `a hammer breaks a crate into boards (${JSON.stringify(smash)})`);
+  ok(await until(B, (k) => X.t(k).broken && X.ph.bits.length >= 6, smash.k, 4000), 'and B sees it in pieces');
+  await Promise.all([A, B].map((p) => until(p, () => X.props().every((T) => !T.rb || T.rb.isSleeping()), null, 20000))); await sleep(3000);
+  d = await offs(); ok(Math.max(...d) < 0.08, `its boards lie the same for both (${Math.max(...d)} m at most of ${d.length})`);
+  await A.evaluate(() => X.press('right', 'squeeze', 0));
+  const piece = await A.evaluate(async () => { const h = window.__proto.hands.find((q) => q.handedness === 'left'), T = X.ph.bits.filter((q) => !X.ph.bits.some((o) => o !== q && o.mesh.position.distanceTo(q.mesh.position) < 0.2) && X.w.rayWorld(q.mesh.position.clone().add(X.V([0, 0.03, 0])), X.V([0, 1, 0]), 2) > 1).sort((a, b) => a.mesh.position.distanceTo(X.V([3.9, 0, 5])) - b.mesh.position.distanceTo(X.V([3.9, 0, 5])))[0] ?? X.ph.bits[0], p = X.pos(T.key);   /* (one with nothing over it) */ await X.head(p[0] + 0.1, 0, p[2] + 0.5, [0, -1]); await X.hand('left', [p[0], p[1] + 0.2, p[2]]); await X.hand('left', [p[0], p[1] + 0.03, p[2]]); await X.press('left', 'squeeze', 1); const got = h.thing?.piece ?? null, near = X.ph.bits.map((q) => +q.mesh.position.distanceTo(h.pos).toFixed(2)).sort()[0], at = [h.pos.toArray(), p]; for (const y of [0.3, 0.5, 0.7]) { await X.hand('left', [p[0], y, p[2] + 0.1]); await X.frames(8); } const y = h.thing ? X.pos(h.thing.key)[1] : 0; await X.press('left', 'squeeze', 0); return { got, y, near, at }; });
+  ok(piece.got && piece.y > 0.4, `a board can be picked up (${JSON.stringify(piece)})`);
+  // a bit of meat stays on top of a crate, and falls when the crate goes
+  const meat = await A.evaluate(async () => {
+    const P = window.__proto, T = X.props().find((q) => q.mass === 26 && !q.broken), p = T.mesh.position; const n0 = new Set(P.bodies); P.gibbing.spawn(X.V([p.x + 0.05, p.y + 0.6, p.z + 0.05]), X.V([0, 0, 0])); const g = P.bodies.find((b) => !n0.has(b)) ?? P.gibbing.list.at(-1);
+    await X.frames(110); const on = g.obj.position.y - T.mesh.position.y, slept = g.sleeping; T.owner = null; X.ph.hurt(T, 3); await X.frames(110); return { on, slept, later: g.obj.position.y, broken: !!T.broken };
+  });
+  ok(meat.on > 0.19 && meat.on < 0.3 && meat.broken && meat.later < 0.2, `a bit of meat lies on a crate, and falls when it breaks (${JSON.stringify(meat)})`);
+  // a palm against a standing dummy: it sways and steps back; two hard ones and it is down, and gets up again
+  await again(); await sleep(1500);
+  const palm = await A.evaluate(async () => {
+    const T = window.__proto.bodies.find((b) => b.ape?.id === 0), d = X.at(0, 'torso_L'), was = d.clone(); await X.head(d.x, 0, d.z + 0.8, [0, -1]);
+    await X.fist([d.x, 0.36, d.z + 0.38], [d.x, 0.36, d.z + 0.1], 170, false); await X.frames(4); const lean = X.ph.apes.get(T)?.lean?.length() ?? 0; let sway = 0; for (let i = 0; i < 70; i++) { await X.frames(1); sway = Math.max(sway, Math.abs(T.drive?.a ?? 0)); } const e = X.at(0, 'torso_L'); return { lean, sway, moved: Math.hypot(e.x - was.x, e.z - was.z), z: e.z - was.z, up: e.y, hurt: T.ape.hurt ?? 0, held: T.primary != null };
+  });
+  ok(palm.sway > 0.01 && palm.z < 0.01 && !(palm.hurt > 0), `a palm makes a dummy sway (${JSON.stringify(palm)})`);
+  const down = await A.evaluate(async () => { const P = window.__proto, T = P.bodies.find((b) => b.ape?.id === 0), A = X.ph.apes.get(T); A.lean = X.V([0, 0, -90]); A.leanAt = A.parts[0]; A.byMe = true; await X.frames(60); const low = X.at(0, 'head_R').y; return { low }; });
+  ok(down.low < 0.45, `pushed too hard it goes over (${JSON.stringify(down)})`);
+  ok(await until(A, () => X.at(0, 'head_R').y > 0.52, null, 15000), 'and gets back up');
+  ok(await until(B, () => X.at(0, 'head_R').y > 0.5, null, 8000), 'for B too');
+  // the lobby has things of its own; B stays and its things are not touched
+  const room = await A.evaluate(async () => { await window.__proto.G.setMap('lobby'); await X.frames(80); return { n: X.props().length, keys: X.props().map((T) => T.key), off: Math.max(...X.props().map((T) => T.mesh.position.distanceTo(T.home.p))) }; });
+  ok(room.n === 12 && room.keys.every((k) => k < -100) && room.off < 0.03, `the lobby has its own loose things (${JSON.stringify({ n: room.n, off: room.off })})`);
+  ok(await A.evaluate(() => X.ph.on) && await B.evaluate(() => X.ph.on), 'and still no error');
 }
 async function punchChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: the punching checks are skipped)'); return; }
@@ -1374,9 +1415,10 @@ async function arenaChecks(browser) {
   ok(back && await B.evaluate(() => { const c = window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])); return X.d.area.spawns.some((s) => Math.hypot(s.x - c.x, s.z - c.z) < 1.2); }), 'B is back at a spawn a few seconds later, whole');
   // A lets go: the pistol lies there for both; an empty gun clicks
   await A.evaluate(() => X.press('right', 'squeeze', 0));
-  await sleep(1500);
+  await sleep(500);
+  await Promise.all([A, B].map((p) => until(p, () => [...X.d.items.values()].find((x) => x.kind === 'pistol')?.rest, null, 6000)));   // (it tumbles until it lies)
   const lie = await Promise.all([A, B].map((p) => p.evaluate(() => { const it = [...X.d.items.values()].find((x) => x.kind === 'pistol'); return it ? { p: it.p.toArray(), ammo: it.ammo, rest: it.rest } : null; })));
-  ok(lie[0] && lie[1] && lie[0].rest && lie[1].rest && lie[0].ammo === lie[1].ammo && Math.hypot(...lie[0].p.map((v, i) => v - lie[1].p[i])) < 0.03, `a dropped pistol lies in the same place for both, with its ${lie[0]?.ammo} shots`);
+  ok(lie[0] && lie[1] && lie[0].rest && lie[1].rest && lie[0].ammo === lie[1].ammo && Math.hypot(...lie[0].p.map((v, i) => v - lie[1].p[i])) < 0.03, `a dropped pistol lies in the same place for both, with its ${lie[0]?.ammo} shots (${JSON.stringify(lie)})`);
   // the sword: a swing cuts, holding it still against someone doesn't
   await B.evaluate((s) => X.head(s[0] + s[2] / 2.6, 0, s[1] + s[3] / 2.6, [-s[2], -s[3]]), spot);
   await A.evaluate((s) => X.head(s[0], 0, s[1], [s[2], s[3]]), spot);

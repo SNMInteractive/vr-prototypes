@@ -69,7 +69,7 @@ addEventListener('error', () => { document.getElementById('stuck')?.removeAttrib
     <h2>Bones and fists</h2>
     <p>Bend an arm with both hands until it snaps. Close an empty hand and swing to punch.</p>
     <h2>Loose things</h2>
-    <p>Crates, drums, bricks, balls and tyres in the playground can be pushed, carried, stacked and thrown. Grip takes hold of one, use both hands for the heavy ones. You can stand on them. A drum in the chest knocks a dummy over.</p>
+    <p>Crates, drums, bricks, balls and tyres lie about in the playground, the lobby and the Arena. Push them, carry them, stack them, throw them. Grip takes hold of one, use both hands for the heavy ones. Wood and brick break if you hit or drop them hard enough, and you can pick up the pieces. Shove a dummy and it stumbles. Shove harder and it goes over.</p>
     <h2>Weapons</h2>
     <p>Hold the grip to keep one, let go mid swing to throw it. Fast swings cut, slow ones only scratch. Thrust to run a body through. Trigger shoots, and starts the chainsaw.</p>
     <h2>Bonegrin</h2>
@@ -137,7 +137,7 @@ import { createFlesh } from './weapons/flesh.js';
 import { buildFruitStand } from './weapons/playground.js';
 import { dressPlayground } from './look/playground-decor.js';
 import { createPhysics } from './phys/world.js';
-import { playgroundProps } from './phys/props.js';
+import { playgroundProps, lobbyProps, arenaProps } from './phys/props.js';
 import { RACKS, buildRack } from './weapons/racks.js';
 import { buildWallTrail } from './move/trail.js';
 import { createWallRun } from './move/wallrun.js';
@@ -2304,6 +2304,7 @@ function stepBody(b, dt) {
     b.sleeping = false; b.stuck = null;
     return;
   }
+  if (b.sleeping && b.liesOn && (!b.liesOn.rb || b.liesOn.v.lengthSq() > 0.003)) { b.sleeping = false; b.liesOn = null; }   // (what it lay on moves off, or broke)
   if (b.sleeping) return;
   if (b.stuck && gibbing.slide(b, dt)) return;
   b.vel.y -= P.gravity * (b.heavy ?? 1) * dt;
@@ -2317,16 +2318,19 @@ function stepBody(b, dt) {
   b.obj.updateMatrixWorld();
 
   // colliders: push the deepest sample out, bounce a little, turn the impact into spin
-  let touched = false;
+  let touched = false, on = null;   // on: the loose thing it came down on (phys/)
+  const loose = !!phys?.nearBy(b.obj.position, 0.3).length;
   for (let iter = 0; iter < 3; iter++) {
     let deepest = 0;
     for (const sp of b.samples) {
       _v.copy(sp).applyMatrix4(b.obj.matrixWorld);
       const d = bodyInCollider(_v, _c);
       if (d > deepest) { deepest = d; _cn.copy(_c); _cp.copy(_v); }
+      if (loose) { const T = phys.inside(_v, _c, deepest); if (T) { deepest = phys.inside.depth; on = T; _cn.copy(_c); _cp.copy(_v); } }
     }
     if (!deepest) break;
     touched = true;
+    if (on) b.vel.sub(on.v);   // (as it sees it: a crate on the move takes it along)
     b.obj.position.addScaledVector(_cn, deepest + 0.0005);
     b.obj.updateMatrixWorld();
     const vn = b.vel.dot(_cn);
@@ -2339,18 +2343,20 @@ function stepBody(b, dt) {
       if (b.primary) feel.play(b.primary, 'bump', loud);
       if (b.kind === 'organ') { b.hit = -vn; emitBlood(_cp, _cn, 6 - 4 * Math.max(vn, -4), 0.8, 1.2); }   // it slaps down wet (gore/organs.js flattens it)
     }
-    if (b.kind === 'gib' && vn < -0.4) gibbing.hit(b, _cp.addScaledVector(_cn, deepest), _cn, -vn);
+    if (b.kind === 'gib' && vn < -0.4 && !on) gibbing.hit(b, _cp.addScaledVector(_cn, deepest), _cn, -vn);
     if (vn < 0) {
       b.vel.addScaledVector(_cn, (b.kind === 'gib' ? -1.02 : -1.2) * vn);
       if (b.angK) b.ang.add(_t.crossVectors(_r.subVectors(_cp, b.obj.position), _cn).multiplyScalar(-vn * 1.2 * b.angK));
     }
+    if (on) b.vel.add(on.v);
   }
   if (touched) {
+    if (on) b.vel.sub(on.v);
     const f = Math.max(0, 1 - 6 * dt);
     const vn = b.vel.dot(_cn);
     b.vel.addScaledVector(_cn, -vn).multiplyScalar(f).addScaledVector(_cn, vn);   // friction on the tangent only
     b.ang.multiplyScalar(Math.max(0, 1 - 4 * dt));
-    if (b.vel.lengthSq() < 0.004 && b.ang.lengthSq() < 0.02) { b.vel.set(0, 0, 0); b.ang.set(0, 0, 0); b.sleeping = true; }
+    if (b.vel.lengthSq() < 0.004 && b.ang.lengthSq() < 0.02) { b.vel.set(0, 0, 0); b.ang.set(0, 0, 0); b.sleeping = true; b.liesOn = on; } else if (on) b.vel.add(on.v);
   }
   if (b.obj.position.y < -10) { removeBody(b); return; }
   b.obj.updateMatrixWorld();
@@ -4628,7 +4634,7 @@ renderer.domElement.addEventListener('click', (e) => {
   if (pB?.kind === 'torso' && pA.kind === 'torso' && tearing.auto(b, 0.34)) return;   // (it tears by itself)
   if (pB) ripApe(b, null, null, pA, pB);
 });
-window.__proto = { breaks, reacting, feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt, real) => stepLocomotion(dt, real), stepSnapTurn: () => stepSnapTurn(), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return blood.live; } };
+window.__proto = { breaks, reacting, stepBody, feel, sounds: { get SOUNDS() { return SOUNDS; }, get lastPlayed() { return lastPlayed; }, get voices() { return voicePool; }, get gore() { return goreSounds; }, play: (...a) => playSound(...a) }, holes, get punching() { return punching; }, blood, gibbing, spatter, dying, flesh, cutting, batches, skins, get armory() { return armory; }, tearing, organs, guts, wounds, get duel() { return duel; }, netGore, stabs, stepStabs, STAB, netStab, get ELBOW_W() { return ELBOW_W; }, updateApe: (p, q, dt) => updateApe(p, q, dt), keepHandsOut, sampleHandPoints, handPts, torch, setMap: (n) => setMap(n), get baboon() { return baboonGame; }, get arena() { return arenaGame; }, get roulette() { return rouletteGame; }, get currentMap() { return currentMap; }, setFlashlight: (on) => setFlashlight(on), get flashlight() { return flashlight; }, launchIfBuried: (b) => launchIfBuried(b), HOOKS, get colliders() { return colliders; }, get mapButtons() { return mapButtons; }, pressMapButton: (i) => pressMapButton(mapButtons[i]), get rig() { return rig; }, get playerBody() { return playerBody; }, teleport: (p, y) => teleport(p, y), get velocity() { return velocity; }, wallRun, get grounded() { return grounded; }, stepLocomotion: (dt, real) => stepLocomotion(dt, real), stepSnapTurn: () => stepSnapTurn(), get G() { return G; }, get settings() { return settings; }, get watch() { return watch; }, get playerApe() { return PLAYER_APE; }, stepHandPose: (h, dt) => stepHandPose(h, dt), get apeHead() { return apeHead; }, get apeJaw() { return apeJaw; }, get watchButtons() { return WATCH_BUTTONS; }, pressWatch: (i) => pressWatch(WATCH_BUTTONS[i]), drawWatch, get watchCanvas() { return watchCanvas; }, bodies, hands, rip, grab, release, checkRips, stepStrands, strands, applyStretch, resetDummies, ripApe, ragState, setRagState, stepRagdoll, ragFromNodes, attachHand, RAG, get apeKit() { return APE_KIT; }, get particles() { return blood.live; } };
 window.__proto.marks = marks;
 Object.assign(window.__proto, { boxes, LIMITS, prints, hold });
 
@@ -5633,6 +5639,15 @@ function buildSounds() {
   SOUNDS.knockWood = knock([[310, 0.5, 38], [523, 0.34, 55], [905, 0.2, 85]], 120, 0.22);
   SOUNDS.knockDrum = knock([[172, 0.5, 13], [287, 0.26, 17], [466, 0.14, 24], [731, 0.08, 34]], 88, 0.45);
   SOUNDS.knockStone = knock([[690, 0.3, 90], [1180, 0.2, 130]], 105, 0.14);
+  // a crate giving way: the thump, a dozen short cracks of its boards bunched at the start and a few pieces clattering after
+  SOUNDS.woodBreak = [71, 72, 73].map((seed, i) => {
+    const cracks = sndPops(16, 0.09, 1.7, 300, 1150, 70, 190, 0.55, seed), rattle = sndPops(9, 0.34, 0.8, 260, 640, 60, 110, 0.22, seed * 7);
+    return makeBuffer(0.55, (t) => ({ v: (Math.sin(sndGlide(t, 210 + i * 18, 88, 0.05)) * Math.exp(-t * 26) * 0.7 + cracks(t) + rattle(Math.max(0, t - 0.09)) * (t > 0.09)) * 0.55 }));
+  });
+  SOUNDS.stoneBreak = [81, 82, 83].map((seed, i) => {
+    const cracks = sndPops(12, 0.06, 1.6, 420, 1300, 130, 260, 0.45, seed), rattle = sndPops(10, 0.3, 0.8, 240, 700, 110, 200, 0.22, seed * 7);
+    return makeBuffer(0.45, (t) => ({ v: (Math.sin(sndGlide(t, 160 + i * 12, 70, 0.05)) * Math.exp(-t * 30) * 0.9 + cracks(t) + rattle(Math.max(0, t - 0.06)) * (t > 0.06)) * 0.55 }));
+  });
   SOUNDS.knockRubber = knock([[128, 0.5, 26]], 78, 0.2);
   SOUNDS.knockMetal = knock([[840, 0.22, 26], [1390, 0.16, 34], [2230, 0.07, 48]], 190, 0.26);
   SOUNDS.click = makeBuffer(0.04, (t) => ({ v: Math.sin(t * 2 * Math.PI * 2200) * Math.exp(-t * 120) * 0.5 }));
@@ -6246,7 +6261,7 @@ const ROULETTE_ON = !!window.__rouletteOn;
 const G = {
   rouletteOn: ROULETTE_ON,
   lods, fewer, mergeStill, doze,
-  NET, CLEAN, batches, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, feel, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
+  NET, CLEAN, batches, arenaProps, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, feel, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
   marks,
   toneMat, splitTone, furLambert, stainHand, handStain, dryHand, handHit, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
@@ -6264,19 +6279,27 @@ const duel = createDuel(G, { STAB, bladeWorld, bloody: wounds.bloody, skinAt, st
 const punching = createPunch({ react: reacting, hands, camera, flesh, wounds, dying, spatter, breaks, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, wetFist, send: sendGore, place: () => mapGame()?.punch ?? null, jumps: () => HOOKS.jumps,
   busy: (h) => !!(h.held || h.eye || h.thing || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)
 // ---------- Loose things, and how everything solid pushes everything else (phys/) ----------
-const KNOCK = { wood: ['knockWood', 0.7], drum: ['knockDrum', 0.6], stone: ['knockStone', 0.7], rubber: ['knockRubber', 0.7], bag: ['knockRubber', 0.8], metal: ['knockMetal', 0.4], flesh: ['punch', 0.8] };
-const _ppQ = new THREE.Quaternion();
+const KNOCK = { wood: ['knockWood', 0.7], drum: ['knockDrum', 0.6], stone: ['knockStone', 0.7], rubber: ['knockRubber', 0.7], bag: ['knockRubber', 0.8], metal: ['knockMetal', 0.4], flesh: ['punch', 0.8], crack: ['woodBreak', 1], crumble: ['stoneBreak', 0.9] };
+const _ppQ = new THREE.Quaternion(), _ppV = new THREE.Vector3(), _ppV2 = new THREE.Vector3();
+const HEFT = { hammer: 3.2, bat: 1.9, axe: 2, scythe: 1.3, jawsaw: 1.4, rocket: 1.2, sword: 1.2, katana: 0.9, dagger: 0.35, pistol: 0.3 };   // what a swing with it does to a crate, x its own shape's push
+const armoryOn = () => (currentMap === 'playground' ? armory?.debug : currentMap === 'arena' ? arenaGame?.debug : null) ?? null;
 phys = createPhysics({
-  scene, hands, bodies, camera, rig, HOOKS, feel, pulse, lost: armLost, colliders: () => colliders, map: () => currentMap, gravity: () => P.gravity,
+  scene, hands, bodies, camera, rig, HOOKS, feel, pulse, lost: armLost, colliders: () => colliders, map: () => (currentMap === 'arena' ? arenaArea?.name : currentMap), gravity: () => P.gravity,
   edges: () => (currentMap === 'playground' ? [[-13.7, -13.7, -11.7, 13.7], [11.7, -13.7, 13.7, 13.7], [-13.7, -13.7, 13.7, -11.7], [-13.7, 11.7, 13.7, 13.7]].map(([x0, z0, x1, z1]) => ({ min: new THREE.Vector3(x0, -1, z0), max: new THREE.Vector3(x1, 12, z1) })) : []),
   big: () => !!playerForm, playing: () => renderer.xr.isPresenting, ragFromNodes: (b) => ragFromNodes(b),
   sound: (kind, at, loud) => { const [name, v] = KNOCK[kind] ?? KNOCK.wood; playSound(name, at, v * loud, 0.95 + Math.random() * 0.1); },
-  weapon: (S) => (currentMap === 'playground' ? armory?.debug.hands[S] : null) ?? null, shapeOf: (kind) => armory?.debug.W.shape(kind),
+  weapon: (S) => armoryOn()?.hands[S] ?? null, shapeOf: (kind) => armoryOn()?.W.shape(kind),
   foes: () => mapGame()?.punch ?? null, net: () => NET.roster?.() ?? null, alone: (b) => !!(b.lodge || b.spit || b.stabPins?.length),
   // a thing flew (or was swung) into a body: like a punch, as hard as it is heavy and fast
   hitApe(b, L, at, dir, k, T) {
     const from = at.clone().addScaledVector(dir, -0.35), hit = flesh.ray(from, dir, 1.1, 0.06);
     if (hit && !b.netHeld) punching.blow(hit, null, dir, 0.15 + 0.85 * k, 1.05 + Math.min(1.6, T.mass / 14));
+  },
+  heft: (kind) => HEFT[kind] ?? 0.8,
+  dust(kind, at, dir, n) { armoryOn()?.W.spray(_ppV.copy(at), _ppV2.copy(dir), kind === 'stone' ? 0x9a958a : kind === 'wood' ? 0xc8a070 : 0x8a8580, n, 2.2); },
+  shoved: (b, L, dir, k) => {
+    if (reacting.shove(b, dir, k)) NET.ownBody?.(b);
+    playSound('pat', L.x, 0.25 + 0.5 * k, 0.8);
   },
   topple(b) {
     if (b.pinned && !b.stand) ragFromNodes(b);
@@ -6439,6 +6462,7 @@ function applyEnv() {   // the light, fog and sky colour of where you are (envNo
 }
 await loading.at(0.56);
 lobby = buildLobby(G);
+phys.addProps('lobby', lobbyProps({ surface: lobby.surface, group: lobby.group, batches }));
 await loading.at(0.66);
 G.lobby = lobby;
 let firstMap = null;
