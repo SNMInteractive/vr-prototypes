@@ -138,6 +138,7 @@ export function createArms(G, W, sound, X) {
   // bodies and is knocked about. -> true: that moves it, not stepItem
   const HEAVY = { dagger: 0.9, pistol: 1.2, molotov: 0.8, grenade: 0.6, disc: 0.9, cleaver: 1.2, katana: 1.6, hammer: 6, jawsaw: 7, rocket: 6, axe: 3.2, scythe: 3 };
   function tumbles(it, dt) {
+    if (it.on?.T.broken) { it.on = null; it.rest = false; it.v.set(0, 0, 0); }   // (what it was stuck in is in pieces)
     const ph = G.phys, sp = SPEC[it.kind];
     if (!ph?.on || it.kind === 'fruit') return false;
     if (!it.body) {

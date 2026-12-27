@@ -52,6 +52,7 @@ export async function createArenaGame(G) {
   for (const m of [lobby, ...maps]) G.doze(m.group);
   G.doze(root);
   for (const m of maps) if (m.bakeSun) { await build(() => m.bakeSun(G.renderer)); m.loadModels.then(() => m.bakeSun(G.renderer)); }   // its shadows; again when the statues are in
+  for (const m of maps) G.phys.addProps(m.name, G.arenaProps(m.name, { surface: m.surface, group: m.group, batches: G.batches }));   // crates, drums, bricks to throw (phys/)
   const areas = [lobby, ...maps];
   let area = lobby;
   G.makeMapButton(lobby.group, lobby.button.pos, lobby.button.yaw, 'LOBBY', 'LEAVE THE ARENA', 0xd8a040, () => G.setMap('lobby'), lobby.colliders);
@@ -267,7 +268,7 @@ export async function createArenaGame(G) {
     if (hunt.on) shapeShift(false);
     area = a;
     for (const x of areas) x.group.visible = x === a;
-    G.setArea({ colliders: a.colliders, spawn: a.spawns[0], spawnYaw: a.spawnYaw ?? 0, env: a.env, lights: a.lights });
+    G.setArea({ name: a.name, colliders: a.colliders, spawn: a.spawns[0], spawnYaw: a.spawnYaw ?? 0, env: a.env, lights: a.lights });
     Object.assign(me, { hp: HP.ape, dead: false, safeT: T.safe + 1, hurtT: 99, by: -1 });
     G.HOOKS.stun = 0;
     redOut.visible = false;

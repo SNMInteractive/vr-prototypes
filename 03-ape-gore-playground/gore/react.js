@@ -19,6 +19,7 @@ export const REACT = {
   flee: 2.4, drag: 4.5,        // m it gets away: limping, crawling
   step: 0.3, pull: 0.25,       // m a hop, a pull along the floor
   beat: 0.92, heave: 1.25,     // s each of those takes
+  stagger: 0.42,               // m it stumbles from a shove
   soft: 2.2,                   // s it holds where it was punched
   bleed: 34,                   // s on the floor with open wounds before it is dead
   near: 9,                     // m from you: further away it holds still once it has got where it was going
@@ -129,7 +130,8 @@ export function createReact(D) {
     const y = ground(S.g.x, S.g.z, Math.max(S.g.y, L.x.y - 0.1));
     if (y === -Infinity || S.g.y - y > 0.5) return null;
     S.g.y = y;
-    if (lies) state(b.ape).down = true;                                  // (it doesn't get up again)
+    if (lies && state(b.ape).pain >= REACT.limp) state(b.ape).down = true;   // (it doesn't get up again; one that was only knocked over does)
+    S.rise = lies && !state(b.ape).down;
     if (b.stand) { S.ax.copy(b.stand.ax); S.a = b.stand.a; S.v = b.stand.v; }   // (still rocking from the hit)
     b.pinned = false; b.stand = null; b.sleeping = false;
     for (const K of b.rag.links) { K.v.multiplyScalar(0.3); K.w.multiplyScalar(0.3); }
@@ -145,6 +147,17 @@ export function createReact(D) {
     S.awake = true;
   }
   function stop(b) { b.drive = null; }
+  // pushed along dir (k 0..1): it sways, and from 0.4 on it has to take a step to stay up (phys/world.js)
+  function shove(b, dir, k) {
+    if (!D.on() || !alive(b) || !free(b)) return false;
+    const R = state(b.ape);
+    R.mine = true; R.pain = Math.max(R.pain, 0.02); R.still = 0;
+    if (!b.drive && !(b.pinned && start(b))) return false;
+    if (k >= 0.4 && !R.down && !b.drive.rise) { R.from = { x: b.drive.g.x - dir.x, z: b.drive.g.z - dir.z }; R.left = Math.max(R.left, REACT.stagger * k * 1.4); b.drive.trips = 2; if (b.drive.u >= 1) b.drive.rest = 0; }
+    flinch(b, dir, k * 1.1);
+    if (b.ape.face) b.ape.face.fear = Math.max(b.ape.face.fear, 0.25 + 0.5 * k);
+    return true;
+  }
 
   // ---------- every frame, before the ragdolls ----------
   function step(dt) {
@@ -164,7 +177,7 @@ export function createReact(D) {
         if (!b.pinned) {                                                // dropped or knocked over: once it has come down
           const L = b.rag.linkByPiece.get(chest(b));
           R.calm = b.rag.air < 0.12 && L.v.lengthSq() < 0.5 && L.w.lengthSq() < 6 ? R.calm + dt : 0;
-          if (R.calm < 0.4 || !(R.pain > 0)) continue;
+          if (R.calm < (R.pain < REACT.limp ? 1.1 : 0.4) || !(R.pain > 0)) continue;
         }
         if (!start(b)) { R.calm = 0; continue; }
         if (R.down || R.pain >= REACT.limp) R.left = Math.max(R.left, (R.down ? REACT.drag : REACT.flee) * 0.6);
@@ -181,7 +194,7 @@ export function createReact(D) {
     if (R.panic) { R.left = Math.max(R.left, 1); S.awake = true; }
     const L = good(b, R, 'L'), G = { L, R: good(b, R, 'R') }, any = G.L || G.R;
     R.down ||= !any && R.pain >= REACT.limp;
-    const crawl = R.down, held = bladed(b), beat = (crawl ? REACT.heave * (1 + 0.7 * hurt * smooth(R.bled, 5, 30)) : REACT.beat) / (1 + 0.6 * (R.panic > 0));
+    const crawl = R.down, held = bladed(b), beat = (S.trips > 0 ? 0.5 : 1) * (crawl ? REACT.heave * (1 + 0.7 * hurt * smooth(R.bled, 5, 30)) : REACT.beat) / (1 + 0.6 * (R.panic > 0));
     // (far from you, and where it wanted to be: it lies as it lies)
     if (!S.awake) { S.still = true; return; }
     S.still = false;
@@ -189,14 +202,15 @@ export function createReact(D) {
     // ---------- a hop or a pull ----------
     if (S.u >= 1) {
       S.rest -= dt;
-      if (S.rest <= 0 && R.left > 0 && !held && S.t > (crawl ? 0.9 : 0.35)) {
+      if (S.rest <= 0 && R.left > 0 && !held && S.t > (S.rise ? 2.4 : crawl ? 0.9 : S.trips > 0 ? 0.04 : 0.35)) {
         const a = way(b, S, R, crawl ? 0.35 : 0);
         if (a == null) R.left = 0;
         else {
           S.to = a; S.u = 0; S.n++;
-          S.arm = G.L && G.R ? (crawl ? (S.arm === 'L' ? 'R' : 'L') : (clutcher(b, R, G, S) === 'L' ? 'R' : 'L')) : G.L ? 'L' : G.R ? 'R' : null;
+          S.back = S.trips > 0; S.arm = G.L && G.R ? (crawl ? (S.arm === 'L' ? 'R' : 'L') : (clutcher(b, R, G, S) === 'L' ? 'R' : 'L')) : G.L ? 'L' : G.R ? 'R' : null;
           S.len = (crawl ? REACT.pull * (S.arm ? 1 : 0.3) : REACT.step) * rnd(0.8, 1.15) * (1 - 0.45 * smooth(R.bled, 4, 28));
-          if (Math.abs(turnTo(S.yaw, a)) > 1) S.len *= 0.35;           // (turns round first)
+          if (S.trips > 0) S.trips--;                                  // (pushed: it goes that way whichever way it faces)
+          else if (Math.abs(turnTo(S.yaw, a)) > 1) S.len *= 0.35;      // (turns round first)
           S.plant = null;
           if (crawl && ++S.burst >= 3 + (S.n % 2)) { S.burst = 0; S.rest = rnd(0.8, 1.7) * (1 + hurt * 0.5); }
         }
@@ -205,16 +219,17 @@ export function createReact(D) {
     let bump = 0, reach = 0;
     if (S.u < 1) {
       const u0 = S.u, u1 = (S.u = Math.min(1, u0 + dt / beat)), go = (u) => smooth(u, 0.36, crawl ? 0.92 : 0.8), d = S.len * (go(u1) - go(u0));
-      S.yaw += turnTo(S.yaw, S.to) * Math.min(1, dt * (crawl ? 1.3 : 3.2));
-      const x = S.g.x + Math.sin(S.yaw) * d, z = S.g.z + Math.cos(S.yaw) * d, f = crawl ? 0.55 : 0.05;
-      if (!held && (d <= 0 || open(b, x + Math.sin(S.yaw) * f, z + Math.cos(S.yaw) * f, S.g.y))) { S.g.x = x; S.g.z = z; R.left -= d; }
+      if (!S.back) S.yaw += turnTo(S.yaw, S.to) * Math.min(1, dt * (crawl ? 1.3 : 3.2));
+      const to = S.back ? S.to : S.yaw, x = S.g.x + Math.sin(to) * d, z = S.g.z + Math.cos(to) * d, f = crawl ? 0.55 : 0.05;
+      if (!held && (d <= 0 || open(b, x + Math.sin(to) * f, z + Math.cos(to) * f, S.g.y))) { S.g.x = x; S.g.z = z; R.left -= d; }
       bump = Math.sin(Math.PI * smooth(u1, 0.36, 0.86)); reach = u1 < 0.36 ? smooth(u1, 0, 0.3) : 1 - go(u1);
       if (u0 < 0.8 && u1 >= 0.8) D.playSound('pat', S.g, crawl ? 0.18 : 0.4, crawl ? 0.6 : 0.75);     // it comes down on it
     }
 
     // ---------- how the chest leans ----------
     const lean = S.arm && S.u < 1 ? signOf[S.arm] : 0, breath = Math.sin(clock * (3 + 3 * hurt) + (b.phase ?? 0)), shake = Math.sin(clock * 31 + (b.phase ?? 0)) * 0.006 * (0.4 + hurt);
-    const k = 1 - Math.exp(-dt * (crawl ? 5 : 11));
+    if (S.rise && S.t > 2.6) S.rise = false;
+    const k = 1 - Math.exp(-dt * (S.rise ? 6 * smooth(S.t, 0.4, 2) : crawl ? 5 : 11));   // (it pushes itself up slowly)
     const pitch = crawl ? PITCH - 0.1 * bump + 0.05 * reach + 0.018 * breath : 0.1 + 0.3 * hurt + 0.2 * reach - 0.06 * bump + 0.02 * breath;
     const guard = !crawl && S.u >= 1 ? spotSide(b, R) * 0.1 : 0;       // (it curls over the side that hurts)
     S.pitch += (pitch - S.pitch) * k;
@@ -228,7 +243,7 @@ export function createReact(D) {
     _v.copy(S.L.cm).sub(HIPS).applyQuaternion(_q).add(S.g);
     _v.y += S.hop + 0.15 * smooth(S.pitch, 0.35, 1);                    // (lying, its belly is on the floor, not its hips)
     // it gets there from wherever it was, gently at first
-    const f = 1 - Math.exp(-dt * (2.5 + 20 * smooth(S.t, 0.1, 1.3)));
+    const f = 1 - Math.exp(-dt * (S.rise ? 1.6 + 6 * smooth(S.t, 0.3, 2.4) : 2.5 + 20 * smooth(S.t, 0.1, 1.3)));
     S.x.lerp(_v, f); S.q.slerp(_q, f);
     if (S.t < 0.05) { S.x.copy(S.L.x); S.q.copy(S.L.q); }
 
@@ -333,5 +348,5 @@ export function createReact(D) {
   // whoever moved it has left the room: it is yours now
   function adopt(b) { if (b.ape?.re && !b.ape.dead) { b.ape.re.mine = true; b.ape.re.calm = 0; } }
   const clear = () => queue.clear();
-  return { hit, lost, fromNet, step, flinch, stop, matrix, adopt, clear, alive, REACT, get now() { return clock; } };
+  return { hit, lost, fromNet, step, flinch, stop, shove, matrix, adopt, clear, alive, REACT, get now() { return clock; } };
 }

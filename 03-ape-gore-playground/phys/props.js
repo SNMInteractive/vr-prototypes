@@ -128,25 +128,110 @@ function bagGeo(R, H, up) {
 const boardGeo = (w, h, d, shade) => mergeGeometries([part(box(0, 0, 0, w - 0.004, h, d), 'board', tint(0xffffff, shade)), ...[-1, 1].map((s) => part(box(s * (w / 2 - 0.001), 0, 0, 0.002, h - 0.001, d - 0.001), 'end', tint(0xffffff, shade)))]);
 const ballGeo = (R, name, c) => part(new THREE.SphereGeometry(R, 20, 14), name, c ? tint(c) : WHITE);
 
-// Everything loose in the playground. surface: its light (look/surface.js); solid(x0, y0, z0, x1, y1, z1): a box of the map.
-export function playgroundProps({ surface, world, batches, solid }) {
-  const tex = relief(N, paint, { depth: 1.5, cavity: 0.7, shine: (v, l) => 0.2 + 0.35 * l });
-  const mat = surface.mat(0xffffff, tex, { shine: 0.3, hard: 22, stain: 0, grainAmt: 0, foot: 0, top: 0 }, { vertexColors: true });
-  const list = [], r = seeded(77), geos = new Map(), geo = (name, make) => { if (!geos.has(name)) geos.set(name, make()); return geos.get(name); };
-  // kind: its sound (index.html PROP_SOUND); turned a little by hand, nothing stands dead straight
+// ---------- what they fall into when they break: { geo, p, q, shape, mass } round the whole thing's middle ----------
+// a piece of board, w x h x t (its grain along x), torn at the ends `torn` names (-1 left, 1 right)
+function shard(w, h, t, seed, torn, name, color, rows = [0, 1]) {
+  const r = seeded(seed), x = w / 2, y = h / 2, edge = (s) => {   // from bottom to top along one end
+    if (!torn.includes(s)) return [[s * x, -y], [s * x, y]];
+    const n = Math.max(3, Math.round(h / 0.022)), out = [];
+    for (let i = 0; i <= n; i++) out.push([s * (x - (i % 2 ? r() * 0.018 : 0.018 + r() * 0.05) * Math.min(1, w / 0.2)), -y + h * i / n + (i && i < n ? (r() - 0.5) * h / n * 0.7 : 0)]);
+    return out;
+  };
+  const s = new THREE.Shape([...edge(1), ...edge(-1).reverse()].map(([a, b]) => new THREE.Vector2(a, b)));
+  const g = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: false }).translate(0, 0, -t / 2), uv = g.attributes.uv, p = g.attributes.position, N3 = g.attributes.normal;
+  for (let i = 0; i < uv.count; i++) { const v = THREE.MathUtils.clamp(p.getY(i) / h + 0.5, 0.02, 0.98); uv.setXY(i, THREE.MathUtils.clamp(p.getX(i) / w + 0.5 + (Math.abs(N3.getZ(i)) < 0.5 ? p.getZ(i) * 2 : 0), 0, 1), rows[0] + v * (rows[1] - rows[0])); }
+  return part(g, name, color);
+}
+const TURN = { z: new THREE.Quaternion(), x: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2), y: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2) };
+const board = (geo, w, h, t, at, face, mass) => ({ geo, p: new THREE.Vector3(...at), q: TURN[face], mass, shape: [{ t: 'box', h: [w * 0.46, h * 0.47, t / 2] }] });
+function crateBits(s, kg, shade) {
+  const t = Math.max(0.018, s * 0.065), e = s / 2 - t / 2 - 0.002, c = tint(0xffffff, shade * 0.97), rows = s > 0.25 ? 2 : 1, h = (s - 0.006) / rows, out = [], w = s - 2 * t - 0.008, made = [];
+  const make = (len, i) => (made[i % 4 + (len === s ? 0 : 4)] ??= shard(len, h - 0.006, t, 90 + i % 4 + s * 1000, [[1], [-1], [1, -1], []][i % 4], 'slats', c, rows === 2 ? [i % 2 / 2, i % 2 / 2 + 0.5] : [0, 1]));
+  let n = 0;
+  for (const k of [-1, 1]) for (let i = 0; i < rows; i++) {
+    const y = rows === 1 ? 0 : (i - 0.5) * h;
+    out.push(['z', s, [0, y, k * e]], ['x', w, [k * e, y, 0]]);
+    if (s > 0.4 || !i) out.push(['y', w, [0, k * e, s > 0.4 && rows === 2 ? y * 0.86 : 0]]);
+  }
+  return out.map(([face, len, at]) => board(make(len, n++), len, h - 0.006, t, at, face, kg / out.length));
+}
+function plankBits(w, t, d, kg, shade) {
+  const c = tint(0xffffff, shade), a = w * 0.46, b = w - a;
+  return [board(shard(a, d, t, 31, [1], 'board', c), a, d, t, [-w / 2 + a / 2, 0, 0], 'y', kg * a / w), board(shard(b, d, t, 32, [-1], 'board', c), b, d, t, [w / 2 - b / 2, 0, 0], 'y', kg * b / w)];
+}
+// a lump of a concrete block, rough where it broke (s: which of its ends)
+function lump(w, h, d, seed, ends, shade) {
+  const g = new THREE.BoxGeometry(w, h, d, 2, 2, 2).toNonIndexed(), p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), key = Math.round(x * 997) * 31 + Math.round(y * 997) * 17 + Math.round(z * 997) * 7, j = (n) => { const q = Math.sin((key + seed) * (12.9 + n)) * 43758.5; return q - Math.floor(q); };
+    const e = Math.sign(x), rough = Math.abs(x) > w * 0.4 && ends.includes(e) ? 1 : 0.12;
+    p.setXYZ(i, x - e * rough * j(1) * w * 0.34, y * (1 - rough * 0.35 * j(2)), z * (1 - rough * 0.35 * j(3)));
+    uv.setXY(i, 0.5 + (x + z * 0.4) * 2.2, 0.5 + (y + z * 0.5) * 2.2);
+  }
+  g.computeVertexNormals();
+  return part(g, 'block', tint(0xffffff, shade));
+}
+function blockBits(kg, shade) {
+  const q = TURN.z, one = (w, h, d, at, seed, ends, k) => ({ geo: lump(w, h, d, seed, ends, shade), p: new THREE.Vector3(...at), q, mass: kg * k, shape: [{ t: 'box', h: [w * 0.43, h * 0.45, d * 0.45] }] });
+  return [one(0.16, 0.168, 0.168, [-0.1, 0, 0], 5, [1], 0.42), one(0.13, 0.168, 0.168, [0.114, 0, 0], 9, [-1], 0.34), one(0.066, 0.08, 0.15, [0.014, 0.043, 0], 14, [1, -1], 0.13), one(0.06, 0.075, 0.14, [0.012, -0.044, 0], 23, [1, -1], 0.11)];
+}
+
+let TEXTURE = null;                                       // (one picture for every map)
+// The things a map can have. surface: its light (look/surface.js), world: its group. tough: kg m/s of a knock that breaks it at once
+export function looseThings({ surface, world, batches, seed = 77 }) {
+  TEXTURE ??= relief(N, paint, { depth: 1.5, cavity: 0.7, shine: (v, l) => 0.2 + 0.35 * l });
+  const mat = surface.mat(0xffffff, TEXTURE, { shine: 0.3, hard: 22, stain: 0, grainAmt: 0, foot: 0, top: 0 }, { vertexColors: true });
+  const list = [], r = seeded(seed), geos = new Map(), geo = (name, make) => { if (!geos.has(name)) geos.set(name, make()); return geos.get(name); };
+  // kept hidden, so the pieces' shapes are with the graphics card before the first one breaks
+  const bitsOf = (name, make) => geo(`bits ${name}`, () => { const all = make(); for (const g of new Set(all.map((b) => b.geo))) { const m = new THREE.Mesh(g, mat); m.visible = false; m.userData.noShadow = true; world.add(m); batches.add(m); } return all; });
+  const show = (mesh) => batches.add(mesh);
+  // kind: its sound (index.html KNOCK); turned a little by hand, nothing stands dead straight
   const add = (g, x, y, z, ry, o) => {
     const mesh = new THREE.Mesh(g, mat);
     mesh.position.set(x, y, z); mesh.rotation.set(o.rx ?? 0, ry, o.rz ?? 0, 'YXZ'); mesh.quaternion.setFromEuler(mesh.rotation);
+    mesh.userData.noShadow = true;                          // (it won't stay there: its shadow is not painted on the floor)
     world.add(mesh); mesh.updateMatrixWorld(true); batches.add(mesh);
-    const p = { mesh, ...o }; list.push(p); return p;
+    const p = { mesh, show, ...o }; list.push(p); return p;
   };
   const wob = (k = 0.12) => (r() - 0.5) * k;
-  const crate = (s, kg, x, y, z, ry = wob()) => { const v = list.length % 3; return add(geo(`c${s}${v}`, () => crateGeo(s, v === 1 && s > 0.25, 0.86 + v * 0.09)), x, y + s / 2, z, ry, { kind: 'wood', mass: kg, friction: 0.72, shape: [{ t: 'box', h: [s / 2, s / 2, s / 2] }] }); };
-  const big = (...a) => crate(0.42, 26, ...a), mid = (...a) => crate(0.31, 11, ...a), small = (...a) => crate(0.21, 3.8, ...a);
+  const crate = (s, kg, tough, x, y, z, ry = wob()) => { const v = list.length % 3, shade = 0.86 + v * 0.09; return add(geo(`c${s}${v}`, () => crateGeo(s, v === 1 && s > 0.25, shade)), x, y + s / 2, z, ry, { kind: 'wood', mass: kg, tough, bits: bitsOf(`c${s}${v}`, () => crateBits(s, kg, shade)), friction: 0.72, shape: [{ t: 'box', h: [s / 2, s / 2, s / 2] }] }); };
+  const big = (...a) => crate(0.42, 26, 125, ...a), mid = (...a) => crate(0.31, 11, 58, ...a), small = (...a) => crate(0.21, 3.8, 23, ...a);
   const drum = (color, x, y, z) => add(geo(`d${color}`, () => drumGeo(0.185, 0.28, color)), x, y + 0.28, z, r() * 6, { kind: 'drum', mass: 24, friction: 0.6, bounce: 0.12, shape: [{ t: 'cyl', r: 0.185, h: 0.28 }] });
-  const block = (x, y, z, ry = wob(0.08)) => { const v = list.length % 2; return add(geo(`b${v}`, () => blockGeo(0.9 + v * 0.12)), x, y + 0.085, z, ry, { kind: 'stone', mass: 8.5, friction: 0.85, bounce: 0.05, shape: [{ t: 'box', h: [0.18, 0.085, 0.085] }] }); };
-  const plank = (x, y, z, ry = wob()) => add(geo('p', () => boardGeo(1.15, 0.036, 0.15, 0.95)), x, y + 0.018, z, ry, { kind: 'wood', mass: 4.2, friction: 0.7, shape: [{ t: 'box', h: [0.575, 0.018, 0.075] }] });
+  const block = (x, y, z, ry = wob(0.08)) => { const v = list.length % 2, shade = 0.9 + v * 0.12; return add(geo(`b${v}`, () => blockGeo(shade)), x, y + 0.085, z, ry, { kind: 'stone', mass: 8.5, tough: 48, bits: bitsOf(`b${v}`, () => blockBits(8.5, shade)), friction: 0.85, bounce: 0.05, shape: [{ t: 'box', h: [0.18, 0.085, 0.085] }] }); };
+  const plank = (x, y, z, ry = wob()) => add(geo('p', () => boardGeo(1.15, 0.036, 0.15, 0.95)), x, y + 0.018, z, ry, { kind: 'wood', mass: 4.2, tough: 25, bits: bitsOf('p', () => plankBits(1.15, 0.036, 0.15, 4.2, 0.95)), friction: 0.7, shape: [{ t: 'box', h: [0.575, 0.018, 0.075] }] });
   const tyre = (x, y, z) => add(geo('t', tyreGeo), x, y + 0.07, z, r() * 6, { kind: 'rubber', mass: 7, friction: 0.95, bounce: 0.45, shape: [{ t: 'cyl', r: 0.29, h: 0.07 }] });
+  const ball = (x, y, z) => add(geo('ball', () => ballGeo(0.13, 'stripes')), x, y + 0.13, z, r() * 6, { kind: 'rubber', mass: 0.9, friction: 0.8, bounce: 0.78, spinDamp: 0.5, shape: [{ t: 'ball', r: 0.13 }] });
+  const bowl = (x, y, z) => add(geo('bowl', () => ballGeo(0.108, 'marble')), x, y + 0.108, z, 1, { kind: 'stone', mass: 6.5, friction: 0.35, bounce: 0.1, spinDamp: 0.35, shape: [{ t: 'ball', r: 0.108 }] });
+  return { list, mat, geo, add, big, mid, small, drum, block, plank, tyre, ball, bowl };
+}
+// The same things in the other maps, where nothing else stands (x, z: the middle of each group, all on the floor)
+const GROUPS = {
+  stack: (t, x, z) => { t.mid(x - 0.17, 0, z); t.mid(x + 0.17, 0, z); t.small(x + 0.02, 0.31, z); },
+  crates: (t, x, z) => { t.big(x, 0, z); t.mid(x + 0.02, 0.42, z, 0.35); t.small(x + 0.38, 0, z + 0.16, 0.5); },
+  drums: (t, x, z) => { t.drum(0x5f8f7c, x - 0.4, 0, z); t.drum(0xa8432f, x + 0.4, 0, z); t.plank(x, 0.56, z, 0.03); t.block(x + 0.05, 0.596, z, 0.2); },
+  wall: (t, x, z) => { t.block(x - 0.19, 0, z); t.block(x + 0.19, 0, z); t.block(x, 0.17, z); t.ball(x + 0.1, 0, z + 0.36); },
+  tyres: (t, x, z) => { for (let i = 0; i < 3; i++) t.tyre(x + i * 0.01, i * 0.14, z - i * 0.01); },
+};
+const SPOTS = {
+  'THE BONE PIT': [['stack', -5.21, 11.8], ['drums', 13.49, -0.7], ['wall', -9.42, 0.84], ['crates', 10.75, -9.87], ['stack', -8.23, -15.55], ['wall', 8.25, 7.35], ['drums', -13.93, 16.04], ['crates', 17.89, 15.59], ['stack', -21.5, -18.15]],
+  'THE MEATWORKS': [['drums', -9.02, -3.99], ['stack', 1.54, -2.11], ['tyres', 12.55, 3.19], ['wall', -4.63, 10.98], ['crates', 3.69, 20.42], ['stack', -14.87, -18.09], ['drums', 13.15, -20.6], ['crates', 6.1, -25.67], ['tyres', 14.65, 23.05]],
+};
+export function arenaProps(name, { surface, group, batches }) {
+  const t = looseThings({ surface, world: group, batches, seed: name.length });
+  for (const [kind, x, z] of SPOTS[name] ?? []) GROUPS[kind](t, x, z);
+  return t.list;
+}
+export function lobbyProps({ surface, group, batches }) {
+  const t = looseThings({ surface, world: group, batches, seed: 12 });
+  t.mid(-7.1, 0, -0.3, 1.6); t.mid(-7.12, 0, 0.05, 1.5); t.small(-7.1, 0.31, -0.12, 0.3);
+  t.drum(0x5f8f7c, -3.3, 0, 6.35); t.drum(0xc98b3a, -2.5, 0, 6.35); t.plank(-2.9, 0.56, 6.35, 0.03); t.small(-2.85, 0.596, 6.35, 0.4);
+  t.tyre(-6.8, 0, 1.35); t.tyre(-6.79, 0.14, 1.36);
+  t.ball(-1.5, 0, 6.2); t.ball(-6.2, 0, 1.0); t.bowl(-2.0, 0, 6.0);
+  return t.list;
+}
+// Everything loose in the playground. solid(x0, y0, z0, x1, y1, z1): a box of the map.
+export function playgroundProps({ surface, world, batches, solid }) {
+  const { list, mat, geo, add, big, mid, small, drum, block, plank, tyre, ball, bowl } = looseThings({ surface, world, batches });
 
   // behind you as you come in: a stack to run into, and a low wall with a board across
   for (const x of [3.66, 3.99, 4.32]) mid(x, 0, 4.7);
@@ -161,9 +246,7 @@ export function playgroundProps({ surface, world, batches, solid }) {
   // east: a seesaw, two big crates, old tyres
   big(5.2, 0, -1.6, 0.1); big(5.65, 0, -1.62, -0.05); mid(5.4, 0.42, -1.6, 0.4);
   tyre(8.6, 0, -1.6); tyre(8.62, 0.14, -1.58); tyre(8.59, 0.28, -1.61);
-  add(geo('ball', () => ballGeo(0.13, 'stripes')), 4.9, 0.13, 5.9, 0.6, { kind: 'rubber', mass: 0.9, friction: 0.8, bounce: 0.78, spinDamp: 0.5, shape: [{ t: 'ball', r: 0.13 }] });
-  add(geo('ball'), 1.6, 0.13, -2.9, 2.2, { kind: 'rubber', mass: 0.9, friction: 0.8, bounce: 0.78, spinDamp: 0.5, shape: [{ t: 'ball', r: 0.13 }] });
-  add(geo('bowl', () => ballGeo(0.108, 'marble')), 3.35, 0.108, 6.1, 1, { kind: 'stone', mass: 6.5, friction: 0.35, bounce: 0.1, spinDamp: 0.35, shape: [{ t: 'ball', r: 0.108 }] });
+  ball(4.9, 0, 5.9); ball(1.6, 0, -2.9); bowl(3.35, 0, 6.1);
   {   // the seesaw: a long board on a bolt between two blocks
     const at = [6.9, 0.25, -4.4];
     add(geo('see', () => boardGeo(2.1, 0.05, 0.3, 1.02)), ...at, 0, { kind: 'wood', mass: 15, friction: 0.8, spinDamp: 0.9, shape: [{ t: 'box', h: [1.05, 0.025, 0.15] }], hinge: { at, arm: [0, 0, 0], axis: [0, 0, 1] } });
