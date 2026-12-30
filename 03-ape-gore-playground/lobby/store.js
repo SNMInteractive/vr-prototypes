@@ -2,7 +2,8 @@
 // Through a low front room you come in under a balcony, into a tall hall with tree trunks:
 //   - west wall: things for the head; east wall: for the face; back wall, left: for the back;
 //   - in the middle of the back wall a stage with curtains, light bulbs and a big mirror;
-//   - back wall, right: outfits, a button that puts everything on and one that takes everything off;
+//   - back wall, right: outfits, a button for a mix of one head, one face and one back piece (the wooden head beside
+//     it shows the next one) and one that takes everything off;
 //   - log stairs at both ends of the balcony, and planks round the two front trunks that you can jump to.
 // What is sold comes from cosmetics.js (COSMETICS, `shop`): each piece takes the next free stand of its section and
 // turns slowly over it; the stands left over say "coming soon". The DEV badge is not sold here: it is for devs only
@@ -15,7 +16,7 @@ import * as THREE from 'three';
 import { letters, MARKER, hewn, runnerPicture, runnerShape } from '../look/handmade.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { COSMETICS, loadCosmetics } from '../cosmetics.js';
+import { COSMETICS, loadCosmetics, swap } from '../cosmetics.js';
 import { makeCoin, drawCoinIcon } from '../coin.js';
 import { seeded } from '../look/textures.js';
 import { makeDeck, createPokes } from './poke.js';
@@ -42,7 +43,7 @@ export function buildStore(G, ctx) {
     { id: 'head', title: 'HEAD', sub: 'HATS AND CROWNS', color: 0xd8a040, back: 0x5a3a18, ry: FACE.east, spots: WALL_Z.map((z) => [ROOM.x0, z]) },
     { id: 'face', title: 'FACE', sub: 'GLASSES AND MASKS', color: 0x3a8ae0, back: 0x1c3a5a, ry: FACE.west, spots: WALL_Z.map((z) => [ROOM.x1, z]) },
     { id: 'back', title: 'BACK', sub: 'PACKS AND CAPES', color: 0x4ab060, back: 0x1e4a2c, ry: FACE.south, spots: [[cx - 6.3, ROOM.z0], [cx - 9.3, ROOM.z0]] },
-    { id: 'outfit', title: 'OUTFITS', sub: 'ALL OF IT, OR NONE', color: 0xb060d0, back: 0x43204e, ry: FACE.south, spots: [[cx + 6.3, ROOM.z0], [cx + 9.3, ROOM.z0]] },
+    { id: 'outfit', title: 'OUTFITS', sub: 'A FULL SET, OR NOTHING', color: 0xb060d0, back: 0x43204e, ry: FACE.south, spots: [[cx + 6.3, ROOM.z0], [cx + 9.3, ROOM.z0]] },
   ];
   const stands = [], sets = [];               // sets: the outfit buttons
   const heads = [], soonCards = [];           // where the wooden heads and the "coming soon" cards go (one mesh each)
@@ -92,11 +93,11 @@ export function buildStore(G, ctx) {
     sec.cloth = cloth(sec.back);
     sec.lamp = new THREE.Color(0xffc890).lerp(new THREE.Color(sec.color), 0.3).getHex();
     const items = sec.id === 'outfit'
-      ? [{ id: 'all', label: 'WEAR IT ALL', set: true, color: sec.color }, { id: 'none', label: 'TAKE IT ALL OFF', set: false, color: sec.color }]
-      : SOLD.filter((c) => c.shop.section === sec.id).map((c) => ({ id: c.id, label: c.name.toUpperCase(), color: c.shop.color, bit: c.bit }));
+      ? [{ id: 'all', label: 'SURPRISE ME', set: true, color: sec.color }, { id: 'none', label: 'TAKE IT ALL OFF', set: false, color: sec.color }]
+      : SOLD.filter((c) => c.shop.section === sec.id).map((c) => ({ id: c.id, label: c.name.toUpperCase(), color: c.shop.color, bit: c.bit, line: c.shop.line, bust: c.shop.bust }));
     sec.spots.forEach((w, i) => {
       const st = spot(sec, w, items[i]);
-      if (sec.id === 'outfit') { heads.push({ x: st.x, z: st.z, ry: st.ry, dressed: st.set }); sets.push(st); } else if (items[i]) stands.push(st);
+      if (sec.id === 'outfit') { heads.push({ x: st.x, z: st.z, ry: st.ry, dressed: st.set }); sets.push(st); } else if (items[i]) { stands.push(st); if (st.bust) heads.push({ x: st.x, z: st.z, ry: st.ry, wears: st }); }
     });
     // the section's name over the middle of its stands
     const mid = [0, 1].map((k) => (Math.min(...sec.spots.map((w) => w[k])) + Math.max(...sec.spots.map((w) => w[k]))) / 2);
@@ -105,6 +106,19 @@ export function buildStore(G, ctx) {
   }
   const ALL = stands.reduce((m, s) => m | s.bit, 0);   // (the DEV badge stays as it is)
   const live = [...stands, ...sets];
+  // the next surprise: one piece for each place, never twice the same
+  let mix = 0;
+  const onHead = {};                          // piece -> the copy of it on the wooden head by that button
+  function roll() {
+    const was = mix;
+    mix = 0;
+    for (const sec of SECTIONS) {
+      const l = SOLD.filter((c) => c.shop.section === sec.id), fresh = l.filter((c) => !(was & c.bit)), from = fresh.length ? fresh : l;
+      if (from.length) mix |= from[Math.floor(Math.random() * from.length)].bit;
+    }
+    for (const c of SOLD) if (onHead[c.id]) onHead[c.id].visible = !!(mix & c.bit);
+  }
+  roll();
 
   // the "coming soon" cards: one picture, one mesh
   if (soonCards.length) {
@@ -116,12 +130,23 @@ export function buildStore(G, ctx) {
 
   // ---- the pieces (Shady's models), centred over their cushions and a bit bigger than on your head ----
   const kit = loadCosmetics();
+  // (the hall's lamps are painted on the walls, not real lights, so what is on show glows a little by itself)
+  const lit = new Map();
+  const onShow = (o) => {
+    o.traverse((m) => {
+      if (!m.isMesh) return;
+      if (!lit.has(m.material)) { const c = m.material.clone(); c.emissive.set(0xffdcb4); c.emissiveMap = c.map; c.emissiveIntensity = 0.75; lit.set(m.material, c); }
+      m.material = lit.get(m.material); m.frustumCulled = true;
+    });
+    return o;
+  };
   kit.then((nodes) => {
     if (!nodes) return;
+    for (const c of SOLD) if (nodes[c.id]) G.prewarm?.(nodes[c.id]);   // (as you wear them, without the glow: no hitch when you put one on)
     for (const st of stands) {
       const src = nodes[st.id];
-      if (!src) continue;
-      const o = src.clone();
+      if (!src || st.bust) continue;
+      const o = onShow(src.clone());
       o.matrixAutoUpdate = true; o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1);
       // (the hat and glasses are stored in the head frame: drop that offset, centre the piece on its own box)
       const piece = new THREE.Group(); piece.add(o);
@@ -132,11 +157,12 @@ export function buildStore(G, ctx) {
       const spin = new THREE.Group(); spin.position.set(st.x, SHOW_Y, st.z); spin.add(piece);
       spin.rotation.y = 0.6;
       group.add(spin);
+      G.prewarm?.(spin);
       st.show = spin;
     }
   });
   // wooden heads on the empty stands and the outfit ones: your ape's own head as it is (assets/ape-player.glb), in
-  // wood, so what is made for you fits them. One wears everything the store has.
+  // wood, so what is made for you fits them. One wears what the surprise button gives you next.
   Promise.all([new GLTFLoader().loadAsync('assets/ape-player.glb'), fetch('assets/ape-player.json').then((r) => r.json())]).then(async ([gltf, info]) => {
     const parts = [];
     gltf.scene.updateMatrixWorld(true);
@@ -157,21 +183,23 @@ export function buildStore(G, ctx) {
     group.add(m);
     G.prewarm?.(m);
     const nodes = await kit;
-    for (const [i, h] of heads.entries()) if (h.dressed && nodes) for (const s of stands) {
-      if (COSMETICS.find((c) => c.id === s.id).mount !== 'head' || !nodes[s.id]) continue;
-      const o = nodes[s.id].clone(), g = new THREE.Group();
+    if (nodes) for (const [i, h] of heads.entries()) for (const c of SOLD) {
+      if (c.mount !== 'head' || !nodes[c.id] || !(h.dressed || h.wears?.id === c.id)) continue;
+      const o = onShow(nodes[c.id].clone()), g = new THREE.Group();
       g.matrixAutoUpdate = false; g.matrix.copy(at[i]); g.add(o); g.userData.side = 'store'; group.add(g);
+      G.prewarm?.(g);
+      if (h.wears) h.wears.show = g; else { onHead[c.id] = o; o.visible = !!(mix & c.bit); }
     }
   }).catch((e) => console.warn('the store\'s wooden heads', e));
 
   function drawCard(st) {
     const x = st.card.clear(), w = x.canvas.width, h = x.canvas.height;
-    const mine = G.myCosmetics, on = st.set === undefined ? !!(mine & st.bit) : st.set ? (mine & ALL) === ALL : !(mine & ALL);
+    const mine = G.myCosmetics, on = st.set === undefined ? !!(mine & st.bit) : !st.set && !(mine & ALL);
     letters(x, st.label, w / 2, h * 0.27, h * 0.36, { color: '#e9b53c', maxW: w - 50 });
     if (st.set === undefined) {
-      const tw = letters(x, 'by Shady     free', w / 2, h * 0.55, h * 0.18, { font: MARKER, color: '#dcd2bc', maxW: w - 60 });
-      drawCoinIcon(x, w / 2 + tw * 0.13, h * 0.55, h * 0.08);   // the price: a coin, and free
-    } else letters(x, st.set ? 'the whole shop at once' : 'back to just fur', w / 2, h * 0.55, h * 0.18, { font: MARKER, color: '#dcd2bc', maxW: w - 60 });
+      const tw = letters(x, `${st.line}     free`, w / 2, h * 0.55, h * 0.18, { font: MARKER, color: '#dcd2bc', maxW: w - 60 });
+      drawCoinIcon(x, w / 2 + tw * (0.5 - 6.3 / (st.line.length + 9)), h * 0.55, h * 0.08);   // the price: a coin, and free
+    } else letters(x, st.set ? 'head, face and back, no peeking' : 'back to just fur', w / 2, h * 0.55, h * 0.18, { font: MARKER, color: '#dcd2bc', maxW: w - 60 });
     letters(x, st.set !== undefined ? (on ? 'done' : 'hit the button') : on ? "you're wearing it" : 'hit the button', w / 2, h * 0.8, h * 0.18, { font: MARKER, color: on ? '#8fcf7c' : '#f2e2b0', maxW: w - 60 });
     st.card.done();
     st.btnMat.color.setHex(st.set === undefined ? (on ? 0xc8423a : 0x4ac050) : on ? 0x4a4a4a : st.set ? 0x4ac050 : 0xc8423a);   // green: put on, red: take off, grey: nothing to do
@@ -182,9 +210,10 @@ export function buildStore(G, ctx) {
     st.cool = 0.5; st.down = 0.25;
     st.btn.getWorldPosition(_p);
     if (!G.setMyCosmetics) { G.playSound?.('click', _p, 0.8, 0.5); return; }
-    const was = G.myCosmetics, mask = st.set === undefined ? was ^ st.bit : st.set ? was | ALL : was & ~ALL;
+    const was = G.myCosmetics, mask = st.set === undefined ? swap(was, st.bit) : st.set ? (was & ~ALL) | mix : was & ~ALL;
+    if (st.set) roll();
     if (mask !== was) G.setMyCosmetics(mask);
-    G.playSound?.('click', _p, 1, mask > was ? 1.2 : 0.7);
+    G.playSound?.('click', _p, 1, mask & ~was ? 1.2 : 0.7);
     if (hand) G.pulse?.(hand, 0.6, 50);
     for (const s of live) drawCard(s);
   }
@@ -372,7 +401,7 @@ export function buildStore(G, ctx) {
     if (bigCoin) { bigCoin.rotation.y += dt * 1.2; bigCoin.position.y = 1.01 + Math.sin(t * 2) * 0.01; }
     if (worn !== G.myCosmetics) { worn = G.myCosmetics; for (const s of live) drawCard(s); }   // (changed elsewhere: ?wear=)
     for (const st of stands) {
-      if (st.show) { st.show.rotation.y += dt * 0.6; st.show.position.y = SHOW_Y + Math.sin(t * 1.6 + st.x) * 0.02; }
+      if (st.show && !st.bust) { st.show.rotation.y += dt * 0.6; st.show.position.y = SHOW_Y + Math.sin(t * 1.6 + st.x) * 0.02; }
     }
     pokes.step(dt);
   }
