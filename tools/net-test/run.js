@@ -2060,7 +2060,18 @@ async function lobbyChecks(browser) {
     out.shop = [];
     for (const s of L.store.stands) { const w = G.myCosmetics, c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), s.out); out.shop.push(G.myCosmetics !== w); await new Promise((d) => setTimeout(d, 700)); }
     out.outfit = [];   // the two buttons for everything at once: all off, then all on
-    for (const s of [...L.store.sets].reverse()) { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), s.out); out.outfit.push(G.myCosmetics & 3); await new Promise((d) => setTimeout(d, 700)); }
+    for (const s of [...L.store.sets].reverse()) { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), s.out); out.outfit.push(G.myCosmetics); await new Promise((d) => setTimeout(d, 700)); }
+    {   // one thing in each place at most, and the cape flies up behind you when you run forward, then hangs again
+      const { COSMETICS, oneEach } = await import('./cosmetics.js'), of = (m) => COSMETICS.filter((c) => c.shop && m & c.bit).map((c) => c.shop.section);
+      out.places = of(out.outfit[1]).sort().join(); out.clash = of(oneEach(511)).length;
+      G.setMyCosmetics(256); await new Promise((d) => setTimeout(d, 500));
+      let cloth = null; G.scene.traverse((o) => { if (o.userData.swing) cloth = o; });
+      const S = cloth.userData.swing, up = cloth.parent.matrixWorld, was = up.clone(), R = { info: { render: { frame: 1e9 } } }, clock = performance.now;
+      let t = clock.call(performance) + 1000; performance.now = () => t;
+      const go = (n, v) => { const f = V([0, 0, -1]).transformDirection(up); for (let i = 0; i < n; i++) { t += 14; R.info.render.frame++; for (const k of [0, 1, 2]) up.elements[12 + k] += f.getComponent(k) * v * 0.014; cloth.onBeforeRender(R); } return +S.back.toFixed(2); };
+      out.cape = [go(90, 0), go(60, 5), go(150, 0)];
+      performance.now = clock; up.copy(was); G.setMyCosmetics(0);
+    }
     out.beasts = [];   // the monster store, all free (with prices: monsterChecks): on with one poke, a second changes nothing, the other one again
     {
       const [bone, grave] = L.beasts.stands, W = G.wallet, go = async (s) => { const c = at(s.btn); await poke(V([c.x, c.y + 0.03, c.z]), [1, 0]); out.beasts.push(`${W.coins} ${W.equipped.id}`); await new Promise((d) => setTimeout(d, 700)); };
@@ -2082,8 +2093,9 @@ async function lobbyChecks(browser) {
   ok(r.radio.every(Boolean), 'the boombox: next, pause and play with a fingertip');
   ok(r.dye === r.tins, `every paint tin dyes your coat when a finger dips in it (${r.dye} of ${r.tins})`);
   ok(new Set(r.modes).size === r.modes.length, `every mode can be picked with a fingertip (${r.modes})`);
-  ok(r.shop.length === 2 && r.shop.every(Boolean), 'the hat and the glasses go on with a fingertip');
-  ok(r.outfit.join() === '0,3', `the outfit buttons take everything off and put everything on (${r.outfit})`);
+  ok(r.shop.length === 8 && r.shop.every(Boolean), `every piece in the cosmetics store goes on with a fingertip (${r.shop.filter(Boolean).length} of ${r.shop.length})`);
+  ok(r.outfit[0] === 0 && r.places === 'back,face,head' && r.clash === 3, `the outfit buttons take everything off, and give one thing for each place (${r.outfit}: ${r.places})`);
+  ok(r.cape[0] < 0.15 && r.cape[1] > 0.6 && r.cape[2] < 0.15, `the cape hangs, flies out behind a running ape, and hangs again (${r.cape})`);
   ok(r.beasts.join() === '50 gravetail,250 gravetail,250 bonegrin' && r.alive === 2, `the monster store by fingertip: Gravetail is free and on with one poke, no coins taken, then Bonegrin again; both alive in their cages (${r.beasts}; ${r.alive})`);
   leave(A); await A.close();
 }
