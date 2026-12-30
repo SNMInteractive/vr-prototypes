@@ -31,6 +31,10 @@ export function parseWear(text) {
   return mask || (words.includes('none') ? 0 : null);
 }
 
+// The pieces were made to fit the ape before this one (Dec 30: assets/LICENSE-player.md). Here they are fitted to the
+// new one: s its size, about the point between the eyes, and p how far it moves (head frame, m).
+const FIT = { hat: { s: 0.95, p: [0, -0.045, 0] }, glasses: { s: 0.86, p: [0, 0, 0.004] }, badge: { s: 0.8, p: [0.005, -0.04, -0.047] } };
+
 let kit = null;
 export function loadCosmetics() {
   kit ??= new GLTFLoader().loadAsync(new URL('assets/cosmetics.glb', import.meta.url).href).then((gltf) => {
@@ -38,6 +42,8 @@ export function loadCosmetics() {
     for (const c of COSMETICS) {
       const o = gltf.scene.getObjectByName(c.node);
       if (!o) continue;
+      const F = FIT[c.id];
+      if (F) { o.position.multiplyScalar(F.s).add(new THREE.Vector3(...F.p)); o.scale.multiplyScalar(F.s); }
       o.updateMatrix();
       o.traverse((m) => { if (m.isMesh) { m.castShadow = false; m.frustumCulled = false; } });
       nodes[c.id] = o;
