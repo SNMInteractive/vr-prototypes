@@ -333,7 +333,7 @@ thick = radius('R', o + up * 0.17, xr_b, BV)
 thick2 = radius('R', o + up * 0.2, -xr_b, BV)
 head_v = np.array([v.co for v in head.data.vertices])
 low = float(head_v[:, 2].min()) - EYE_Z
-meta = dict(eyes=eyes, jaw_hinge=[0.0, float(MOUTH_Z), 0.0],
+meta = dict(eyes=eyes, eye=dict(x=float(EYE_X), r=0.027), jaw_hinge=[0.0, float(MOUTH_Z), 0.0],
             arm_upper=float(np.linalg.norm(elbow['L'] - shoulder['L'])), arm_lower=float(np.linalg.norm(wrist['L'] - elbow['L'])),
             grips=G, shoulders={s: [e + DRAWN * (a - e) for a, e in zip(gl(shoulder[s]), eyes)] for s in 'LR'},
             watch=dict(y=0.17, surface_x=thick, axis_x=0.0), hud=dict(y=0.2, surface_x=-thick2),
