@@ -17,6 +17,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { shrinkPlayerHands } from '../look/hands.js';
 import { loadTorch, TORCH_IN_FIST } from '../look/torch.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { graftUniforms, setGraft } from '../gore/graft.js';
 import { Timeline, bracket, lerpN, nlerpQ } from './smooth.js';
 export const COATS = [0xd8643a, 0x48a858, 0xc8a832, 0x9a5ad0, 0x3aa8c8, 0xd05088, 0x8a6a4a, 0xe0e0e8];
 const UP = new THREE.Vector3(0, 1, 0);
@@ -110,8 +111,9 @@ export function createRemoteApes(G) {
     const V = (a) => new THREE.Vector3(...a);
     const eyes = V(info.eyes), hinge = V(info.jaw_hinge);
     const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
-    const body = G.toneMat(p.color, undefined, undefined, false, false, G.CLEAN, G.PLAYER_TONE_TEX), bodyIn = G.toneMat(p.color, undefined, undefined, true, false, G.CLEAN, G.PLAYER_TONE_TEX);
-    const handMat = G.toneMat(p.color, undefined, undefined, false, true);   // the hands carry blood stains (index.html HAND BLOOD)
+    const graft = graftUniforms();   // the arms they stole (gore/graft.js)
+    const body = G.toneMat(p.color, undefined, undefined, false, false, G.CLEAN, G.PLAYER_TONE_TEX), bodyIn = G.toneMat(p.color, undefined, undefined, true, false, G.CLEAN, G.PLAYER_TONE_TEX, graft);
+    const handMat = G.toneMat(p.color, undefined, undefined, false, true, null, undefined, graft);   // the hands carry blood stains (index.html HAND BLOOD)
     const bones = {}, handMeshes = {};
     root.traverse((o) => {
       if (o.isBone) bones[o.name] = o;
@@ -122,6 +124,7 @@ export function createRemoteApes(G) {
       let hp = o; while (hp && !/^SM_ApePlayer_hand_[LR]$/.test(hp.name)) hp = hp.parent;
       if (hp) { o.material = handMat; handMeshes[hp.name.slice(-1)] = o; }
       else o.material = o.name === 'SM_ApePlayer_body' ? bodyIn : body;   // (dark fur inside the open wrist ends)
+      if (hp || o.material === bodyIn) G.graftWeights(o);
     });
     const headG = p.head;
     headG.scale.setScalar(G.APE_SCALE ?? 1);   // drawn smaller, like ours (index.html APE_SCALE); their chest bone carries the body's
@@ -173,7 +176,7 @@ export function createRemoteApes(G) {
     for (const m of meshes) { m.boundingSphere = new THREE.Sphere(); m.frustumCulled = true; }
     // simpler from a few metres off; the head keeps its face
     rig.traverse((o) => { if (o.isSkinnedMesh && o.material === bodyIn) G.lods?.add(o, { where: (v) => headG.getWorldPosition(v) }); });
-    return { meshes, sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, bodyIn, handMat, handMeshes, cos };
+    return { meshes, sides, jaw: jawG, headSk, mouth: mouthParts, talk, bones, rig, chestRel, bodyMat: body, bodyIn, handMat, handMeshes, cos, graft };
   }
 
   // ---------- posing: copy the sender's bone matrices, curl the fingers ----------
@@ -239,6 +242,8 @@ export function createRemoteApes(G) {
     p.cos = d.cos | 0;   // what their ape wears (cosmetics.js bits)
     p.aw = d.aw | 0;     // what they hold in the Arena, and whether they can be hit (arena/game.js)
     p.mon = d.mon | 0;   // the monster they have equipped (baboon/monsters.js nr)
+    p.pd = d.pd | 0;     // playing dead (baboon/playdead.js): no name over it
+    p.ga = d.ga ?? null;   // the arms they stole: the fur of the left and the right one (gore/graft.js)
     p.sc = d.sc | 0;     // the Bonegrin scanner in their hand (baboon/scanner.js)
     p.snaps.push({ t, h, k: scaled(d.k, 1e4), km: d.km ?? 0, c: scaled(d.c || [], 100), j: (d.j || 0) / 100, w: scaled(d.w, 1000), wq: scaled(d.wq, 1e4), f: d.f || 0, fd: d.fd ? scaled(d.fd, 100) : null });
     if (p.snaps.length > 40) p.snaps.shift();
@@ -293,7 +298,9 @@ export function createRemoteApes(G) {
       const inside = eyesInside(st.hp);
       if (inside !== !!p.inside) { p.inside = inside; showApe(p); }
       p.tag.position.copy(st.hp).y += 0.3;
+      p.tag.visible = !p.look.hidden && !p.pd;
       if (p.ape && p.ape.cos && p.ape.cos.mask !== (p.cos | 0)) p.ape.cos.set(p.cos | 0);
+      if (p.ape && p.ape.gaWas !== String(p.ga)) { p.ape.gaWas = String(p.ga); ['L', 'R'].forEach((S, i) => setGraft(p.ape.graft, S, p.ga?.[i] >= 0 ? p.ga[i] : null)); }
       if (p.ape) { poseApe(p.ape, st); ballRound(p); }
       if (p.ape && G.dryHand) for (const S of ['L', 'R']) G.dryHand(p.ape.handMeshes[S]?.userData.stain, dt);
       if (st.w) {

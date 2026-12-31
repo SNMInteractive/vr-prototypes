@@ -38,6 +38,7 @@
 // WEAPONS_ONLY=1: only the playground's weapons (IWER too). MORE_ONLY=1: only the later twelve (IWER too; =a and =b: a half of them each).
 // SOLID_ONLY=1: only that held weapons are solid, and the sword that cuts straight through (IWER too; =a and =b: half each).
 // FRUIT_ONLY=1: only the fruit there (IWER too).
+// IDEAS_ONLY=1: only stolen arms, playing dead, lights out and the skulls (IWER too; =arms, =alone and =round: a third each).
 // PHYS_ONLY=1: only the loose things (phys/): crates, drums, balls, pushed, thrown, stood on, shot, the same for both (IWER too).
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -2565,6 +2566,127 @@ async function jumpChecks(browser) {
   await A.close();
 }
 
+// ---------- arms stolen from others, playing dead, lights out, the skulls in the lobby ----------
+async function ideaChecks(browser) {
+  if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
+  const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8'), only = process.env.IDEAS_ONLY, part = (n) => !/^(arms|alone|round)$/.test(only ?? '') || only === n;   // (IDEAS_ONLY=arms, =alone, =round: a third each, side by side)
+  const until = (p, fn, arg = null, ms = 12000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+  if (part('arms')) await ideaArms(browser, iwer, until);
+  if (part('alone')) await ideaAlone(browser, iwer, until);
+  if (part('round')) await ideaRound(browser, iwer, until);
+}
+// the hand that is left takes a dummy's arm and presses it to the stump: q(ape id) -> what came of it
+const STEAL = `window.steal = async (id) => {
+  const P = window.__proto, G = window.__net.G, side = G.LOST_ARMS.L ? 'right' : 'left', S = G.LOST_ARMS.L ? 'L' : 'R', V = X.V, h = G.hands.find((q) => q.handedness === side);
+  const b = P.bodies.find((q) => q.ape?.id === id && q.pieces.some((p) => p.name === 'forearm_R')), pc = b.pieces.find((p) => p.name === 'forearm_R'), at = pc.node.getWorldPosition(V([0, 0, 0]));
+  await X.head(at.x + 0.1, G.rig.position.y, at.z + 0.45, [0, -1]);
+  await X.hand(side, at.toArray()); await X.press(side, 'squeeze', 1); await X.frames(3);
+  const out = { color: b.ape.look.body.color.getHex(), held: !!h.held, hint: 0 };
+  for (let i = 0; i < 40 && G.LOST_ARMS[S]; i++) { const s = G.playerApe.sides[S].upper.bone.getWorldPosition(V([0, 0, 0])); await X.hand(side, s.toArray()); await X.frames(4); }
+  await X.press(side, 'squeeze', 0); await X.frames(3);
+  return { ...out, back: !G.LOST_ARMS[S], fur: G.graft.mine[S], u: G.myGraft[S].value.w, still: P.bodies.some((q) => q.ape?.id === id && q.pieces.some((p) => p.name === 'forearm_R')), torso: P.bodies.some((q) => q.ape?.id === id && q.pieces.some((p) => p.name === 'torso_R')) };
+};`;
+async function ideaArms(browser, iwer, until) {
+  const A = await openClient(browser, 'A', '?map=playground', iwer), B = await openClient(browser, 'B', '?map=playground', iwer);
+  for (const p of [A, B]) { await enterVR(p); await p.evaluate(STEAL); await p.waitForFunction(() => window.__proto.armory?.debug.hunt); }
+  const nA = await A.evaluate(() => window.__net.net.myNr);
+  await until(B, (n) => !!window.__net.remotes.players.get(n)?.ape, nA);
+  await A.evaluate(() => window.__proto.armory.debug.hunt.loseArm('R'));
+  const gone = await until(B, (n) => window.__proto.armory.debug.hunt.lost.get(n)?.R, nA);
+  const r = await A.evaluate(() => window.steal(1));
+  ok(gone && r.held && r.back && r.fur === r.color && r.u === 1 && !r.still && r.torso, `an arm lost, a dummy's arm torn off and stuck on: the hand is back in its fur (${JSON.stringify(r)})`);
+  const seen = await until(B, ([n, c]) => { const p = window.__net.remotes.players.get(n), P = window.__proto; return !P.armory.debug.hunt.lost.get(n) && p.ga?.[1] === c && p.ape.graft.R.value.w === 1 && !P.bodies.some((q) => q.ape?.id === 1 && q.pieces.some((x) => x.name === 'forearm_R')); }, [nA, r.color]);
+  ok(seen, 'the other ape sees the new arm, and the dummy without it');
+  const torn = await A.evaluate(async () => { const G = window.__net.G, P = window.__proto; P.armory.debug.hunt.loseArm('R'); await X.frames(3); const b = P.bodies.find((q) => q.ape?.id >= 100000 && q.pieces.some((p) => p.name === 'forearm_R')); return [b?.ape.look.body.color.getHex(), G.graft.mine.R]; });
+  ok(torn[0] !== undefined && torn[1] === null, `cut off again, it is that ape's arm that falls (${torn})`);
+  for (const p of [A, B]) { leave(p); await p.close(); }
+}
+async function ideaAlone(browser, iwer, until) {
+  const A = await openClient(browser, 'A', '?map=baboon&monstermap=crypt', iwer);
+  await until(A, () => { try { return window.__proto.baboon?.debug.soloSpin >= 0 && window.__proto.currentMap === 'baboon'; } catch { return false; } }, null, 60000);
+  await enterVR(A); await A.evaluate(STEAL);
+  await A.evaluate(() => window.__proto.baboon.debug.skipWheel());
+  ok(await until(A, () => { const D = window.__proto.baboon.debug; return D.soloSpin <= 0 && !D.fallen.left && window.__proto.bodies.filter((b) => b.ape?.id >= 400000).length >= 5; }), 'dead apes lie about on the map');
+  const dead = await A.evaluate(async () => {
+    const P = window.__proto, G = window.__net.G, g = P.baboon, D = g.debug, m = g.map, [x, z] = m.fallen[0], ai = g.ai, out = {};
+    let voice = 0; Object.defineProperty(G.voice, 'level', { get: () => voice, set() {}, configurable: true });   // (the pretend microphone beeps)
+    const away = () => { ai.pos.set(0, 0, -12); ai.state = 'idle'; ai.t = -99; ai.alert = 0; ai.yaw = 0; };
+    ai.sniffT = 99; away();
+    await X.head(x + 0.5, 0, z + 0.9, [0, -1]); const low = window.__xr.position.y;
+    const eye = () => G.camera.getWorldPosition(X.V([0, 0, 0])).y;
+    window.__xr.position.y -= (eye() - 0.24) / P.playerBody.scale.x; const e = eye();
+    for (const s of ['left', 'right']) { const c = window.__xr.controllers[s]; c.position.y = window.__xr.position.y; }
+    for (let i = 0; i < 90 && !D.playdead.on; i++) { away(); await X.frames(2); }
+    out.on = D.playdead.on; out.fooled = D.playdead.fooled; out.eye = +eye().toFixed(2);
+    // it stands right over you, looking at you
+    const me = G.camera.getWorldPosition(X.V([0, 0, 0])); ai.pos.set(me.x, 0, me.z - 1.3); ai.yaw = 0; ai.state = 'idle'; ai.t = -99;
+    await X.frames(40);
+    out.blind = [ai.sees, ai.hears, ai.alert, ai.state];
+    ai.sniffT = 0; for (let i = 0; i < 400 && ai.state !== 'sniff'; i++) { ai.t = -99; await X.frames(1); }
+    out.sniff = ai.state; for (let i = 0; i < 700 && ai.state === 'sniff'; i++) await X.frames(1);
+    out.after = ai.state; out.still = D.playdead.on;
+    // a word, and it knows
+    for (let i = 0; i < 90 && !D.playdead.on; i++) await X.frames(1);
+    voice = 1; for (let i = 0; i < 60 && D.playdead.on; i++) await X.frames(1); out.talk = !D.playdead.on; voice = 0;
+    for (let i = 0; i < 200 && !D.playdead.on; i++) { away(); await X.frames(1); }
+    // up you get: it has you
+    ai.pos.set(me.x, 0, me.z - 1.8); ai.state = 'idle'; ai.t = -99; window.__xr.position.y = low; await X.frames(12);
+    out.up = [D.playdead.on, ai.sees, ai.state]; window.__xr.position.y = low; away();
+    return out;
+  });
+  ok(dead.on && dead.fooled && !dead.blind[0] && !dead.blind[1] && dead.blind[2] === 0, `lying still by a body the monster takes you for dead, right next to you (${JSON.stringify(dead)})`);
+  ok(dead.sniff === 'sniff' && dead.after === 'walk' && dead.still, `it comes to sniff at you and goes off again (${dead.sniff}, ${dead.after})`);
+  ok(dead.talk && !dead.up[0] && dead.up[1], `you talk, or get up: it knows (${dead.talk}, ${dead.up})`);
+  const arm = await A.evaluate(async () => {
+    const P = window.__proto, G = window.__net.G, g = P.baboon, D = g.debug, ai = g.ai, me = G.camera.getWorldPosition(X.V([0, 0, 0]));
+    ai.pos.set(me.x, 0, me.z - 1.2); ai.attack = { side: 'R', t: 0.7 }; D.aiTakeArm('R'); await X.frames(2);
+    const out = { lost: G.LOST_ARMS.R, dead: g.dead, state: ai.state }; ai.pos.set(0, 0, -14); ai.state = 'idle'; ai.t = -999; ai.alert = 0;
+    await X.frames(40);
+    const id = P.bodies.find((b) => b.ape?.id >= 400000 && b.ape.id < 400100 && b.pieces.some((p) => p.name === 'forearm_R') && b.pieces.some((p) => p.name === 'torso_R')).ape.id;
+    return { ...out, ...(await window.steal(id)) };
+  });
+  ok(arm.lost && !arm.dead && arm.state === 'feast' && arm.back && arm.fur === arm.color, `the monster takes an arm and not your life; a dead ape's arm goes on instead (${JSON.stringify(arm)})`);
+  const power = await A.evaluate(async () => {
+    const P = window.__proto, G = window.__net.G, g = P.baboon, W = g.debug.power, ai = g.ai, gen = W.gens.get(g.map), o = gen.out, coins = G.wallet.coins, out = {};
+    ai.pos.set(0, 0, 10); ai.state = 'idle'; ai.t = -999; ai.alert = 0;
+    W.plan(0.05); await X.frames(4); out.off = !W.on; for (let i = 0; i < 300 && W.st.k > 0.01; i++) await X.frames(1); out.k = W.st.k;
+    const home = gen.home; await X.head(home.x + o.x * 0.75, 0, home.z + o.z * 0.75, [-o.x, -o.z]);
+    await X.hand('left', home.toArray()); await X.press('left', 'squeeze', 1); await X.frames(2); out.held = !!W.st.hand; out.heard = [];
+    for (let i = 0; i < 3; i++) {
+      for (const k of [0.2, 0.55]) await X.hand('left', [home.x + o.x * k, home.y + 0.05, home.z + o.z * k]);
+      out.heard.push(ai.state); await X.hand('left', home.toArray()); await X.frames(2);
+    }
+    out.on = W.on; await X.press('left', 'squeeze', 0); for (let i = 0; i < 300 && W.st.k < 0.99; i++) await X.frames(1); out.k2 = W.st.k; out.coins = G.wallet.coins - coins; return out;
+  });
+  ok(power.off && power.k === 0 && power.held && power.on && power.k2 === 1 && power.coins === 10, `the power dies; three pulls on the generator's cord bring it back, for coins (${JSON.stringify(power)})`);
+  ok(power.heard.includes('look') || power.heard.includes('notice'), `the monster hears the generator (${power.heard})`);
+  const skull = await A.evaluate(async () => { const G = window.__net.G, n = [...G.trophies.counts]; G.trophies.earn(1); return [n[1], G.trophies.counts[1], G.lobby.trophies.stands[1].skull.visible, G.lobby.trophies.stands[0].skull.visible, localStorage.getItem('ape-trophies')]; });
+  ok(skull[1] === skull[0] + 1 && skull[2] && !skull[3] && /"gravetail":1/.test(skull[4]), `a skull earned stands on the shelf in the lobby and is kept (${skull})`);
+  leave(A); await A.close();
+}
+async function ideaRound(browser, iwer, until) {
+  const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, '?map=baboon&monstermap=lair', iwer)));
+  for (const p of [A, B]) { await until(p, () => { try { return !!window.__proto.baboon && window.__proto.currentMap === 'baboon'; } catch { return false; } }, null, 60000); await enterVR(p); }
+  const [nA, nB] = await Promise.all([A, B].map((p) => p.evaluate(() => window.__net.net.myNr)));
+  await until(A, () => window.__net.G.NET.roster()?.players.length === 2);
+  const master = await A.evaluate(() => { const r = window.__net.G.NET.roster(); return r.master === r.me; }) ? A : B, other = master === A ? B : A, nO = master === A ? nB : nA;
+  await master.evaluate((n) => window.__proto.baboon.debug.setPhase('round', 170, { order: [1, 2], pick: n, dead: new Set(), win: null }), master === A ? nA : nB);   // (the master is the monster, the other one an ape)
+  await until(other, () => window.__proto.baboon.game.ph === 'round');
+  await master.evaluate(() => window.__proto.baboon.debug.power.plan(0.05));
+  const dark = await until(other, () => window.__proto.baboon.debug.power.dark && window.__proto.baboon.debug.power.st.k < 0.01);
+  const sees = await master.evaluate(() => window.__proto.baboon.debug.power.dark);
+  await other.evaluate(async () => { const n = window.__net.net.myNr, W = window.__proto.baboon.debug.power; for (let i = 0; i < 3; i++) { W.crank(n); window.__net.G.NET.sendGame({ k: 'crank' }); await X.frames(2); } });
+  const back = await until(other, () => window.__proto.baboon.debug.power.on && window.__proto.baboon.debug.power.st.k > 0.99) && await master.evaluate(() => window.__proto.baboon.debug.power.on);
+  ok(dark && sees && back, `a round: the lights go out for everybody, an ape at the generator brings them back (${dark}, ${sees}, ${back})`);
+  await other.evaluate(() => { window.__net.G.HOOKS.lying = 1; window.__proto.baboon.debug.playdead.step = () => {}; });
+  await other.evaluate(() => { const G = window.__net.G; Object.defineProperty(G.HOOKS, 'lying', { get: () => 1, set() {}, configurable: true }); });
+  ok(await until(master, (n) => window.__net.remotes.players.get(n)?.tag.visible === false, nO), 'no name stands over an ape that plays dead');
+  const paid = await other.evaluate(() => { const D = window.__proto.baboon; return [...window.__net.G.trophies.counts]; });
+  await master.evaluate(() => window.__proto.baboon.debug.setPhase('end', 6, { win: 'apes' }));
+  ok(await until(other, (c) => window.__net.G.trophies.counts[0] + window.__net.G.trophies.counts[1] === c[0] + c[1] + 1, paid), 'whole at the end of the round: the monster\'s skull is yours');
+  for (const p of [A, B]) { leave(p); await p.close(); }
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
   if (process.env.LOADING_ONLY) { await loadingChecks(browser); await browser.close(); return; }
@@ -2592,6 +2714,7 @@ async function jumpChecks(browser) {
   if (process.env.FEEL_ONLY) { await feelChecks(browser); await browser.close(); return; }
   if (process.env.RIPS_ONLY) { await ripChecks(browser); await browser.close(); return; }
   if (process.env.BREAKS_ONLY) { await breakChecks(browser); await browser.close(); return; }
+  if (process.env.IDEAS_ONLY) { await ideaChecks(browser); await browser.close(); return; }
   if (process.env.FRUIT_ONLY) { await fruitChecks(browser); await browser.close(); return; }
   const A = await openClient(browser, 'A');
   if (process.env.ROOMS_ONLY) { await roomsCheck(A, 'public-1'); await browser.close(); return; }
@@ -3003,5 +3126,6 @@ async function jumpChecks(browser) {
   await arenaChecks(browser);
   await mapFireChecks(browser);
   await rouletteChecks(browser);
+  await ideaChecks(browser);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

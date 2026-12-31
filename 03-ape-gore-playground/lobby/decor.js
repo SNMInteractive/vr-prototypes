@@ -29,7 +29,7 @@ export function dressLobby({ surface, put, collide, MAT, FACE, flames, LOBBY, HA
   for (const [z, sag] of [[-3.4, 0.3], [2.8, 0.3], [5.6, 0.26]]) D.lights([-7.9, -6, -2, 2, 6, 7.9].map((x) => [x, 4.62, z]), { sag });
   D.table(4.0, -3.7); for (const [x, z] of [[4.0, -2.8], [3.2, -4.15], [4.8, -4.2]]) D.stool(x, z);
   D.tyre(-4.5, -3.7, 0, LOBBY.h);
-  D.shelf(LOBBY.x0, 1.15, 1.45, east, 1.1, 'trophies'); D.shelf(LOBBY.x0, 1.62, 1.45, east, 1.1, 'books');
+  D.shelf(LOBBY.x0, 1.12, 1.45, east, 1.2, 'nothing'); D.shelf(LOBBY.x0, 1.66, 1.45, east, 1.1, 'books');   // (the lower one is for your skulls: lobby/trophies.js)
   D.picture('portraitCrown', -1.3, 1.5, S, north, 0.8, 0.8, 0.02); D.picture('portraitHat', -3.5, 1.5, S, north, 0.8, 0.8, -0.03);
   D.picture('jungle', 6.7, 2.0, LOBBY.z0, south, 1.1, 1.1, 0.02);
   D.bucket(5.4, -6.6, 'brown'); D.sack(-4.4, -6.55, 0, 0.9); D.rug(-6.1, 5.9, east, 1.3, 2.4, 'teal', 'cream', 2.412);
