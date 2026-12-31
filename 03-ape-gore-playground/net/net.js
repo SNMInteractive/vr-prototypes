@@ -377,6 +377,7 @@ export async function startNet(G) {
       for (const r of data.rips || []) if (applyRip(r, true)) ripLog.push(r);
       for (const g of data.gore || []) { logGore(g); G.netGore?.(g, from, true); }
       for (const e of data.poses || []) { const b = findBody(e[0], e[1]); if (b) placeBody(b, rootOf(e), true, linksOf(e)); }
+      NET.phys?.catchUp(data.things, from);   // crates that were moved or broken before you came
       if (data.radio) NET.onRadio?.(data.radio);   // the lobby boombox: its track and where it is
     } else if (code === EV.CHECK) {
       onCheck(data, from);

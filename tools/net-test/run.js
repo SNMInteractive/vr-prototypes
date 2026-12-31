@@ -13,7 +13,9 @@
 // (without it they are skipped). ARENA_ONLY=1 runs only those. GORE_ONLY=1 runs only the checks of gore/ (slow tears,
 // organs, the heart, guts, deadly stabs, stabbed players). CUTS_ONLY=1: cuts through any part, eyes, a shotgun's blast.
 // FUZZ_ONLY=1 [MAP=playground|baboon|arena|lobby] [SEED=1] [SECS=40]: two apes doing random things with everything (IWER too):
-// nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN.
+// nothing may throw (an error in a frame stops the game for good), leave the room, or turn into NaN. The game's clock goes on
+// 1/72 s a picture there however slow this machine is (FAST: SECS are game seconds); REAL=1: the real clock. LONG=1 lists the frames that took longest and what was going on.
+// LOADING=1: with the loading screen.
 // JUMPS_ONLY=1: turning with the stick is no punch, cut or throw; bodies stay inside the playground (IWER too).
 // HICCUPS_ONLY=1: a headset that slept, controllers that come back swapped, a map that didn't load at once (the controllers: IWER too).
 // WALL_ONLY=1: pushing off walls and running along them.
@@ -130,7 +132,9 @@ async function onSend(page, raw) {
   }
 }
 
-async function openClient(browser, name, query = '?map=playground', iwer = null) {   // (the dummy checks need the playground; the lobby is the default map)
+// a clock that goes on 1/72 s with every picture, so a slow machine plays the game as smoothly as a headset does
+const FAST = `(() => { let t = performance.now(); const real = performance.now.bind(performance), long = (window.__long = []), raf = window.requestAnimationFrame.bind(window), now = () => t, tick = () => { t += 1000 / 72; raf(tick); }; performance.now = now; window.requestAnimationFrame = (f) => raf(() => { const a = real(); f(t); const d = real() - a; if (d > 12) long.push([+d.toFixed(0), window.__doing?.() ?? '']); }); raf(tick); })();`;
+async function openClient(browser, name, query = '?map=playground', iwer = null, init = null) {   // (the dummy checks need the playground; the lobby is the default map)
   // (a small window: every page is drawn by the processor here, and slow frames upset the checks that watch the clock)
   const ctx = await browser.newContext({ viewport: { width: 540, height: 360 }, deviceScaleFactor: 1 });
   await ctx.grantPermissions(['microphone'], { origin: ORIGIN });
@@ -138,6 +142,7 @@ async function openClient(browser, name, query = '?map=playground', iwer = null)
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[${name}] ${m.type()}: ${m.text()}`); if (/FRAME ERROR/.test(m.text())) ok(false, `a step of the game threw on ${name}'s screen`); });
   page.on('pageerror', (e) => console.log(`[${name}] PAGEERROR ${e.message}`));
   await page.exposeFunction('__mockSend', (raw) => onSend(page, raw));
+  if (init) await page.addInitScript(init);
   await page.addInitScript(MOCK);
   if (query.includes('map=roulette')) await page.addInitScript('window.__rouletteOn = true;');   // (the mode is taken out of the game: index.html ROULETTE_ON)
   if (iwer) { await page.addInitScript(iwer); await page.addInitScript('window.__xr = new IWER.XRDevice(IWER.metaQuest3); window.__xr.installRuntime({ forceInstall: true });'); }
@@ -262,6 +267,11 @@ async function torchChecks(A, B) {
   ok(lum[0] > 235 && lum[1] < 150 && lum[2] < 150, `its glass is bright when it points at A, not from beside or behind it (${lum.join(', ')} of 255)`);
   await B.evaluate(() => { window.__net.G.setFlashlight(false, true); });
   ok(await A.waitForFunction((n) => !window.__net.remotes.players.get(n).torch.visible, nr, { timeout: 20000 }).then(() => true, () => false), 'switched off, it is gone from B\'s hand');
+  // a hat put on while its ape is out of sight (it is Bonegrin now) stays out of sight, and comes back with the ape
+  const hat = await A.evaluate(async (n) => { const R = window.__net.remotes, p = R.players.get(n), seen = () => p.head.children.filter((c) => c.visible).length, wait = (ms) => new Promise((r) => setTimeout(r, ms)); const cos = p.cos;
+    R.setLook(p.nr, { hidden: true }); const n0 = p.head.children.length; Object.defineProperty(p, 'cos', { get: () => 1 | 32, set() {}, configurable: true }); for (let i = 0; i < 60 && p.head.children.length < n0 + 2; i++) await wait(250); await wait(300); const out = { more: p.head.children.length - n0, hidden: seen() };
+    R.setLook(p.nr, {}); p.inside = null; await wait(600); out.back = seen(); delete p.cos; p.cos = cos; return out; }, nr);
+  ok(hat.more >= 2 && hat.hidden === 0 && hat.back > 2, `no hat floats about where a hidden ape is (${JSON.stringify(hat)})`);
 }
 
 // gore/cut.js, the eyes and a shotgun's blast: what A does, B sees, and so does someone who comes later
@@ -966,6 +976,21 @@ async function physChecks(browser) {
   let d = await offs(); ok(Math.max(...d) < 0.06, `after all that everything lies the same for both (${Math.max(...d)} m at most, ${d.filter((x) => x > 0.06).length} off)`);
   ok(ruin[0] === ruin[1], `and the same things are in pieces (${ruin.join(' / ')})`);
 
+  // B comes in again: a fresh room, then everything as it lies for A
+  await B.evaluate(() => { window.__proto.resetDummies(); X.back = X.props().every((T) => !T.broken && T.mesh.position.distanceTo(T.home.p) < 0.02); window.__mockSend(JSON.stringify({ op: 'event', code: 4, data: 1, targets: [1] })); });
+  await sleep(2500); d = await offs();
+  ok(await B.evaluate(() => X.back) && Math.max(...d) < 0.06 && ruin[0] === ruin[1], `someone who comes in late finds them as they lie (${Math.max(...d)} m at most, broken: ${ruin.join(' / ')})`);
+  // B takes what A holds, A lets go, then B: it still has its weight
+  const both = await (async () => {
+    const k = await A.evaluate(async () => { const T = X.props().find((q) => q.mass < 5 && !q.broken); X.k = T.key; const h = window.__proto.hands.find((q) => q.handedness === 'left'); const p = T.mesh.position; await X.head(p.x, 0, p.z + 0.7, [0, -1]); await X.hand('left', p.toArray()); X.ph.take(T, h); await X.hand('left', [p.x, 0.7, p.z]); return T.key; });
+    await sleep(400);
+    await B.evaluate(async (k) => { const T = X.t(k), h = window.__proto.hands.find((q) => q.handedness === 'left'), p = T.mesh.position; await X.head(p.x, 0, p.z - 0.7, [0, 1]); await X.hand('left', p.toArray()); X.ph.take(T, h); await X.frames(3); }, k);
+    await A.evaluate(() => X.ph.release(window.__proto.hands.find((q) => q.handedness === 'left'))); await sleep(600);
+    await B.evaluate(() => X.ph.release(window.__proto.hands.find((q) => q.handedness === 'left'))); await rest(k); await sleep(1500);
+    return Promise.all([A, B].map((p) => p.evaluate((k) => +X.pos(k)[1].toFixed(2), k)));
+  })();
+  ok(both.every((y) => y < 0.45) && Math.abs(both[0] - both[1]) < 0.06, `a crate that went from hand to hand falls (${both.join(', ')} m up)`);
+
   await A.evaluate(() => window.__proto.resetDummies());
   await sleep(300);
   ok(await A.evaluate(() => X.props().every((T) => T.mesh.position.distanceTo(T.home.p) < 0.02)), 'a reset puts everything back');
@@ -1005,6 +1030,10 @@ async function physChecks(browser) {
   ok(down.low < 0.45, `pushed too hard it goes over (${JSON.stringify(down)})`);
   ok(await until(A, () => X.at(0, 'head_R').y > 0.52, null, 15000), 'and gets back up');
   ok(await until(B, () => X.at(0, 'head_R').y > 0.5, null, 8000), 'for B too');
+  // a part so thin that all its points lie in one plane is solid too (it used to switch the whole engine off)
+  const thin = await A.evaluate(async () => { const P = window.__proto, b = P.bodies.find((x) => x.ape?.id === 1), L = X.ph.apes.get(b)?.rag.links[0] ?? b.rag.links[0], keep = L.samples; await X.head(b.obj.position.x + 0.9, 0, b.obj.position.z, [-1, 0]); L.samples = keep.slice(0, 5).map((s, i) => X.V([i * 0.02, 0, (i % 2) * 0.03]));
+    P.ragFromNodes?.(b); const A0 = X.ph.apes.get(b); if (A0) { A0.rag = null; } await X.frames(12); L.samples = keep; return { on: X.ph.on, solid: !!X.ph.apes.get(b)?.parts.length }; });
+  ok(thin.on && thin.solid, `a paper-thin slice doesn't stop the engine (${JSON.stringify(thin)})`);
   // the lobby has things of its own; B stays and its things are not touched
   const room = await A.evaluate(async () => { await window.__proto.G.setMap('lobby'); await X.frames(80); return { n: X.props().length, keys: X.props().map((T) => T.key), off: Math.max(...X.props().map((T) => T.mesh.position.distanceTo(T.home.p))) }; });
   ok(room.n === 12 && room.keys.every((k) => k < -100) && room.off < 0.03, `the lobby has its own loose things (${JSON.stringify({ n: room.n, off: room.off })})`);
@@ -1353,6 +1382,7 @@ async function arenaChecks(browser) {
   const nA = await nr(A), nB = await nr(B);
   ok(rooms.get('arena-public-1')?.members.size === 2 && await until(B, () => X.d.game.ph === 'vote') && await A.evaluate(() => X.d.game.ph === 'vote' && X.d.area === X.d.lobby), 'Arena: two apes in its lobby, the vote opens');
   // both put a hand on the second picture (The Meatworks)
+  await A.evaluate(() => { X.d.game.t = 20; });   // (getting here takes a slow machine most of the vote's 20 s: then the match started before B's hand was there)
   for (const p of [A, B]) await p.evaluate(async () => {
     const q = X.d.lobby.panels[1].pic.position;
     await X.head(q.x, 0, q.z + 0.75);
@@ -1361,6 +1391,7 @@ async function arenaChecks(browser) {
     await X.hand('right', [q.x + 0.2, 0.6, q.z + 0.5]);
   });
   const voted = await until(A, () => Object.values(X.d.game.votes).join() === '1,1') && await until(B, () => X.d.game.votes[window.__net.net.myNr] === 1);
+  if (!voted) console.log('  vote', JSON.stringify(await Promise.all([A, B].map((p) => p.evaluate(() => ({ ph: X.d.game.ph, t: X.d.game.t, votes: X.d.game.votes, me: window.__net.net.myNr, at: X.d.lobby.panels[1].pic.position.toArray(), hands: window.__proto.hands.map((h) => h.pos.toArray().map((v) => +v.toFixed(2))) }))))));
   ok(voted && await A.evaluate(() => X.d.game.t) <= 5, 'a hand on a picture votes for it; everyone voted: the match starts in 5 s');
   const inMap = await until(A, () => X.d.area === X.d.maps[1], 12000) && await until(B, () => X.d.area === X.d.maps[1] && X.d.game.ph === 'match', 5000);
   const spots = await Promise.all([A, B].map((p) => p.evaluate(() => window.__net.G.camera.getWorldPosition(X.V([0, 0, 0])).toArray())));
@@ -1567,16 +1598,20 @@ const FUZZ = `window.fuzz = async (seed, secs, maps) => {
     if (window.__map === 'playground' && P.armory) for (const p of P.armory.debug.pads) for (const dy of [0, 0.3]) out.push(['pad ' + p.kind, [p.pos.x, p.pos.y + dy, p.pos.z]]);
     if (window.__map === 'arena' && P.arena) for (const p of (X.d.area?.pads ?? X.d.pads ?? [])) out.push(['pad ' + p.kind, p.pos.toArray()]);
     if (window.__map === 'baboon' && P.baboon?.scanner) out.push(['scanner', at(P.baboon.scanner.dockProp)]);
+    for (const T of G.phys.things.values()) if (T.prop && T.rb) out.push(['thing ' + T.kind, at(T.mesh)]);
     for (const c of G.colliders) if (R() < 0.05) out.push(['box', [c.min.x + R() * (c.max.x - c.min.x), Math.min(2, c.max.y), c.min.z + R() * (c.max.z - c.min.z)]]);
     for (const b of P.mapButtons ?? []) if (R() < 0.2 && b.pos) out.push(['button', b.pos.toArray()]);
     for (const r of window.__net.remotes.players.values()) for (const S of ['L', 'R']) if (r.hands?.[S] && num(r.hands[S])) out.push(['player', r.hands[S].toArray()], ['player', r.hands[S].toArray().map((v, k) => v + (k === 1 ? 0.3 : 0.2 * (R() - 0.5)))]);
     if (window.__map === 'arena' && P.arena) for (const it of X.d.items.values()) out.push(['item ' + it.kind, at(it.mesh)], ['item ' + it.kind, at(it.mesh)]);
     return out;
   };
+  window.__doing = () => window.__map + ': ' + log.slice(-2).join(', ');
   const check = () => {
     if (!num(P.rig.position) || !num(P.velocity)) bad.push('rig NaN');
     if (P.rig.position.y < -25) bad.push('fell out of the world ' + P.rig.position.toArray().map((v) => v.toFixed(1)));
     for (const b of G.bodies) if (!num(b.obj.position) || (b.rag && b.rag.links.some((l) => !num(l.x) || !Number.isFinite(l.q.w)))) { bad.push('body NaN ' + (b.ape?.id ?? '') + ' ' + (b.pieces?.map((q) => q.name) ?? '')); break; }
+    for (const T of G.phys.things.values()) if (T.rb && (!num(T.rb.translation()) || !T.prop && !T.item)) bad.push('thing NaN ' + T.kind);
+    for (const T of G.phys.things.values()) { T.light = T.prop && T.rb && !T.held.length && !T.aim && T.rb.gravityScale() !== 1 ? (T.light ?? 0) + 1 : 0; if (T.light > 4) bad.push('thing without weight ' + T.key); }
     if (bad.length) { throw new Error(bad.join('; ') + ' after ' + log.slice(-14).join(', ')); }
   };
   const seen = new Set();
@@ -1591,7 +1626,7 @@ const FUZZ = `window.fuzz = async (seed, secs, maps) => {
   while (performance.now() - t0 < secs * 1000) {
     n++; nudge();
     if (performance.now() > mapAt && mi < maps.length - 1) { await go(maps[++mi]); mapAt += 1e3 * secs / maps.length; }
-    const all = spots(), side = pick(hands), a = R(), near = R() < 0.35 ? all.filter((o) => /player|item|pad/.test(o[0])) : [], to = near.length ? pick(near) : all.length ? pick(all) : ['none', [0, 0.5, 0]];
+    const all = spots(), side = pick(hands), a = R(), near = R() < 0.35 ? all.filter((o) => /player|item|pad|thing/.test(o[0])) : [], to = near.length ? pick(near) : all.length ? pick(all) : ['none', [0, 0.5, 0]];
     if (a < 0.3) { const [x, , z] = to[1], an = R() * 6.28; log.push('head by ' + to[0]); await X.head(x + Math.cos(an) * 0.6, Math.max(0, to[1][1] - 0.9), z + Math.sin(an) * 0.6, [-Math.cos(an), -Math.sin(an)]); }
     else if (a < 0.62) { log.push(side + ' to ' + to[0]); await X.hand(side, to[1].map((v) => v + (R() - 0.5) * 0.08), [R() - 0.5, R() - 0.5, R() - 0.5]); if (R() < 0.75) { log.push(side + ' grip'); await X.press(side, 'squeeze', 1); } }
     else if (a < 0.72) { log.push(side + ' trigger'); await X.press(side, 'trigger', 1); await X.press(side, 'trigger', 0); }
@@ -1610,13 +1645,31 @@ async function fuzzChecks(browser) {
   if (!process.env.IWER_JS) { console.log('  (no IWER_JS: skipped)'); return; }
   const iwer = fs.readFileSync(process.env.IWER_JS, 'utf8'), seed = +(process.env.SEED || 1), secs = +(process.env.SECS || 40);
   const maps = (process.env.MAP || 'playground,baboon,arena,lobby').split(',');
-  const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, undefined, iwer)));
+  const [A, B] = await Promise.all(['A', 'B'].map((n) => openClient(browser, n, process.env.LOADING ? '?map=playground&loading=1' : undefined, iwer, process.env.REAL ? null : FAST)));
   const errs = [];
   for (const [n, p] of [['A', A], ['B', B]]) { p.on('pageerror', (e) => errs.push(`${n} ${e.message} ${(e.stack || '').split('\n').slice(1, 6).join(' | ')}`)); p.on('console', (m) => { if (/FRAME ERROR|failed|NaN/.test(m.text())) errs.push(`${n} ${m.text()}`); }); }
   for (const p of [A, B]) { await p.waitForFunction(() => window.__proto.armory, null, { timeout: 120000 }); await enterVR(p); await p.evaluate(WEAPON_HELP + ';' + FUZZ); await p.evaluate(() => { const W = window.__net.G.wallet; W.equip(window.__net.G.lobby.beasts.stands[1].m); }); }   // (the monster with a tail)
   const res = await Promise.all([A, B].map((p, i) => p.evaluate(([s, t, m]) => window.fuzz(s, t, m), [seed * 2 + i, secs, maps]).catch((e) => ({ err: e.message.split('\n')[0] }))));
   const alive = await Promise.all([A, B].map((p) => p.evaluate(async () => { const f0 = window.__net.G.renderer.info.render.frame; await new Promise((r) => setTimeout(r, 1500)); return window.__net.G.renderer.info.render.frame - f0; })));
   console.log('  fuzz', JSON.stringify(res), 'frames after', alive.join());
+  if (process.env.LONG) for (const p of [A, B]) console.log('  longest frames (ms)', JSON.stringify(await p.evaluate(() => { const l = window.__long.filter((x) => x[1]); return { over12: l.length, over25: l.filter((x) => x[0] > 25).length, top: l.sort((a, b) => b[0] - a[0]).slice(0, 14) }; })));
+  // everything let go, and once it lies still both screens show the same (HICCUPS checks how that comes about; here: did anything get past it)
+  if (res.every((r) => !r.err)) {
+    for (const p of [A, B]) await p.evaluate(async () => { for (const h of ['left', 'right']) { await X.press(h, 'trigger', 0); await X.press(h, 'squeeze', 0); } });
+    const look = () => Promise.all([A, B].map((p) => p.evaluate(() => { const G = window.__net.G, r = (v) => Math.round(v * 5) / 5;
+      return { map: window.__proto.currentMap, things: [...G.phys.things.values()].filter((T) => T.prop && !T.piece).map((T) => [T.key, T.broken ? 'broken' : [T.mesh.position.x, T.mesh.position.y, T.mesh.position.z].map(r).join()]), pieces: [...G.phys.things.keys()].filter((k) => k <= -1000).length,
+        apes: G.bodies.filter((b) => b.ape).map((b) => b.ape.id + ':' + b.pieces.map((q) => q.name).sort().join('+')).sort(), held: G.hands.map((h) => !!(h.held || h.thing || h.piece)), floating: [...G.phys.things.values()].filter((T) => T.rb && T.rb.isSleeping() && T.rb.gravityScale() !== 1).map((T) => T.key) }; })));
+    let a, b, diff = [];
+    for (let i = 0; i < 12; i++) {
+      await sleep(2000); [a, b] = await look();
+      if (a.map !== b.map) break;
+      const of = new Map(b.things); diff = a.things.filter(([k, v]) => { const w = of.get(k); return v === 'broken' || w === 'broken' ? v !== w : Math.hypot(...v.split(',').map((x, i) => x - w.split(',')[i])) > 0.45; }).map(([k, v]) => `${k}: ${v} / ${of.get(k)}`);
+      const x = a.apes.filter((n) => !b.apes.includes(n)), y = b.apes.filter((n) => !a.apes.includes(n)); if (x.length || y.length) diff.push('apes', ...x.map((n) => 'A ' + n), ...y.map((n) => 'B ' + n));
+      if (!diff.length) break;
+    }
+    console.log('  after it', a.map, b.map, 'pieces', a.pieces, b.pieces, 'floating', a.floating.join(), b.floating.join(), 'held', a.held.join(), b.held.join(), diff.join(' | '));
+    ok(a.map !== b.map || !diff.length, 'both screens show the same things and bodies afterwards');
+  }
   for (const e of [...new Set(errs)].slice(0, 12)) console.log('  ERROR', e);
   ok(!errs.length && res.every((r) => !r.err) && alive.every((n) => n > 3), `${secs} s of anything on ${maps.join(', ')} (seed ${seed}): no errors, and the game still runs`);
 }

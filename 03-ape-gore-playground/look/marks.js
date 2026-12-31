@@ -93,17 +93,42 @@ export function createMarks(scene, props = null) {
   mesh.renderOrder = -1;                     // (before blood and smoke, after the solid things)
   scene.add(mesh);
   const queue = [];
-  let next = 0, used = 0, solids = null, solidsAt = -1e9;
+  let next = 0, used = 0, solids = null, solidsAt = -1e9, warmed = 0;
 
   // ---------- the surfaces you see: everything that takes the maps' light (look/surface.js marks its materials) ----------
   function surfaces() {
     const t = performance.now();
-    if (solids && t - solidsAt < 8000) return solids;
-    solids = []; solidsAt = t;
+    if (solids && t - solidsAt < 20000) return solids;
+    solids = []; solidsAt = t; warmed = 0;
     const plain = (o) => o.isMesh && !o.isSkinnedMesh && !o.isInstancedMesh && !o.isBatchedMesh && !Array.isArray(o.material) && !o.material.transparent;
     scene.traverse((o) => { if (plain(o) && o.material.userData.late !== undefined) solids.push(o); });
     props?.traverse((o) => { if (plain(o) && o.material.isMeshLambertMaterial && o.material.userData.late === undefined) solids.push(o); });
     return solids;
+  }
+  // A map's walls are merged into a few big shapes, and a mark is wanted in the middle of a fight: so every RUN triangles in a
+  // row have a box round them, and whole runs are passed over. Made a bit at a time once the map is there (step)
+  const RUN = 48, runs = new WeakMap();
+  function runsOf(g) {
+    let r = runs.get(g);
+    if (r) return r;
+    const a = g.attributes.position.array, ix = g.index?.array, n = ix ? ix.length : g.attributes.position.count;
+    r = new Float32Array(Math.ceil(n / 3 / RUN) * 6);
+    for (let o = 0, t0 = 0; t0 < n; t0 += RUN * 3, o += 6) {
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (let t = t0, e = Math.min(n, t0 + RUN * 3); t < e; t++) { const i = (ix ? ix[t] : t) * 3, x = a[i], y = a[i + 1], z = a[i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+      r[o] = x0; r[o + 1] = y0; r[o + 2] = z0; r[o + 3] = x1; r[o + 4] = y1; r[o + 5] = z1;
+    }
+    runs.set(g, r);
+    return r;
+  }
+  function warm() {
+    const list = surfaces();
+    for (let left = 6000; warmed < list.length && left > 0; warmed++) {
+      const g = list[warmed].geometry, p = g.attributes.position;
+      if (p.isInterleavedBufferAttribute || runs.has(g) || !shown(list[warmed])) continue;
+      if (!g.boundingBox) g.computeBoundingBox();
+      runsOf(g); left -= p.count;
+    }
   }
   const shown = (o) => { for (; o && o !== scene; o = o.parent) if (!o.visible) return false; return true; };
   const _i = new THREE.Matrix4(), _o = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3(), _n = new THREE.Vector3(), _box = new THREE.Box3(), _c = new THREE.Vector3(), _up = new THREE.Vector3(), _q = new THREE.Vector3();
@@ -118,7 +143,9 @@ export function createMarks(scene, props = null) {
       if (!g.boundingBox.intersectsBox(_box)) continue;
       const a = p.array, st = p.isInterleavedBufferAttribute ? 0 : 3, n = ix ? ix.length : p.count, lo = _box.min, hi = _box.max;
       if (!st) continue;
+      const r = runsOf(g);
       for (let t = 0; t < n; t += 3) {
+        if (t % (RUN * 3) === 0) { const o = t / (RUN * 3) * 6; if (r[o] > hi.x || r[o + 3] < lo.x || r[o + 1] > hi.y || r[o + 4] < lo.y || r[o + 2] > hi.z || r[o + 5] < lo.z) { t += RUN * 3 - 3; continue; } }
         const i = (ix ? ix[t] : t) * 3, j = (ix ? ix[t + 1] : t + 1) * 3, k = (ix ? ix[t + 2] : t + 2) * 3;
         if ((a[i] < lo.x && a[j] < lo.x && a[k] < lo.x) || (a[i] > hi.x && a[j] > hi.x && a[k] > hi.x) || (a[i + 1] < lo.y && a[j + 1] < lo.y && a[k + 1] < lo.y) || (a[i + 1] > hi.y && a[j + 1] > hi.y && a[k + 1] > hi.y)
           || (a[i + 2] < lo.z && a[j + 2] < lo.z && a[k + 2] < lo.z) || (a[i + 2] > hi.z && a[j + 2] > hi.z && a[k + 2] > hi.z)) continue;
@@ -199,7 +226,7 @@ export function createMarks(scene, props = null) {
     put(h.at, h.n, side(h.n, X), q.r * WIDE, q.r * WIDE, q.r, h.kind, 0);
   }
   // one a frame: a load of shot fills up over the next few
-  function step() { const q = queue.shift(); if (q) make(q); }
+  function step() { const q = queue.shift(); if (q) make(q); else if (!solids || warmed < solids.length) warm(); }
   const ok = (v) => Number.isFinite(v.x + v.y + v.z);
   // p: where the shot met a solid box; d: its way; r: the hole (m)
   function bullet(p, d, r) { if (queue.length < 60 && ok(p)) queue.push({ a: p.clone(), d: d.clone(), r }); }

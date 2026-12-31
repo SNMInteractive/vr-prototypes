@@ -2328,7 +2328,7 @@ function stepBody(b, dt) {
     for (const sp of b.samples) {
       _v.copy(sp).applyMatrix4(b.obj.matrixWorld);
       const d = bodyInCollider(_v, _c);
-      if (d > deepest) { deepest = d; _cn.copy(_c); _cp.copy(_v); }
+      if (d > deepest) { deepest = d; on = null; _cn.copy(_c); _cp.copy(_v); }
       if (loose) { const T = phys.inside(_v, _c, deepest); if (T) { deepest = phys.inside.depth; on = T; _cn.copy(_c); _cp.copy(_v); } }
     }
     if (!deepest) break;

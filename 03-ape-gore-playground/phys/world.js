@@ -62,7 +62,7 @@ export function createPhysics(D) {
   const byCol = new Map();             // collider handle -> the thing, or { b, L } for a part of an ape
   const sets = new Map();              // map name -> its props' list (props.js)
   const apes = new Map();              // body -> { rag, parts: [{ L, rb, col }], mode }
-  let here = null, props = 0, waiting = null;                     // the map whose props are in the world
+  let here = null, props = 0, waiting = [];                     // the map whose props are in the world
   const drives = new Map();            // collider handle -> what of yours it is (youIn)
   const bits = [];                     // the pieces of what broke, oldest first
   let cleared = -1e9;                  // when everything was last put back (ms)
@@ -88,10 +88,22 @@ export function createPhysics(D) {
 
   // ---------- things ----------
   // shape: [{ t: 'box', h: [x, y, z] } | { t: 'cyl', h, r } | { t: 'ball', r } | { t: 'hull', p: Float32Array }, at?: [x, y, z]]
+  // the skin round these points. The engine makes no shape of points that all lie in a plane or on a line (a thin slice cut off a
+  // dummy), and only says so with an error once it is used: then it is the box round them
+  function hull(p, round = 0) {
+    const desc = round ? R.ColliderDesc.roundConvexHull(p, round) : R.ColliderDesc.convexHull(p);
+    let raw = null;
+    try { raw = desc?.shape.intoRaw(); } catch (e) { /* the box */ }
+    if (raw) { desc.shape.intoRaw = () => raw; return desc; }     // (made once, and used by createCollider)
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < p.length; i++) { lo[i % 3] = Math.min(lo[i % 3], p[i]); hi[i % 3] = Math.max(hi[i % 3], p[i]); }
+    if (!lo.every(Number.isFinite) || !hi.every(Number.isFinite)) return R.ColliderDesc.ball(0.03);
+    return R.ColliderDesc.cuboid(...lo.map((a, k) => Math.max(0.008, (hi[k] - a) / 2))).setTranslation(...lo.map((a, k) => (a + hi[k]) / 2));
+  }
   function descOf(s) {
     const c = s.t === 'box' ? R.ColliderDesc.roundCuboid(s.h[0] - 0.008, s.h[1] - 0.008, s.h[2] - 0.008, 0.008)
       : s.t === 'cyl' ? R.ColliderDesc.roundCylinder(s.h - 0.01, s.r - 0.01, 0.01)
-        : s.t === 'ball' ? R.ColliderDesc.ball(s.r) : R.ColliderDesc.roundConvexHull(s.p, 0.004) ?? R.ColliderDesc.ball(0.03);
+        : s.t === 'ball' ? R.ColliderDesc.ball(s.r) : hull(s.p, 0.004);
     if (s.at) c.setTranslation(...s.at);
     return c;
   }
@@ -104,7 +116,7 @@ export function createPhysics(D) {
       byCol.set(c.handle, T);
       return c;
     });
-    T.v = new THREE.Vector3(); T.was = new THREE.Vector3(); T.knock = 0; T.group = null;
+    T.v = new THREE.Vector3(); T.was = new THREE.Vector3(); T.knock = 0; T.group = null; T.g1 = 1;
   }
   function unbuild(T) {
     for (const c of T.cols ?? []) byCol.delete(c.handle);
@@ -144,6 +156,7 @@ export function createPhysics(D) {
     for (const H of p.held) H.h.thing = null;
     p.held.length = 0; p.owner = null; p.moved = false; p.aim = null; p.said = true;
     if (!p.rb) return;
+    weigh(p);
     p.rb.setTranslation(p.home.p, true); p.rb.setRotation(p.home.q, true); p.rb.setLinvel(ZERO, true); p.rb.setAngvel(ZERO, true);
     p.mesh.position.copy(p.home.p); p.mesh.quaternion.copy(p.home.q); p.mesh.updateMatrixWorld(true);
     p.v.set(0, 0, 0); p.rb.sleep();
@@ -159,6 +172,8 @@ export function createPhysics(D) {
   }
   function hurt(T, k) { if (T.bits && !T.broken && T.rb && k > 0 && (T.owner === me() || (T.owner == null && master()))) { T.harm += k; if (T.harm >= 1 && !breaking.includes(T)) breaking.push(T); } }
   const breaking = [];
+  // in someone else's hand it hangs from what they say; else it falls (T.aim goes in many places, so this is asked every step)
+  function weigh(T) { const g = T.aim?.held && !T.held.length ? 0 : 1; if (g !== T.g1) { T.g1 = g; T.rb.setGravityScale(g, true); } }
   function shatter(T, mine = true) {
     if (T.broken || !T.rb || !T.bits) return;
     for (const H of [...T.held]) { release(H.h); if (mine) { D.feel.play(H.h, 'chop', 0.7); D.pulse(H.h, 0.8, 70); } }
@@ -184,7 +199,7 @@ export function createPhysics(D) {
     D.dust(T.kind, T.mesh.position, hit, T.mass > 9 ? 16 : 9);
     T.hitDir = null;
   }
-  function reset() { for (const p of [...bits]) sweep(p); breaking.length = 0; cleared = performance.now(); for (const T of things.values()) if (T.prop) home(T); }
+  function reset() { waiting.length = 0; later = null; for (const p of [...bits]) sweep(p); breaking.length = 0; cleared = performance.now(); for (const T of things.values()) if (T.prop) home(T); }
 
   // a weapon let go of (weapons/arms.js): it: { p, v, mesh }, slices: its shape. mine: thrown from here
   function addItem(it, slices, { mass = 2, quat, spin, mine = false, from = null, bounce = 0.12, friction = 0.6 }) {
@@ -192,7 +207,7 @@ export function createPhysics(D) {
     dropItem(it);
     const T = { key: it.id, item: it, mass, bounce, friction, shape: slices.map((p) => { const b = new THREE.Box3().setFromArray(p).getSize(v1); return { t: 'hull', p: new Float32Array(p), vol: Math.max(1e-6, (b.x + 0.008) * (b.y + 0.008) * (b.z + 0.008)) }; }), held: [], owner: mine ? me() : from, spinDamp: 0.6, moved: true };
     build(T, it.p, quat);
-    T.rb.setGravityScale(1, true); T.rb.setLinvel(it.v, true); if (spin) T.rb.setAngvel(spin, true);
+    T.rb.setLinvel(it.v, true); if (spin) T.rb.setAngvel(spin, true);
     T.v.copy(it.v);
     things.set(T.key, T);
     return T;
@@ -203,7 +218,7 @@ export function createPhysics(D) {
   function hullOf(L) {
     const p = new Float32Array(L.samples.length * 3);
     L.samples.forEach((s, i) => { p[i * 3] = s.x; p[i * 3 + 1] = s.y; p[i * 3 + 2] = s.z; });
-    return (L.samples.length > 3 ? R.ColliderDesc.convexHull(p) : null) ?? R.ColliderDesc.ball(0.03);
+    return L.samples.length > 3 ? hull(p) : R.ColliderDesc.ball(0.03);
   }
   function makeApe(b) {
     if (b.pinned && !b.stand) D.ragFromNodes(b);
@@ -349,7 +364,7 @@ export function createPhysics(D) {
       if (!H) continue;
       const slices = D.shapeOf(H.kind);
       if (!slices?.length) continue;
-      const d = driver(name, () => slices.map((p) => (R.ColliderDesc.roundConvexHull(new Float32Array(p), 0.006) ?? R.ColliderDesc.ball(0.02)).setMass(3 / slices.length)), 3);
+      const d = driver(name, () => slices.map((p) => hull(new Float32Array(p), 0.006).setMass(3 / slices.length)), 3);
       if (!d.of) { d.of = H; d.t = 0; d.h = H.h; d.heft = D.heft(H.kind); }
       if (first) d.t += dt;
       H.mesh.updateWorldMatrix(true, false);
@@ -633,7 +648,7 @@ export function createPhysics(D) {
   function impacts(dt) {
     let sounds = 0;
     for (const T of things.values()) {
-      if (!T.rb || T.rb.isSleeping()) { T.v?.set(0, 0, 0); continue; }
+      if (!T.rb || T.rb.isSleeping()) { T.v?.set(0, 0, 0); T.quiet = 0; if (T.mark) T.mark.t = time; continue; }   // (its rest starts anew: counted on, the next knock was over before it began)
       const lv = T.rb.linvel(), dv = v1.set(lv.x, lv.y, lv.z).sub(T.was); dv.y += PHYS.gravity * dt;
       drag(T, dt, dv.y / (PHYS.gravity * dt));
       const k = T.held.length ? 0 : dv.length(), was = v2.copy(T.was), speed = was.length();
@@ -707,6 +722,7 @@ export function createPhysics(D) {
     const sees = !master();
     for (const T of things.values()) {
       if (T.rb && T.prop && sees) settle(T, dt);
+      if (T.held.length && T.owner !== me()) claim(T);           // (you took it while it was in their hand: yours when they let go)
       if (!T.rb || T.rb.isSleeping()) continue;
       T.moved = true; T.said = false;
       if (T.owner !== me()) { if (T.owner != null && time - (T.aim?.t ?? -9) > 2) T.owner = null; continue; }
@@ -737,11 +753,19 @@ export function createPhysics(D) {
   }
   const gone = (T) => { const t = T.mesh.position, q = T.mesh.quaternion; return [T.key, 3, mm(t.x), mm(t.y), mm(t.z), q4(q.x), q4(q.y), q4(q.z), q4(q.w)]; };
   const all = () => [...things.values()].filter((T) => T.prop && T.moved && (T.rb || T.broken)).map((T) => (T.broken ? gone(T) : pack(T, 1)));   // for someone who joins
+  // how everything lies, told to someone who has just come in. What is on another of the mode's maps waits until you get there
+  let later = null;
+  function catchUp(list, from) {
+    if (!Array.isArray(list)) return;
+    cleared = -1e9;                                             // (what is broken there is no late message from before a reset)
+    later = [list, from];
+    if (on && here === D.map()) fromNet(...later);
+  }
   function fromNet(list, from) {
     if (!Array.isArray(list)) return;
-    if (!on || here !== D.map()) { waiting = [list, from]; return; }
+    if (!on || here !== D.map()) { waiting.push([list, from]); if (waiting.length > 200) waiting.splice(1, 1); return; }   // (the first one says how everything lies when you join)
     for (const e of list) {
-      if (!Array.isArray(e) || !e.every(Number.isFinite)) continue;
+      if (!Array.isArray(e) || e.length < (e[1] === 1 || e[1] === 3 ? 9 : 15) || !e.every(Number.isFinite)) continue;
       const whole = things.get(e[1] === 3 ? e[0] : Math.trunc(e[0] / 1000));   // (a piece of something that is still whole here: that broke too)
       if (whole?.bits && !whole.broken && (e[1] === 3 || (e[0] <= -1000 && !things.has(e[0]))) && performance.now() - cleared > 300) {
         whole.owner = from;
@@ -758,7 +782,7 @@ export function createPhysics(D) {
       T.owner = from; T.moved = true; T.said = true;
       const p = new THREE.Vector3(e[2], e[3], e[4]).divideScalar(1000), q = new THREE.Quaternion(e[5], e[6], e[7], e[8]).normalize();
       T.sure = { p, q };
-      if (state === 1) { T.rb.setTranslation(p, true); T.rb.setRotation(q, true); T.rb.setLinvel(ZERO, true); T.rb.setAngvel(ZERO, true); T.rb.sleep(); T.owner = null; T.aim = null; T.v.set(0, 0, 0); show(T); continue; }
+      if (state === 1) { T.aim = null; weigh(T); T.rb.setTranslation(p, true); T.rb.setRotation(q, true); T.rb.setLinvel(ZERO, true); T.rb.setAngvel(ZERO, true); T.rb.sleep(); T.owner = null; T.v.set(0, 0, 0); show(T); continue; }
       T.aim = { p, q, v: new THREE.Vector3(e[9], e[10], e[11]).divideScalar(100), w: new THREE.Vector3(e[12], e[13], e[14]).divideScalar(100), t: time, held };
       if (p.distanceTo(T.rb.translation()) > 0.8) { T.rb.setTranslation(p, true); T.rb.setRotation(q, true); }
       T.rb.setLinvel(T.aim.v, true); T.rb.setAngvel(T.aim.w, true);
@@ -766,8 +790,7 @@ export function createPhysics(D) {
   }
   function follow(T, dt) {                                      // someone else's: on to where they say it is by now
     const A = T.aim, age = time - A.t;
-    if (age > 0.6) { T.aim = null; T.rb.setGravityScale(1, true); return; }
-    T.rb.setGravityScale(A.held ? 0 : 1, true);
+    if (age > 0.6) { T.aim = null; weigh(T); return; }
     const t = T.rb.translation(), k = A.held ? 9 : 5;
     v1.copy(A.p).addScaledVector(A.v, Math.min(age, 0.15)); if (!A.held) v1.y -= 0.5 * PHYS.gravity * Math.min(age, 0.15) ** 2 * (Math.abs(A.v.y) > 0.4 ? 1 : 0);
     v1.sub(t).multiplyScalar(k);
@@ -792,8 +815,8 @@ export function createPhysics(D) {
     time += dt;
     D.camera.getWorldPosition(eye);
     stepMap(dt);
-    if (here !== D.map()) enter(D.map());
-    if (waiting) { const w = waiting; waiting = null; fromNet(...w); }
+    if (here !== D.map()) { enter(D.map()); if (later) fromNet(...later); }
+    if (waiting.length) for (const w of waiting.splice(0)) fromNet(...w);
     const n = Math.min(PHYS.most, Math.max(1, Math.round(dt / PHYS.step))), h = dt / n;
     W.timestep = h;
     for (const { T, at, k } of loads) if (T.rb) T.rb.applyImpulseAtPoint(v1.set(0, -PHYS.me * PHYS.gravity * dt * k, 0), at, true);
@@ -805,6 +828,7 @@ export function createPhysics(D) {
       for (const T of things.values()) {
         if (!T.rb) continue;
         if (T.prop) regroup(T);
+        weigh(T);
         if (T.held.length) carry(T, h, jumped); else if (T.aim) follow(T, h);
         if (!T.rb.isSleeping()) T.was.copy(T.rb.linvel()); else T.was.set(0, 0, 0);
       }
@@ -837,7 +861,7 @@ export function createPhysics(D) {
   }).catch((e) => console.warn('no physics engine', e));
 
   return {
-    PHYS, ready, step, addProps, reset, addItem, dropItem, grab, release, holds, surface, still, load, cast, shot, blast, out, all, fromNet, things, apes, sets, take, nearBy, inside, shatter, hurt, bits,
+    PHYS, ready, step, addProps, reset, addItem, dropItem, grab, release, holds, surface, still, load, cast, shot, blast, out, all, fromNet, catchUp, things, apes, sets, take, nearBy, inside, shatter, hurt, bits,
     get on() { return on; }, get world() { return W; }, get near() { return near; },
     get time() { return time; },
   };

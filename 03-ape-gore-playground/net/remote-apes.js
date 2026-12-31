@@ -299,7 +299,7 @@ export function createRemoteApes(G) {
       if (inside !== !!p.inside) { p.inside = inside; showApe(p); }
       p.tag.position.copy(st.hp).y += 0.3;
       p.tag.visible = !p.look.hidden && !p.pd;
-      if (p.ape && p.ape.cos && p.ape.cos.mask !== (p.cos | 0)) p.ape.cos.set(p.cos | 0);
+      if (p.ape?.cos && p.worn !== (p.cos | 0)) p.ape.cos.set(p.worn = p.cos | 0).then(() => showApe(p));   // (asked once: a mask with two things in one place is not worn as it came; and a new hat on a hidden ape is hidden too)
       if (p.ape && p.ape.gaWas !== String(p.ga)) { p.ape.gaWas = String(p.ga); ['L', 'R'].forEach((S, i) => setGraft(p.ape.graft, S, p.ga?.[i] >= 0 ? p.ga[i] : null)); }
       if (p.ape) { poseApe(p.ape, st); ballRound(p); }
       if (p.ape && G.dryHand) for (const S of ['L', 'R']) G.dryHand(p.ape.handMeshes[S]?.userData.stain, dt);
