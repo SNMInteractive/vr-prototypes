@@ -330,8 +330,23 @@ export function createHunt(G, kit, X) {
     A.chest.add(mesh);
     stumps.push({ nr, S, mesh, upper: A.upper, t: 0, next: 0 });
   }
+  // an arm's fur: their coat, or the ape's they stole it from
+  function armCoat(nr, S) {
+    const g = nr === myNr() ? G.graft?.mine[S] : G.NET.remote?.(nr)?.ga?.[S === 'L' ? 0 : 1];
+    return g != null && g >= 0 ? g : nr === myNr() ? G.myColor : coatOf(nr);
+  }
   const STUMP_GEO = new THREE.SphereGeometry(0.045, 12, 8).scale(1, 0.8, 1);
+  // you find another arm and stick it on (gore/graft.js); the ape whose arm came back: nr's side S
+  const grafting = { regrow, say, myNr };
+  function regrow(nr, S) {
+    for (let i = stumps.length - 1; i >= 0; i--) if (stumps[i].nr === nr && stumps[i].S === S) { stumps[i].mesh.removeFromParent(); stumps.splice(i, 1); }
+    const L = lost.get(nr);
+    if (L) { L[S] = false; if (!L.L && !L.R) lost.delete(nr); }
+    if (nr === myNr()) G.LOST_ARMS[S] = false;
+  }
+  function growBack(nr) { for (const S of ['L', 'R']) if (lost.get(nr)?.[S]) regrow(nr, S); }   // (arms it stole stay)
   function stepStumps(dt) {
+    G.graft?.step(dt, grafting);
     for (const st of stumps) {
       st.t += dt;
       st.next -= dt;
@@ -344,6 +359,7 @@ export function createHunt(G, kit, X) {
   function markLost(nr, S) {
     const L = lost.get(nr) ?? { L: false, R: false };
     L[S] = true;
+    if (nr === myNr()) G.graft?.set(S, null);
     lost.set(nr, L);
     if (nr === myNr()) G.LOST_ARMS[S] = true;
     addStump(nr, S);
@@ -351,7 +367,7 @@ export function createHunt(G, kit, X) {
   function clearLost(nr) {   // nr: one ape's arms grow back (it died), or everyone's (no nr)
     for (let i = stumps.length - 1; i >= 0; i--) if (nr == null || stumps[i].nr === nr) { stumps[i].mesh.removeFromParent(); stumps.splice(i, 1); }
     if (nr == null) lost.clear(); else lost.delete(nr);
-    if (nr == null || nr === myNr()) G.LOST_ARMS.L = G.LOST_ARMS.R = false;
+    if (nr == null || nr === myNr()) { G.LOST_ARMS.L = G.LOST_ARMS.R = false; G.graft?.clear(); }
   }
 
   // you are the baboon and you grabbed: is there an ape in your hand? Then you hold it.
@@ -447,8 +463,9 @@ export function createHunt(G, kit, X) {
       h.holdingApe = null;
       delete H.parts[hs];
       H.pull0 = null;
+      const coat = armCoat(nr, S);
       markLost(nr, S);
-      spawnArm(id, coatOf(nr), S, _rh, yaw, h.pos, h);
+      spawnArm(id, coat, S, _rh, yaw, h.pos, h);
       G.NET.sendGame?.({ k: 'limb', v: nr, side: S, hs, id, x: r2(_rh.x), y: r2(_rh.y), z: r2(_rh.z), yaw: r2(yaw), at: [r2(h.pos.x), r2(h.pos.y), r2(h.pos.z)] });
       G.feel.play(h, 'limboff');
       say(`YOU TORE ${label(nr)}'S ARM OFF`, '', 2.5, '#ff8060');
@@ -679,9 +696,10 @@ export function createHunt(G, kit, X) {
   function applyLimb(d) {
     const H = holds.get(d.v);
     if (H) { delete H.parts[d.hs]; if (!holdSide(H)) holds.delete(d.v); }
+    const coat = armCoat(d.v, d.side);
     markLost(d.v, d.side);
     const head = _v3.set(d.x, d.y, d.z), at = d.at ? _v4.fromArray(d.at) : head;
-    spawnArm(d.id, d.v === myNr() ? G.myColor : coatOf(d.v), d.side, head, d.yaw, at, null);
+    spawnArm(d.id, coat, d.side, head, d.yaw, at, null);
     if (d.v === myNr()) {
       const h = myHand(d.side);
       if (h) { G.release(h); h.anchor = null; }
@@ -689,7 +707,7 @@ export function createHunt(G, kit, X) {
       X.hurt(d.cut);
       if (!holds.has(d.v)) dropMe(null);
       const both = G.LOST_ARMS.L && G.LOST_ARMS.R;
-      say(both ? 'BOTH YOUR ARMS ARE GONE' : d.cut ? 'YOUR ARM GOT CUT OFF' : 'YOUR ARM GOT TORN OFF', both ? 'YOU CAN\'T MOVE' : 'YOU CAN STILL MOVE WITH ONE HAND', 3.5);
+      say(both ? 'BOTH YOUR ARMS ARE GONE' : d.cut ? 'YOUR ARM GOT CUT OFF' : 'YOUR ARM GOT TORN OFF', both ? 'YOU CAN\'T MOVE' : 'FIND ANOTHER ONE AND STICK IT ON', 3.5);
     } else say(`${label(d.v)} LOST AN ARM`, '', 2, '#ff8060');
   }
   // a blade took your arm off (weapons/arms.js: the bloodglass sword): yours to say, everyone sees it fall
@@ -767,6 +785,7 @@ export function createHunt(G, kit, X) {
     else if (d.k === 'hold') applyHold(d);
     else if (d.k === 'drop') applyDrop(d);
     else if (d.k === 'limb') applyLimb(d);
+    else if (d.k === 'graft') G.graft?.onMessage(d, from, grafting);
     else return false;
     return true;
   }
@@ -778,7 +797,7 @@ export function createHunt(G, kit, X) {
   function hideRemotes() { for (const m of remoteMonsters.values()) m.dispose(); remoteMonsters.clear(); }
   return {
     makeMonster, prepare, drip, become: becomeBaboon, stepMine, stepRemotes, hideRemotes, stepStumps, onGrab, onRelease, onMessage, carryMe, placeHeld, dropAll, dropMe, noLonger,
-    clearLost, loseArm, makeCorpse, slay, pickPart, stepPull, stepBite, mouthOf, holds, lost, stumps, remoteMonsters, handSide, segDist, headYaw, GRAB,
+    clearLost, growBack, applyLimb, loseArm, makeCorpse, slay, pickPart, stepPull, stepBite, mouthOf, holds, lost, stumps, remoteMonsters, handSide, segDist, headYaw, GRAB,
     get on() { return iAmBaboon; }, get monster() { return myMonster; }, get mouthHead() { return mouthHead; },
   };
 }

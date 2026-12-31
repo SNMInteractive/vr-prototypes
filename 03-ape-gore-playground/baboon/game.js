@@ -32,12 +32,16 @@ import { buildLair } from './lair.js';
 import { buildCrypt } from './crypt.js';
 import { createNav } from './nav.js';
 import { createScanner } from './scanner.js';
+import { createFallen } from './fallen.js';
+import { createPlayDead } from './playdead.js';
+import { createPower } from './power.js';
 import { COATS } from '../net/remote-apes.js';
 
 const ROUND_TIME = 180, SPIN_TIME = 7, MAP_TIME = 6, WAIT_TIME = 5, END_TIME = 7;   // s
 // coins (wallet.js): what a round pays you. Alone you earn by staying out there while it hunts you, paid when you make
 // it back to the safe zone or die
-const PAY = { survived: 40, played: 10, kill: 15, monsterWon: 30, every: 4, alone: 60 };   // every: s to a coin, alone: at most this many a life
+const SKULL_TIME = 90;   // s alone out there with it, in one life, for its skull (trophies.js)
+const PAY = { power: 10, survived: 40, played: 10, kill: 15, monsterWon: 30, every: 4, alone: 60 };   // every: s to a coin, alone: at most this many a life
 // speeds in m/s: a little slower since Shady's playtest (were chase 4.6, walk 1.5, search 2.4)
 const AI0 = { chaseSpeed: 4.0, walkSpeed: 1.35, searchSpeed: 2.15, reach: 1.5, hitReach: 2.0, attackTime: 0.65, radius: 0.5, roarTime: 0.9 };
 // The computer Bonegrin's detect zone (Shady: "make him have a detect zone cuz instantly after you go out of
@@ -82,7 +86,7 @@ export async function createBaboonGame(G) {
   const coatOf = (nr) => G.NET.remote?.(nr)?.color ?? COATS[(nr - 1) % COATS.length];   // their own coat (the lobby's dye station)
   const myNr = () => G.NET.roster?.()?.me ?? 0;
 
-  const { SND, sound } = createSounds(G);
+  const { SND, buf, sound } = createSounds(G);
 
   const _eyeAt = new THREE.Vector3();
 
@@ -227,6 +231,21 @@ export async function createBaboonGame(G) {
     target: () => (game.ph === 'solo' ? (ai.m?.root.visible ? ai.m : null) : game.ph === 'round' ? remoteMonsters.get(game.pick) ?? null : null),
   });
   for (const m of maps) if (m !== map) m.colliders.push(...map.colliders.slice(lairOnly));   // (its table stands on every map)
+  const fallen = createFallen(G);   // the dead apes that lie about
+  const playdead = createPlayDead(G, {
+    say: (...a) => say(...a), map: () => map, fallen,
+    ready: () => active && !myDead && !hunt.on && (game.ph === 'round' || (game.ph === 'solo' && soloSpin <= 0)) && !map.inSafe(_eyeAt.x, _eyeAt.z),
+    saw: () => game.ph === 'solo' && CHASING.has(ai.state) && (ai.sees || ai.lostT < 2.5),
+  });
+  // the generator and the lights that go out (power.js)
+  const mineToSay = () => game.ph === 'solo' || isMaster();
+  const power = createPower(G, {
+    say: (...a) => say(...a), SND, buf, sound, map: () => map, mine: mineToSay, send: (d) => G.NET.sendGame?.(d), myNr, label: (nr) => wheelLabel(nr),
+    canPull: () => active && !myDead && !hunt.on, loud: (at) => aiHeard(at), hunter: () => hunt.on,
+    paid: () => { const n = G.wallet?.earn(PAY.power) ?? 0; return n ? `YOU DID IT  +${n} COINS` : 'YOU DID IT'; },
+  });
+  power.again = () => power.plan(90 + Math.random() * 60);
+  for (const m of maps) power.build(m);
   // the stage's wood and metal take the light of the map they stand on
   const props = [];
   stage.traverse((o) => { for (const k of ['wood', 'metal']) if (o.isMesh && o.material === map.MAT[k]) props.push([o, k]); });
@@ -234,6 +253,7 @@ export async function createBaboonGame(G) {
     const to = maps[i] ?? maps[0];
     game.map = maps.indexOf(to);
     if (map === to) return false;
+    power.reset();
     G.clearBodies();
     map.group.visible = false;
     map = to;
@@ -247,7 +267,7 @@ export async function createBaboonGame(G) {
   const online = () => { const r = roster(); return !!r && r.players.length >= 2; };
   const isMaster = () => { const r = roster(); return !!r && r.master === r.me; };
 
-  function stateMsg() { return { k: 'st', ph: game.ph, m: game.map, q: game.next, t: Math.round(game.tLeft * 10) / 10, o: game.order, p: game.pick, d: [...game.dead], w: game.win, s: game.seq }; }
+  function stateMsg() { return { k: 'st', ph: game.ph, m: game.map, q: game.next, t: Math.round(game.tLeft * 10) / 10, o: game.order, p: game.pick, d: [...game.dead], w: game.win, s: game.seq, l: power.on ? 1 : 0 }; }
   function broadcast() { G.NET.sendGame?.(stateMsg()); }
   function setPhase(ph, t, extra = {}) {
     const was = game.ph;
@@ -260,6 +280,7 @@ export async function createBaboonGame(G) {
     boardT = 0;
     const me = myNr();
     if (was === 'solo') payAlone();
+    if (game.ph !== 'round') power.reset();
     if (game.ph !== 'solo') { soloSpin = 0; if (switchMap(game.map)) { aiHide(); toSpawn(); if (game.ph !== 'spin') say(map.name, '', 3, '#ffd080'); } }
     if (game.ph === 'map') { game.spinT = MAP_TIME - game.tLeft; wheelTicks = -1; drawWheel(mapSlots); if (was !== 'map') say('SPINNING THE WHEEL', 'WHICH MAP WILL IT BE?', 3, '#ffd080'); }
     if (game.ph === 'spin') { game.spinT = SPIN_TIME - game.tLeft; wheelTicks = -1; drawWheel(apes(game.order)); if (was !== 'spin') say(map.name, 'WHO WILL BE THE MONSTER?', 3, '#ffd080'); }
@@ -269,6 +290,10 @@ export async function createBaboonGame(G) {
       hunt.clearLost();
       whip.reset();
       G.clearBodies();
+      fallen.lay(map, game.map);
+      playdead.reset();
+      power.reset();
+      if (mineToSay()) power.plan(40 + Math.random() * 30);
       myDead = false;
       setGhost(false);
       scanner.reset(true);   // a new match: the scanner back on the table with three scans
@@ -288,6 +313,7 @@ export async function createBaboonGame(G) {
     if (game.ph === 'end' && was === 'round') {
       const won = (game.win === 'baboon') === hunt.on;
       const paid = !played ? 0 : G.wallet?.earn(hunt.on ? PAY.played + kills * PAY.kill + (won ? PAY.monsterWon : 0) : won && !game.dead.has(me) ? PAY.survived : PAY.played) ?? 0;
+      if (played && !hunt.on && won && !game.dead.has(me)) setTimeout(() => G.trophies?.earn(monsterNow().nr, say), 5000);   // (after the score)
       played = false;
       say(game.win === 'baboon' ? `${monsterNow().name} WINS` : 'THE APES SURVIVED', (won ? 'YOU WIN' : 'YOU LOSE') + (paid ? `  +${paid} COINS` : ''), 5, won ? '#80ff90' : '#ff4a30');
       hunt.become(false);
@@ -306,6 +332,7 @@ export async function createBaboonGame(G) {
       const changed = was !== d.ph || game.pick !== d.p || game.map !== (d.m | 0);
       Object.assign(game, { ph: d.ph, map: d.m | 0, next: d.q | 0, tLeft: d.t, order: d.o || [], pick: d.p, dead: new Set(d.d || []), win: d.w, seq: d.s });
       if (changed) onPhase(changed && was === d.ph ? 'x' : was);
+      if (d.l !== undefined && game.ph === 'round') power.set(!!d.l);
       if (game.dead.has(myNr()) && !myDead && game.ph === 'round') die(null);
       boardT = 0;
     } else if (d.k === 'scd' || d.k === 'scg' || d.k === 'scs') {
@@ -319,6 +346,13 @@ export async function createBaboonGame(G) {
     } else if (d.k === 'ball') {
       if (from !== undefined && game.pick && from !== game.pick) return;
       applyBall({ ...d, from });
+    } else if (d.k === 'crank') {
+      if (game.ph === 'round') power.crank(from);
+    } else if (d.k === 'pw') {
+      const r = roster();
+      if (game.ph === 'round' && (!r || from === undefined || from === r.master)) power.set(!!d.on, d.by);
+    } else if (d.k === 'graft') {
+      if (d.v === from) hunt.onMessage(d, from);
     } else if (d.k === 'kill' || d.k === 'hold' || d.k === 'drop' || d.k === 'limb') {
       if (from !== undefined && game.pick && from !== game.pick && d.k !== 'kill') return;   // only the baboon picks apes up
       hunt.onMessage(d, from);
@@ -364,11 +398,11 @@ export async function createBaboonGame(G) {
   // your hands: the scanner, the baseball on your wrist, or an ape (hunt.js)
   function onGrab(h) {
     if (!active) return false;
-    return scanner.grab(h) || (hunt.on && game.ph === 'round' && takeBall(h)) || hunt.onGrab(h);
+    return scanner.grab(h) || power.grab(h) || (hunt.on && game.ph === 'round' && takeBall(h)) || hunt.onGrab(h);
   }
   function onRelease(h, teleporting = false) {
     if (scanner.held === h) return teleporting || scanner.release(h);   // a teleport doesn't make you drop it
-    return throwBall(h) || hunt.onRelease(h);
+    return power.release(h) || throwBall(h) || hunt.onRelease(h);
   }
   // how the others look this round: Bonegrin's ape hidden (the monster stands there), the dead see-through
   const lookedAt = new Set();
@@ -390,6 +424,7 @@ export async function createBaboonGame(G) {
     hunt.dropMe(null);
     scanner.reset(game.ph !== 'round');   // alone, each life is a match of its own
     hunt.clearLost(myNr());
+    playdead.reset();
     myDead = true;
     deadT = 0;
     G.setPlayerLook({ visible: false });
@@ -413,6 +448,7 @@ export async function createBaboonGame(G) {
   let kills = 0, played = false, soloT = 0, outside = false;   // yours this round; were you in it; s out there with it
   function startSolo() {
     aiHide();
+    power.reset(); playdead.reset();
     soloT = 0; outside = false;
     game.next = pickMap();
     soloSpin = MAP_TIME; wheelTicks = -1;
@@ -429,6 +465,8 @@ export async function createBaboonGame(G) {
     if (switchMap(game.next)) G.teleport(map.spawn, map.spawnYaw);
     scanner.reset(true);
     aiReset();
+    fallen.lay(map, maps.indexOf(map));
+    power.reset(); power.plan(50 + Math.random() * 30);
     say(map.name, `${monsterNow().name} HUNTS HERE. PRESS A FOR LIGHT`, 5);
     return false;
   }
@@ -443,6 +481,7 @@ export async function createBaboonGame(G) {
     if (!map.inSafe(_eyeAt.x, _eyeAt.z)) { outside = true; soloT += dt; return; }
     if (!outside) return;
     outside = false;
+    if (soloT >= SKULL_TIME) G.trophies?.earn(ai.m.monster.nr, say);   // out there with it that long, and back in one piece
     const n = payAlone();
     if (n) { say(`+${n} COINS`, `YOU HAVE ${G.wallet.coins}. THE STORE IS IN THE LOBBY`, 3, '#ffc940'); boardT = 0; }
   }
@@ -453,6 +492,7 @@ export async function createBaboonGame(G) {
   const aiMade = kits.map((k) => { const m = hunt.makeMonster(k); m.root.visible = false; return m; });   // (waiting hidden, so their shaders are built with the map's)
   function aiReset() {
     const M = monsterOf(map.monster);
+    ai.sniffT = 0;
     if (ai.m?.monster !== M) {   // this map's own monster: how it sees, hears and runs
       aiHide();
       ai.m = aiMade[M.nr];
@@ -526,8 +566,10 @@ export async function createBaboonGame(G) {
     hasMePrev = true;
     ai.sees = ai.hears = false;
     let fill = 0;
-    if (!myDead && !map.inSafe(_me.x, _me.z)) {
-      const d3 = Math.hypot(dist, dy), chasing = CHASING.has(ai.state), range = chasing ? SENSE.chaseSee : SENSE.see;
+    if (playdead.on && !playdead.fooled && !CHASING.has(ai.state)) playdead.fooled = true;   // (it lost you: from now on you are one more body)
+    const see = power.dark ? (G.flashlight?.on ? 1.1 : 0.6) : 1, hear = power.dark ? 1.25 : 1;   // in the dark it goes by its ears, and a light gives you away
+    if (!myDead && !playdead.fooled && !map.inSafe(_me.x, _me.z)) {
+      const d3 = Math.hypot(dist, dy), chasing = CHASING.has(ai.state), range = (chasing ? SENSE.chaseSee : SENSE.see) * see;
       if (d3 < SENSE.touch) { ai.sees = true; fill = 5; }
       else {
         const inFront = (dx * Math.sin(ai.yaw) + dz * Math.cos(ai.yaw)) / Math.max(dist, 1e-3) > SENSE.seeCos;
@@ -537,13 +579,20 @@ export async function createBaboonGame(G) {
           ai.sees = ai.los;
         }
         if (ai.sees) fill = (0.6 + 2.4 * (1 - d3 / range)) * (meSpeed > SENSE.fastSpeed ? 1.3 : 1);
-        if (d3 < SENSE.hear || (meSpeed > SENSE.fastSpeed && d3 < SENSE.hearFast)) { ai.hears = true; fill = Math.max(fill, meSpeed > SENSE.fastSpeed ? 1.1 : 0.5); }
+        if (d3 < SENSE.hear * hear || (meSpeed > SENSE.fastSpeed && d3 < SENSE.hearFast * hear)) { ai.hears = true; fill = Math.max(fill, meSpeed > SENSE.fastSpeed ? 1.1 : 0.5); }
       }
     }
     if (ai.sees) ai.seen.copy(_me);
     if (ai.hears && !ai.sees) ai.heard.set(_me.x + (Math.random() - 0.5) * 0.6, _me.y, _me.z + (Math.random() - 0.5) * 0.6);   // roughly where the sound came from
     // (coming to look, it stays curious longer; searching for you, it's quicker to spot you)
     ai.alert = fill > 0 ? Math.min(1, ai.alert + fill * dt * (ai.state === 'search' ? 2 : 1)) : Math.max(0, ai.alert - SENSE.drain * dt * (ai.state === 'look' ? 0.35 : 1));
+  }
+  // a noise out there (somebody at the generator): it comes to look
+  function aiHeard(at) {
+    if (game.ph !== 'solo' || soloSpin > 0 || !ai.m?.root.visible || !['idle', 'walk', 'look', 'search'].includes(ai.state)) return;
+    ai.state = 'look'; ai.t = 0; ai.arrived = false; ai.alert = Math.max(ai.alert, 0.95);
+    ai.heard.copy(at);
+    aiVoice('roar', 1.1, 0.6, 3);
   }
   // you got away into the safe zone: it loses interest and goes off somewhere far from it
   function aiGiveUp() {
@@ -678,7 +727,11 @@ export async function createBaboonGame(G) {
     sense(dt, dx, dz, dist, dy);
     const sensed = ai.sees || ai.hears;
     ai.roarT -= dt;
-    if (ai.state === 'idle' || ai.state === 'walk') {
+    ai.sniffT -= dt;
+    // you lie there playing dead: sooner or later it comes to have a sniff at you
+    if (playdead.fooled && ai.sniffT <= 0 && dist < 18 && (ai.state === 'idle' || ai.state === 'walk' || (ai.state === 'search' && ai.arrived)) && Math.random() < dt * 0.3) { ai.state = 'sniff'; ai.t = 0; ai.arrived = false; ai.sniffT = 30; ai.breathT = 0; }
+    if (ai.state === 'sniff') stepSniff(dt, dist, inSafe);
+    else if (ai.state === 'idle' || ai.state === 'walk') {
       if (ai.state === 'idle') {
         aiMove(_v2.set(0, 0, 0), 0, dt);
         ai.breathT -= dt;
@@ -750,12 +803,12 @@ export async function createBaboonGame(G) {
       if (myDead) { ai.state = 'walk'; ai.t = 0; aiPick(); }
       else if (inSafe) aiGiveUp();
       else if (ai.lostT > SENSE.lose) { ai.state = 'search'; ai.t = 0; ai.arrived = false; }
-      else if (dist < AI.reach && dy > -0.8 && dy < 1.9) { ai.state = 'attack'; ai.attack = { side: Math.random() < 0.5 ? 'L' : 'R', t: 0 }; aiVoice('roar', 1.8, 1.2, 4); }
+      else if (!playdead.fooled && dist < AI.reach && dy > -0.8 && dy < 1.9) { ai.state = 'attack'; ai.attack = { side: Math.random() < 0.5 ? 'L' : 'R', t: 0 }; aiVoice('roar', 1.8, 1.2, 4); }
     } else if (ai.state === 'attack') {
       aiMove(_v2.set(dx, 0, dz), 1.2, dt);
       const k0 = ai.attack.t;
       ai.attack.t = Math.min(1, ai.attack.t + dt / AI.attackTime);
-      if (k0 < 0.6 && ai.attack.t >= 0.6 && !myDead && dist < AI.hitReach && dy > -0.8 && dy < 2.1) aiKill();
+      if (k0 < 0.6 && ai.attack.t >= 0.6 && !myDead && dist < AI.hitReach && dy > -0.8 && dy < 2.1) aiStrike();
       if (ai.attack.t >= 1) { ai.state = myDead ? 'feast' : 'run'; ai.t = 0; }
     } else if (ai.state === 'throw') {   // a wind-up and a throw with its right arm
       aiMove(_v2.set(dx, 0, dz), 0.5, dt);
@@ -791,6 +844,25 @@ export async function createBaboonGame(G) {
     }
     poseAI(dt);
   }
+  // over you, breathing you in: keep still
+  function stepSniff(dt, dist, inSafe) {
+    if (!playdead.fooled) {   // you moved
+      if (inSafe || myDead) { aiGiveUp(); return; }
+      ai.alert = 1; ai.seen.copy(_me);
+      say('IT NOTICED YOU', 'RUN', 2, '#ff4a30');
+      aiNotice();
+      return;
+    }
+    if (!ai.arrived) {
+      aiMove(map.nav.toward(ai.pos, _me.x, _me.z, dt, _v2), AI.walkSpeed, dt);
+      if (dist < 1.25) { ai.arrived = true; ai.t = 0; ai.breathT = 0; } else if (ai.t > 20) { ai.state = 'walk'; ai.t = 0; aiPick(); }
+      return;
+    }
+    aiMove(_v2.set(0, 0, 0), 0, dt);
+    aiTurn(_me.x, _me.z, dt, 5, 2);
+    if ((ai.breathT -= dt) <= 0) { ai.breathT = 0.95; aiVoice('breath', 1.7, 1.25, 1.6); for (const h of G.hands) G.pulse(h, 0.25, 90); }
+    if (ai.t > 3.6) { ai.alert = 0; ai.state = 'walk'; ai.t = 0; aiVoice('grunt', 0.9, 0.8, 2); aiPick(true); }
+  }
   function poseAI(dt) {
     ai.m.root.position.copy(ai.pos);
     ai.m.root.rotation.set(0, ai.yaw, 0);
@@ -799,13 +871,13 @@ export async function createBaboonGame(G) {
     if (st === 'throw') st = 'attack';
     else if (st === 'whip') st = 'idle';
     else if (st === 'notice' || st === 'hurt') st = 'roar';
-    else if (st === 'look' || st === 'search') {
+    else if (st === 'look' || st === 'search' || st === 'sniff') {
       const still = ai.arrived || (st === 'look' && ai.t < 0.7);
       st = still ? 'idle' : 'walk';
       if (ai.state === 'search' && ai.arrived) {
         const a = ai.yaw + Math.sin(ai.t * 1.6) * 1.0;
         look = ai.lookAt.set(ai.pos.x + Math.sin(a) * 5, ai.pos.y + 1, ai.pos.z + Math.cos(a) * 5);
-      } else look = ai.sees ? _me : ai.state === 'look' ? ai.heard : ai.seen;
+      } else look = ai.sees || ai.state === 'sniff' ? _me : ai.state === 'look' ? ai.heard : ai.seen;
     } else if (st === 'idle' || st === 'walk') look = null;
     else if (st === 'run' && ai.lostT > 0.4) look = ai.seen;
     const J = ai.state === 'jump' ? ai.jump : null;
@@ -850,6 +922,24 @@ export async function createBaboonGame(G) {
       if (J.pt >= JUMP_LAND) { ai.state = 'run'; ai.t = 0; ai.stuck = 0; ai.jump = null; }
     }
     poseAI(dt);
+  }
+  // its swipe hit you: now and then it only gets an arm. It stops to eat that, so you can get away and find another
+  // one (gore/graft.js); the next time it has you
+  function aiStrike() {
+    const gone = G.LOST_ARMS, tear = ['head', 'L', 'R', 'body'].filter((k) => !gone[k])[(Math.random() * (gone.L || gone.R ? 3 : 4)) | 0];
+    if ((tear !== 'L' && tear !== 'R') || gone.L || gone.R) { aiKill(tear); return; }
+    aiTakeArm(tear);
+  }
+  function aiTakeArm(S) {
+    G.camera.getWorldPosition(_me);
+    if (map.inSafe(_me.x, _me.z)) return;
+    ai.m.clawWorld(ai.attack?.side ?? 'R', _v3);
+    hunt.applyLimb({ k: 'limb', v: myNr(), side: S, hs: '', id: 200000 + (aiKillN++ % 1000), x: _me.x, y: _me.y, z: _me.z, yaw: Math.atan2(_me.x - ai.pos.x, _me.z - ai.pos.z), at: _v3.toArray() });
+    aiVoice('chomp', 1.6, 1, 3);
+    _v.set(_me.x - ai.pos.x, 0, _me.z - ai.pos.z).setLength(4.2);
+    G.velocity.set(_v.x, 2.2, _v.z);
+    for (const h of G.hands) h.anchor = null;
+    ai.state = 'feast'; ai.t = 1.2; ai.alert = 0;
   }
   function aiKill(tear = ['head', 'L', 'R', 'body'][(Math.random() * 4) | 0], how = null) {
     G.camera.getWorldPosition(_me);
@@ -1161,6 +1251,7 @@ export async function createBaboonGame(G) {
     hunt.hideRemotes();
     for (const nr of lookedAt) G.NET.setRemoteLook?.(nr, {});
     lookedAt.clear();
+    fallen.clear(); playdead.reset(); power.hide();
     hideHud();
   }
   // The game's clocks (wait, wheel, round, death) run on wall time, so a client whose frame rate drops
@@ -1187,6 +1278,9 @@ export async function createBaboonGame(G) {
     stepLooks();
     hunt.stepRemotes(frameDt);
     hunt.stepStumps(frameDt);
+    fallen.step(frameDt);
+    playdead.step(frameDt);
+    power.step(dt, game.ph === 'round' || (game.ph === 'solo' && soloSpin <= 0));
     stepDeath(dt);
     scanner.step(frameDt);
     stepBanner(dt);
@@ -1201,11 +1295,11 @@ export async function createBaboonGame(G) {
     scanner.afterNet(dt);   // other apes' scanners in their hands as they are this frame
   }
   return {
-    get map() { return map; }, maps, stage, switchMap, enter, leave, step, afterNet, onMessage, onGrab, onRelease, punch, scanner, handGrip: scanner.handGrip, torchHand: scanner.torchHand,
+    get map() { return map; }, maps, stage, switchMap, enter, leave, step, afterNet, onMessage, onGrab, onRelease, punch, scanner, handGrip: (h) => scanner.handGrip(h) ?? power.grip(h), torchHand: scanner.torchHand,
     canRip: () => !active || (hunt.on && game.ph === 'round'),
     get game() { return game; }, get iAmBaboon() { return hunt.on; }, get ai() { return ai; }, get dead() { return myDead; }, get deaths() { return deaths; },
     debug: {
-      SND, becomeBaboon: hunt.become, setPhase, stepAI, aiKill, aiReset, skipWheel: (i) => { if (i >= 0) game.next = i; soloSpin = Math.min(soloSpin, 1e-3); }, get soloSpin() { return soloSpin; }, makeCorpse: hunt.makeCorpse, onGrab, pickPart: hunt.pickPart, GRAB: hunt.GRAB, onRelease, stepPull: hunt.stepPull, stepBite: hunt.stepBite, mouthOf: hunt.mouthOf,
+      fallen, playdead, power, aiTakeArm, aiStrike, sense, SND, becomeBaboon: hunt.become, setPhase, stepAI, aiKill, aiReset, skipWheel: (i) => { if (i >= 0) game.next = i; soloSpin = Math.min(soloSpin, 1e-3); }, get soloSpin() { return soloSpin; }, makeCorpse: hunt.makeCorpse, onGrab, pickPart: hunt.pickPart, GRAB: hunt.GRAB, onRelease, stepPull: hunt.stepPull, stepBite: hunt.stepBite, mouthOf: hunt.mouthOf,
       get mouthHead() { return hunt.mouthHead; }, holds: hunt.holds, lost: hunt.lost, stumps: hunt.stumps, balls, myBall, launchBall, whip, holder, startJump, aiThrow, wheel: disc, spinWheel, get monster() { return hunt.monster; }, remoteMonsters,
     },
   };

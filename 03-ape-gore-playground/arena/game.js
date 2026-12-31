@@ -203,6 +203,7 @@ export async function createArenaGame(G) {
       me.kills++;
       say(`YOU KILLED ${label(from)}`, `+${from === game.bg ? POINTS.bone : POINTS.ape}`, 2, '#ffd070');
       sound('killmark', G.camera.getWorldPosition(_v), 0.9, 1, 3);
+      if (from === game.bg) setTimeout(() => G.trophies?.earn(G.NET.remote?.(from)?.mon ?? 0, say), 2200);   // you killed the monster: its skull is yours
     }
   }
   function comeBack() {
@@ -523,6 +524,7 @@ export async function createArenaGame(G) {
     else if (arms.onMessage(d, from)) return;
     else if (d.k === 'died') { if (area !== lobby) onDied(d, from); }
     else if (d.k === 'eat') { sound('eat', _v.fromArray(d.a), 1.4, 1, 3); if (isMaster() && game.fr?.n === d.n) eaten(from); }
+    else if (d.k === 'graft') { if (d.v === from) hunt.onMessage(d, from); }
     else if (d.k === 'limb' && d.cut) { if (area !== lobby && d.v === from) hunt.onMessage(d, from); }
     else if (area !== lobby && from === game.bg) hunt.onMessage(d, from);   // only Bonegrin picks apes up and tears them
   }

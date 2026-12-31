@@ -131,6 +131,8 @@ import { createGoreSounds, LAYERS } from './gore/sounds.js';
 import { createFeel } from './gore/feel.js';
 import { createCutting } from './gore/cut.js';
 import { createBreaks, BREAK } from './gore/breaks.js';
+import { createTrophies } from './trophies.js';
+import { createGraft, graftWeights, graftUniforms } from './gore/graft.js';
 import { createTunnels } from './gore/tunnels.js';
 import { createHoles, holeMaterial } from './gore/holes.js';
 import { createMarks } from './look/marks.js';
@@ -659,7 +661,7 @@ function stepHandPose(hand, dt) {
   const b = gp?.buttons ?? [];
   const thumbDown = [3, 4, 5, 6].some((k) => b[k]?.touched || b[k]?.pressed);
   const target = { index: b[0]?.value ?? 0, big: b[1]?.value ?? 0, thumb: thumbDown ? 1 : 0 };
-  const held = HOOKS.handGrip?.(hand) ?? organs.grip(hand) ?? (hand.thing ? THING_GRIP : null) ?? (flashlight.on && flashlight.hand === hand ? TORCH_GRIP : null);   // the fist closes round what it holds: a weapon, the Bonegrin scanner (baboon/scanner.js), an organ, the torch
+  const held = HOOKS.handGrip?.(hand) ?? organs.grip(hand) ?? G.graft?.grip(hand) ?? (hand.thing ? THING_GRIP : null) ?? (flashlight.on && flashlight.hand === hand ? TORCH_GRIP : null);   // the fist closes round what it holds: a weapon, the Bonegrin scanner (baboon/scanner.js), an organ, the torch
   if (held) for (const f in target) if (held[f] !== undefined) target[f] = held.wide ? held[f] : Math.max(target[f], held[f]);   // (wide: the fingers stop on it, however hard you squeeze)
   const ah = hand.apeHand;
   const k = Math.min(1, dt * 22);
@@ -2083,7 +2085,7 @@ function attachHand(b, h) {
 
 // Hooks the baboon game (baboon/game.js) fills in: who may rip things, a grab that catches a player and
 // its release, and whether the baboon is carrying you (then it moves you, see stepLocomotion).
-const HOOKS = { stabbing: null, canRip: () => true, onGrab: null, onRelease: null, carried: false, jumps: 0, stun: 0, handGrip: null, torchHand: null, noRespawn: null };   // handGrip(hand): finger curls round a held thing; torchHand(): the hand the torch goes to; jumps: how often the rig has jumped (jumpRig)
+const HOOKS = { stabbing: null, canRip: () => true, onGrab: null, onRelease: null, carried: false, jumps: 0, stun: 0, handGrip: null, torchHand: null, noRespawn: null, lying: 0 };   // handGrip(hand): finger curls round a held thing; torchHand(): the hand the torch goes to; jumps: how often the rig has jumped (jumpRig)
 // Arms the baboon tore off you: that hand can't push, grab or be seen (posePlayerArm folds the arm away).
 const LOST_ARMS = { L: false, R: false };
 const sideOf = (h) => ((h.source ? h.handedness === 'left' : h.i === 0) ? 'L' : 'R');
@@ -2721,26 +2723,29 @@ const PLAYER_TONE_TEX = toneTex('assets/ape-player-tone.png');   // the players'
 // stain: the mesh has a per-vertex 'stain' (0..1 blood on it: your hands, see HAND BLOOD)
 // bloodMap: what has landed on this ape (gore/spatter.js), laid out like the tone map
 const SWELL = 0.011;   // m, how far the worst bruise stands out
-function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, stain = false, bloodMap = null, tones = TONE_TEX) {
+// graft: a player ape's stolen arms (gore/graft.js): their fur, by side
+function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, stain = false, bloodMap = null, tones = TONE_TEX, graft = null) {
   const mat = new THREE.MeshLambertMaterial({ color: fur, vertexColors: true, side: DS });
   mat.userData.skin = new THREE.Color(skin);
   mat.userData.skinHex = skin;
   mat.userData.bloodMap = { value: bloodMap };
   mat.userData.bloodNow = { value: 0 };   // (what green in it would be now: how old the blood is)
   mat.userData.open = { value: 0 };   // 1: this ape was cut open (gore/skins.js): the skin's inside is raw flesh, not dark fur
-  mat.userData.bloody = (map) => toneMat(mat.color.getHex(), mat.userData.skinHex, mouth, furInside, stain, map, tones);
+  mat.userData.bloody = (map) => toneMat(mat.color.getHex(), mat.userData.skinHex, mouth, furInside, stain, map, tones, graft);
   const mouthCol = new THREE.Color(mouth);
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { furMap: { value: FUR_TEX }, skinMap: { value: SKIN_TEX }, toneMap: { value: tones }, skinCol: { value: mat.userData.skin }, mouthCol: { value: mouthCol }, darkCol: { value: APE_DARK_COL } });
+    if (graft) { sh.uniforms.graftL = graft.L; sh.uniforms.graftR = graft.R; }
     if (bloodMap) { sh.uniforms.bloodMap = mat.userData.bloodMap; sh.uniforms.uOpen = mat.userData.open; sh.uniforms.bloodNow = mat.userData.bloodNow; }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 tone;\nattribute vec2 toneUv;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTriP = position; vTriN = normal; vTone = tone; vToneUv = toneUv;' + (stain ? '\nvStainD = stain;' : '') + (bloodMap ? `
       if (tone.z > 0.5) { vec4 bT = textureLod(bloodMap, toneUv, 0.0); transformed += normal * (bT.b * bT.b * ${SWELL} * (1.0 - bT.a)); }   // a bruise swells` : ''));
     if (bloodMap) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform sampler2D bloodMap;');
+    if (graft) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float graft;\nvarying float vGraft;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGraft = graft;');
     if (stain) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 stain;\nvarying vec2 vStainD;\n#define vStain vStainD.x');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying vec2 vStainD;\n#define vStain vStainD.x\n' : '') + (bloodMap ? 'uniform sampler2D bloodMap;\nuniform float uOpen;\nuniform float bloodNow;\nfloat bLay = 0.0, bOn = 0.0, bSw = 0.0;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
+      .replace('#include <common>', '#include <common>\n' + (stain ? 'varying vec2 vStainD;\n#define vStain vStainD.x\n' : '') + (graft ? 'varying float vGraft;\nuniform vec4 graftL, graftR;\n' : '') + (bloodMap ? 'uniform sampler2D bloodMap;\nuniform float uOpen;\nuniform float bloodNow;\nfloat bLay = 0.0, bOn = 0.0, bSw = 0.0;\n' : '') + 'float aWet = 0.0;\nvec3 aBump, aGlint = vec3(0.0);\nconst vec3 BLOOD_DRY = vec3(0.06, 0.004, 0.005);\nconst vec3 BLOOD_WET = vec3(0.15, 0.006, 0.01);\nfloat bHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\nfloat bNoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(mix(bHash(i), bHash(i + vec3(1,0,0)), f.x), mix(bHash(i + vec3(0,1,0)), bHash(i + vec3(1,1,0)), f.x), f.y),\n             mix(mix(bHash(i + vec3(0,0,1)), bHash(i + vec3(1,0,1)), f.x), mix(bHash(i + vec3(0,1,1)), bHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' + 'uniform sampler2D furMap;\nuniform sampler2D skinMap;\nuniform sampler2D toneMap;\nuniform vec3 skinCol;\nuniform vec3 mouthCol;\nuniform vec3 darkCol;\nvarying vec3 vTone;\nvarying vec2 vToneUv;\nvarying vec3 vTriP;\nvarying vec3 vTriN;')
       .replace('#include <map_fragment>', `
         vec3 tw = pow(abs(normalize(vTriN)), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
         vec3 furT = (texture2D(furMap, vTriP.zy * 7.0) * tw.x + texture2D(furMap, vTriP.xz * 7.0) * tw.y + texture2D(furMap, vTriP.xy * 7.0) * tw.z).rgb;
@@ -2752,7 +2757,13 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
           sk = mix(sk, smoothstep(0.5 - ta.x, 0.5 + ta.x, tm.r), vTone.z);
           dk = vTone.z * smoothstep(0.5 - ta.y, 0.5 + ta.y, tm.g);
         }
-        diffuseColor.rgb = mix(mix(mix(diffuseColor.rgb * furT, skinCol * skinT, sk), darkCol, dk), mouthCol, mo);${stain ? `
+${graft ? `
+        vec4 gF = vGraft > 0.0 ? graftL : graftR;   // a stolen arm: its own fur beyond a raw, sewn-up edge
+        float gA = abs(vGraft) - 1.0 + 0.022 * (bNoise(vTriP * 60.0) - 0.5), gS = gF.w * step(0.5, abs(vGraft)) * smoothstep(0.075, 0.068, abs(gA - 0.058) + 0.058);
+        float gT = gF.w * step(abs(abs(vGraft) - 1.058), 0.021) * smoothstep(0.80, 0.88, sin(dot(vTriP, vec3(170.0, 60.0, 170.0))));   // the thread
+        diffuseColor.rgb = mix(diffuseColor.rgb, gF.rgb, gF.w * step(0.058, gA));` : ''}
+        diffuseColor.rgb = mix(mix(mix(diffuseColor.rgb * furT, skinCol * skinT, sk), darkCol, dk), mouthCol, mo);${graft ? `
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.006, 0.01) * (0.55 + 0.9 * bNoise(vTriP * 120.0)), gS * 0.95); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012), gT); sk *= 1.0 - max(gS, gT);` : ''}${stain ? `
         // blood: soaks in blotchy along the fur's strands, fresh red where it's thick, dark where it's thin
         float bn = bNoise(vTriP * 55.0) * 0.65 + bNoise(vTriP * 160.0) * 0.35;
         float bm = smoothstep(0.18, 0.5, vStain * (0.45 + 1.1 * bn) + (furT.r - 0.78) * 0.5);
@@ -2819,7 +2830,7 @@ function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, sta
         }` : ''}
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => (furInside ? 'apeToneF' : 'apeTone') + (stain ? 'S' : '') + (bloodMap ? 'B' : '');
+  mat.customProgramCacheKey = () => (furInside ? 'apeToneF' : 'apeTone') + (stain ? 'S' : '') + (bloodMap ? 'B' : '') + (graft ? 'G' : '');
   return mat;
 }
 // dummy coats: bright cartoon colours (the player is the blue one)
@@ -4847,7 +4858,7 @@ function updateApe(headPos, headQuat, dt = 1 / 72) {
   _fwd.set(0, 0, -1).applyQuaternion(headQuat);
   const lean = THREE.MathUtils.clamp(BODY_LEAN.k * Math.asin(THREE.MathUtils.clamp(_fwd.y, -1, 1)), -BODY_LEAN.fwd, BODY_LEAN.back);
   apePitch += (lean - apePitch) * Math.min(1, dt * 8);
-  _yawQ.multiply(_leanQ.setFromAxisAngle(_xAxis, apePitch));
+  _yawQ.multiply(_leanQ.setFromAxisAngle(_xAxis, apePitch + (-1.4 - apePitch) * HOOKS.lying));   // (lying: flat on the ground, baboon/playdead.js)
   _yawQi.copy(_yawQ).invert();
   apeTorso.position.copy(HUMAN_NECK).applyQuaternion(headQuat).add(headPos).sub(_np.copy(HUMAN_NECK).applyQuaternion(_yawQ));
   apeTorso.quaternion.copy(_yawQ);
@@ -5238,6 +5249,7 @@ function buildApeTongue(headG, T) {
 // A flat face (json head.flat): the mouth is drawn on the skin and only stretches open, there is nothing in it
 const FLAT_MOUTH = { set() {}, parts: [] };
 
+const MY_GRAFT = graftUniforms();   // the fur of the arms you stole (gore/graft.js)
 function buildPlayerApe(root, info) {
   root.updateMatrixWorld(true);
   const V = (a) => new THREE.Vector3(...a);
@@ -5246,7 +5258,7 @@ function buildPlayerApe(root, info) {
   // forward under the head than in the model, so your shoulders sit nearer where your real ones are
   const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
   const body = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, false, false, CLEAN, PLAYER_TONE_TEX), mouthMat = furLambert(APE_MOUTH, SKIN_TEX, 9);
-  const bodyIn = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, true, false, CLEAN, PLAYER_TONE_TEX);   // the body: its inside reads as dark fur (the open wrist ends), not mouth red
+  const bodyIn = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, true, false, CLEAN, PLAYER_TONE_TEX, MY_GRAFT);   // the body: its inside reads as dark fur (the open wrist ends), not mouth red
   const bones = {}, palms = {};
   root.traverse((o) => {
     if (o.isBone) bones[o.name] = o;
@@ -5258,9 +5270,10 @@ function buildPlayerApe(root, info) {
     splitTone(o.geometry);
     let p = o; while (p && !/^SM_ApePlayer_hand_[LR]$/.test(p.name)) p = p.parent;
     if (p) {   // each hand has its own material: its palm and fingers tint while it holds a surface
-      o.material = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, false, true);   // (blood stains: HAND BLOOD)
+      o.material = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, false, true, null, TONE_TEX, MY_GRAFT);   // (blood stains: HAND BLOOD)
       palms[p.name.slice(-1)] = o;
     } else o.material = o.name === 'SM_ApePlayer_body' ? bodyIn : body;
+    if (p || o.material === bodyIn) graftWeights(o);
     if (o.isSkinnedMesh) o.frustumCulled = false;
   });
   // head (and jaw) and mouth, in the head group (origin between the eyes), on the head layer
@@ -5784,6 +5797,7 @@ function stepVoice(dt) {
 // three.js builds every shader for a light count, so a map with other lights rebuilt them all (a freeze of
 // seconds on the Quest), and each light left in the scene, even switched off, costs every pixel.
 const POOL_HOME = new Map();
+let mapPower = 1;   // how far the lights of the monster maps are on (baboon/power.js)
 function applyMapLights() {
   const pool = [lamp, ...(lobby?.lights ?? [])];
   for (const l of pool) {
@@ -5802,11 +5816,12 @@ function applyMapLights() {
     return;
   }
   if (currentMap !== 'baboon' || !baboonGame) return;
+  hemi.intensity = envNow.hemi * settings.brightness * (0.3 + 0.7 * mapPower);
   baboonGame.map.lights.forEach((src, i) => {
     const l = pool[i];
     if (!l) return;
     l.position.copy(src.position); l.color.copy(src.color);
-    l.distance = src.distance; l.decay = src.decay; l.intensity = src.intensity;
+    l.distance = src.distance; l.decay = src.decay; l.intensity = src.intensity * (i === 2 ? 0.55 + 0.45 * mapPower : mapPower);   // (2: the moon)
   });
 }
 // a lamp of the pool this map doesn't use, for a molotov's fire (weapons/fire.js), or null
@@ -6269,7 +6284,7 @@ const G = {
   lods, fewer, mergeStill, doze,
   NET, CLEAN, batches, arenaProps, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, feel, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
   marks,
-  toneMat, splitTone, furLambert, stainHand, handStain, dryHand, handHit, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
+  toneMat, graftWeights, myGraft: MY_GRAFT, splitTone, furLambert, stainHand, handStain, dryHand, handHit, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
   skinApeNeck, buildApeMouth, buildApeTongue, FLAT_MOUTH, PLAYER_TONE_TEX, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
@@ -6277,10 +6292,13 @@ const G = {
   punchFx: (...a) => punching.fx(...a),
   respawn, netGore, rebuildApe, wounds, reacting, holdHalves, flesh, spareLight, weaponPose: () => (currentMap === 'arena' ? arenaGame?.pose() : currentMap === 'roulette' ? rouletteGame?.pose() : currentMap === 'playground' ? armory?.pose() : 0) ?? 0, get duel() { return duel; },
   rig, velocity, HOOKS, LOST_ARMS, envMap: ENV_MAP, removeBody, disposeApe, ragFromNodes, fleshMat: M.flesh, setFlashlight, release,
+  trophies: createTrophies(),   // the skulls you have earned (trophies.js)
+  setMapPower: (k) => { mapPower = k; applyMapLights(); },
   setArea, useMonsterMap: (m) => { if (currentMap === 'baboon') { monsterMap(m); applyEnv(); } }, wallet: createWallet(),
   get currentMap() { return currentMap; }, get playerForm() { return playerForm; },
   get myCosmetics() { return MY_COSMETICS?.mask ?? 0; }, setMyCosmetics: (mask) => { settings.wear = mask; MY_COSMETICS?.set(mask); try { localStorage.setItem('ape-settings', JSON.stringify(settings)); } catch { /* ignore */ } }, COSMETICS, dressApe,
 };
+G.graft = createGraft(G);   // arms stolen from others (gore/graft.js)
 const duel = createDuel(G, { STAB, bladeWorld, bloody: wounds.bloody, skinAt, stabWound, wounds, send: sendGore });   // stabbing other players (gore/duel.js)
 const punching = createPunch({ react: reacting, hands, camera, flesh, wounds, dying, spatter, breaks, NET, emitBlood, playSound, feel, pulse, findPiece, bodyOfPiece, wetFist, send: sendGore, place: () => mapGame()?.punch ?? null, jumps: () => HOOKS.jumps,
   busy: (h) => !!(h.held || h.eye || h.thing || h.holdingApe || h.anchor || armLost(h) || playerForm || HOOKS.stun > 0 || HOOKS.carried || HOOKS.handGrip?.(h) || organs.grip(h)) });   // fists (gore/punch.js)

@@ -508,8 +508,12 @@ export function buildLair(scene) {
   }
   const ENV = { background: 0x0a0d14, fog: 0.0333, hemi: [0x4a5a80, 0x1c1812, 1.75], far: 52 };
   const stepSky = createNight(group, MOON, ENV.background), stepAir = createAir(group, fires, { n: 80, color: 0x1c222c, box: [9, 5, 9] });
+  const lamps = [M.lamp, M.redLamp].map((m) => [m, m.color.clone()]);
+  // how far the lamps are on, 0..1 (power.js): the lanterns, what they light, and the fires burn low
+  function dim(k) { surface.power.value = 0.06 + 0.94 * k; for (const [m, c] of lamps) m.color.copy(c).multiplyScalar(0.07 + 0.93 * k); stepAir.lit.value = 0.3 + 0.7 * k; }
   let piling = null, standing = null;
   return {
+    dim, generator: [12.6, -17.6, 0.6], fallen: [[-3, 8, 0.4], [6, 2, 2.2], [-11, -6, 4.4], [26, -5, 1.1], [1, -20, 3.2], [-28, -25, 5.3], [31, 24, 2.7]],   // (x, z, turn: power.js, fallen.js)
     ...B, MAT: M, lights, safe: SAFE, inSafe: (x, z, pad = 0) => Math.hypot(x - SAFE.x, z - SAFE.z) < SAFE.r + pad,
     piles, statues, loadPiles: () => (piling ??= placePiles(surface, group, piles)), loadStatues: () => (standing ??= placeStatues(surface, group, colliders, statues)),
     spawn: SPAWN, spawnYaw: 0, den: DEN, denYaw: Math.PI,

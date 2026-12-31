@@ -23,6 +23,7 @@ import { buildBoombox } from './boombox.js';
 import { buildStore } from './store.js';
 import { dressLobby } from './decor.js';
 import { buildMonsterStore } from './monsters.js';
+import { buildTrophies } from './trophies.js';
 import { makeSign, letters, handLine, daub, hewn, weave, wobble, createScribbles, leafShape, PAINT, THIN, MARKER, TYPED } from '../look/handmade.js';
 
 // ---- layout (m) ----
@@ -511,6 +512,7 @@ export function buildLobby(G) {
   }
   const decorGlows = dressLobby({ surface, put, collide, MAT, FACE, flames, LOBBY, HALL, SIDE, MODE, FOYER });
   const beasts = buildMonsterStore(G, { group, MAT, FACE, box2, put, collide, sign, place, torch, plant, ROOM: BEASTS });
+  const trophies = buildTrophies(G, { surface, sign, place, MAT, x: LOBBY.x0, y: 1.12, z: 1.45, yaw: FACE.east });
   bins = storeBins;
   const store = buildStore(G, { group, surface, MAT, FACE, box, box2, put, collide, sign, place, torch, plant, crate, barrel, round, vine, flames, ROOM: STORE, ENTRY, ARCH: STORE_ARCH });
   bins = lobbyBins;
@@ -637,7 +639,7 @@ export function buildLobby(G) {
   }
 
   return {
-    group, surface, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, lights: extraLights, setTree, buckets, dip, drawBoard, radio, store, beasts,
+    group, surface, colliders, spawn: LOBBY_SPAWN, spawnYaw: 0, step, setActive, lights: extraLights, setTree, buckets, dip, drawBoard, radio, store, beasts, trophies,
     terminal: { pos: new THREE.Vector3(LOBBY.x0 + 0.75, 0, -1.0), yaw: Math.PI / 2 },   // its front faces east, into the room
     env: { background: 0x0c0a08, fog: [10, 48], hemi: 1.4, hemiColors: [0xd8c8b0, 0x3a2a1c], lamp: 30, lampPos: new THREE.Vector3(0, LOBBY.h - 0.9, 0) },
     rooms: { LOBBY, HALL, SIDE, MODE, FOYER, ENTRY, STORE, BEASTS },
