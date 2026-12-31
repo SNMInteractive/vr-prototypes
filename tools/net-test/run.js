@@ -268,9 +268,9 @@ async function torchChecks(A, B) {
   await B.evaluate(() => { window.__net.G.setFlashlight(false, true); });
   ok(await A.waitForFunction((n) => !window.__net.remotes.players.get(n).torch.visible, nr, { timeout: 20000 }).then(() => true, () => false), 'switched off, it is gone from B\'s hand');
   // a hat put on while its ape is out of sight (it is Bonegrin now) stays out of sight, and comes back with the ape
-  const hat = await B.evaluate(async () => { const R = window.__net.remotes, p = [...R.players.values()][0], seen = () => p.head.children.filter((c) => c.visible).length, wait = (ms) => new Promise((r) => setTimeout(r, ms)); const cos = p.cos;
+  const hat = await A.evaluate(async (n) => { const R = window.__net.remotes, p = R.players.get(n), seen = () => p.head.children.filter((c) => c.visible).length, wait = (ms) => new Promise((r) => setTimeout(r, ms)); const cos = p.cos;
     R.setLook(p.nr, { hidden: true }); const n0 = p.head.children.length; Object.defineProperty(p, 'cos', { get: () => 1 | 32, set() {}, configurable: true }); for (let i = 0; i < 60 && p.head.children.length < n0 + 2; i++) await wait(250); await wait(300); const out = { more: p.head.children.length - n0, hidden: seen() };
-    R.setLook(p.nr, {}); p.inside = null; await wait(600); out.back = seen(); delete p.cos; p.cos = cos; return out; });
+    R.setLook(p.nr, {}); p.inside = null; await wait(600); out.back = seen(); delete p.cos; p.cos = cos; return out; }, nr);
   ok(hat.more >= 2 && hat.hidden === 0 && hat.back > 2, `no hat floats about where a hidden ape is (${JSON.stringify(hat)})`);
 }
 
@@ -986,7 +986,7 @@ async function physChecks(browser) {
     await sleep(400);
     await B.evaluate(async (k) => { const T = X.t(k), h = window.__proto.hands.find((q) => q.handedness === 'left'), p = T.mesh.position; await X.head(p.x, 0, p.z - 0.7, [0, 1]); await X.hand('left', p.toArray()); X.ph.take(T, h); await X.frames(3); }, k);
     await A.evaluate(() => X.ph.release(window.__proto.hands.find((q) => q.handedness === 'left'))); await sleep(600);
-    await B.evaluate(() => X.ph.release(window.__proto.hands.find((q) => q.handedness === 'left'))); await sleep(2500);
+    await B.evaluate(() => X.ph.release(window.__proto.hands.find((q) => q.handedness === 'left'))); await rest(k); await sleep(1500);
     return Promise.all([A, B].map((p) => p.evaluate((k) => +X.pos(k)[1].toFixed(2), k)));
   })();
   ok(both.every((y) => y < 0.45) && Math.abs(both[0] - both[1]) < 0.06, `a crate that went from hand to hand falls (${both.join(', ')} m up)`);
@@ -1382,6 +1382,7 @@ async function arenaChecks(browser) {
   const nA = await nr(A), nB = await nr(B);
   ok(rooms.get('arena-public-1')?.members.size === 2 && await until(B, () => X.d.game.ph === 'vote') && await A.evaluate(() => X.d.game.ph === 'vote' && X.d.area === X.d.lobby), 'Arena: two apes in its lobby, the vote opens');
   // both put a hand on the second picture (The Meatworks)
+  await A.evaluate(() => { X.d.game.t = 20; });   // (getting here takes a slow machine most of the vote's 20 s: then the match started before B's hand was there)
   for (const p of [A, B]) await p.evaluate(async () => {
     const q = X.d.lobby.panels[1].pic.position;
     await X.head(q.x, 0, q.z + 0.75);
