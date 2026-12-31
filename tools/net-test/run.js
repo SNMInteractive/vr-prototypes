@@ -2861,12 +2861,12 @@ async function ideaRound(browser, iwer, until) {
   // its tongue is bent out along a curve: its front end, in the head frame, the face looking down -z)
   const seeTalk = () => B.evaluate(() => {
     const A_ = [...window.__net.remotes.players.values()][0].ape, tg = A_.mouth.tongue;
-    tg.geometry.computeBoundingBox();
+    tg?.geometry.computeBoundingBox();   // (a flat face has none: its drawn mouth only stretches)
     return { jawY: A_.jaw ? +A_.jaw.position.y.toFixed(3) : null, dropY: +(A_.headSk?.userData.mouthBone?.position.y ?? 0).toFixed(3),
-      tongueZ: A_.jaw ? +tg.position.z.toFixed(3) : +tg.geometry.boundingBox.min.z.toFixed(3),
+      tongueZ: A_.jaw ? +tg.position.z.toFixed(3) : !tg ? null : +tg.geometry.boundingBox.min.z.toFixed(3),
       neck: !!A_.rig.getObjectByName('neck_foot'), eyes: +(A_.rig.parent.getObjectByName('SM_ApeEye_L')?.scale.x ?? 0).toFixed(2) };
   });
-  const isOpen = (t) => (t.jawY != null ? t.jawY < -0.15 && t.tongueZ < -0.15 : t.dropY < -0.04 && t.tongueZ < -0.08);
+  const isOpen = (t) => (t.jawY != null ? t.jawY < -0.15 && t.tongueZ < -0.15 : t.dropY < -0.04 && (t.tongueZ == null || t.tongueZ < -0.08));
   let talk = await seeTalk();
   for (let i = 0; i < 20 && !(isOpen(talk) && talk.eyes > 1.2); i++) { await sleep(300); talk = await seeTalk(); }   // the level eases in (slowly on a busy machine)
   console.log('  B sees A talk', talk);
