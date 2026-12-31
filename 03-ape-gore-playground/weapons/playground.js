@@ -164,7 +164,7 @@ export function createArmory(G) {
     } else if (!me.dead && (G.LOST_ARMS.L || G.LOST_ARMS.R)) {   // an arm short: it grows back, unless both are gone, then you bleed out
       armT += dt;
       if (G.LOST_ARMS.L && G.LOST_ARMS.R && !G.HOOKS.carried) { me.hurt = 0; if ((me.hp -= BONE.bleed * dt) <= 0) duel.takeHit({ n: 1, p: 'body', s: 0, w: 0, a: arr(G.camera.getWorldPosition(_v)), d: [0, -1, 0] }, -1); }
-      else if (armT > BONE.regrow) { hunt.clearLost(myNr()); send({ k: 'grown' }); duel.say('YOUR ARM GREW BACK', '', 2, '#80ff90'); }
+      else if (armT > BONE.regrow) { hunt.growBack(myNr()); send({ k: 'grown' }); duel.say('YOUR ARM GREW BACK', '', 2, '#80ff90'); }
     }
     for (const nr of players()) {
       if (nr === myNr()) continue;
@@ -222,7 +222,8 @@ export function createArmory(G) {
     if (d.k === 'hi') { const r = roster(); if (r && r.master === r.me) send({ k: 'full', ...arms.list() }, [from]); } else if (d.k === 'full') arms.setList(d);
     else if (arms.onMessage(d, from)) return;
     else if (d.k === 'eat') bite(_mth.fromArray(d.a));
-    else if (d.k === 'grown') hunt?.clearLost(from);
+    else if (d.k === 'grown') hunt?.growBack(from);
+    else if (d.k === 'graft') { if (d.v === from) hunt?.onMessage(d, from); }
     else if (d.k === 'limb' && d.cut) { if (d.v === from) hunt?.onMessage(d, from); }
     else if (isBone(from) || was.has(from)) hunt?.onMessage(d, from);   // only Bonegrin picks apes up and tears them
   }

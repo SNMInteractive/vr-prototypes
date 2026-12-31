@@ -298,8 +298,12 @@ export function buildCrypt(scene) {
   surface.bakeVolume(B.colliders, lights.map((l) => l.position.toArray()));
   const beams = createBeams(B.group, SKY.map(([x, z, r]) => ({ x, y: H - 0.1, z, w: r * 1.7, d: r * 1.7, h: 6.6, color: 0x9cc8ee })));
   const stepAir = createAir(B.group, flames, { n: 80, color: 0x2c3634, box: [9, 5, 9] });
+  const shine = glow.opacity;
+  // the candles go out with the bulbs (power.js), 0..1: what they light and the floor mirrors too
+  function dim(k) { surface.power.value = k; stepAir.lit.value = k; glow.opacity = shine * k; }
   let piling = null, standing = null;
   return {
+    dim, generator: [-8.6, -14, Math.PI / 2], fallen: [[-1.2, 8.5, 0.5], [5.5, 2, 2.4], [-6, -9, 4.2], [0.6, -11, 1.4], [1.5, -20, 3.3]],   // (x, z, turn: power.js, fallen.js)
     ...B, MAT: M, lights, safe: SAFE, inSafe: (x, z, pad = 0) => Math.hypot(x - SAFE.x, z - SAFE.z) < SAFE.r + pad,
     piles, statues, loadPiles: () => (piling ??= placePiles(surface, B.group, piles)), loadStatues: () => (standing ??= placeStatues(surface, B.group, B.colliders, statues)),
     spawn: SPAWN, spawnYaw: 0, den: DEN, denYaw: Math.PI,

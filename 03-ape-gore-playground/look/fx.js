@@ -8,7 +8,7 @@ const noise = { value: NOISE.texture };
 
 // What fires and dust are drawn with: quads, each a place + size (aAt) and what it is (aKind.x: 0 a flame, 1 a round
 // glow, 2 an ember, 3 dust, 4 a glow lying on the ground; then three random numbers). Also used by weapons/fire.js.
-const flameUniforms = (dust) => ({ t: { value: 0 }, eye: { value: new THREE.Vector3() }, aNoise: noise, dustC: { value: new THREE.Color(dust?.color ?? 0) }, dustB: { value: new THREE.Vector3(...(dust?.box ?? [1, 1, 1])) } });
+const flameUniforms = (dust) => ({ t: { value: 0 }, lit: { value: 1 }, eye: { value: new THREE.Vector3() }, aNoise: noise, dustC: { value: new THREE.Color(dust?.color ?? 0) }, dustB: { value: new THREE.Vector3(...(dust?.box ?? [1, 1, 1])) } });
 export function flameMaterial(dust = null) {
   return new THREE.ShaderMaterial({
     uniforms: flameUniforms(dust), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
@@ -53,7 +53,7 @@ void main() {
 	gl_Position = projectionMatrix * mv;
 }`,
     fragmentShader: /* glsl */`
-uniform float t;
+uniform float t, lit;   // lit: how far the fires burn (0: blown out)
 uniform sampler2D aNoise;
 uniform vec3 dustC;
 varying vec2 vU;
@@ -86,6 +86,7 @@ void main() {
 		float d = smoothstep( 0.5, 0.1, length( q ) );
 		col = ( vK.x < 2.5 ? vec3( 1.0, 0.5, 0.14 ) : dustC ) * d * vA;
 	}
+	if ( vK.x < 2.5 ) col *= lit;
 	gl_FragColor = vec4( col, 1.0 );
 	#include <colorspace_fragment>
 }`,
@@ -113,7 +114,9 @@ export function createAir(parent, fires, dust = null) {
   const m = new THREE.Mesh(g, mat);
   m.frustumCulled = false; m.renderOrder = 5; m.userData.noShadow = true;
   parent.add(m);
-  return (dt, eye) => { U.t.value += dt; if (eye) U.eye.value.copy(eye); g.instanceCount = FX.value > 0 ? at.length : at.length - (dust?.n ?? 0); };
+  const step = (dt, eye) => { U.t.value += dt; if (eye) U.eye.value.copy(eye); g.instanceCount = FX.value > 0 ? at.length : at.length - (dust?.n ?? 0); };
+  step.lit = U.lit;
+  return step;
 }
 
 // the evening over the pit: a low sun behind torn clouds that drift, far ridges and ruins against the glow

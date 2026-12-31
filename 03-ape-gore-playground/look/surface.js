@@ -29,7 +29,7 @@ varying vec3 vAW;
 uniform sampler2D aNoise;
 uniform highp sampler3D aVol;
 uniform vec3 aVol0, aVolS, aFootC;
-uniform float aFX, aOff;
+uniform float aFX, aOff, aPower;   // (aPower: how far the lamps are on, 0..1: the light baked in and the ones mirrored)
 uniform vec4 aSurf, aFoot;   // shine, bump, grain size (1/m), stains; sand or dirt: height (m), amount at the foot, amount on top, grain amount
 uniform float aHard;
 #ifdef A_SUN
@@ -118,7 +118,7 @@ reflectedLight.directDiffuse *= 0.55 + 0.45 * aV.r;
 #ifdef A_GLOW
 	{
 		vec3 aE = texture( aGlow, ( vAW + aG * aOff - aVol0 ) * aVolS ).rgb;
-		reflectedLight.directDiffuse += aE * aE * GLOW_MAX * ( 0.68 + 0.32 * inverseTransformDirection( normal, viewMatrix ).y ) * BRDF_Lambert( diffuseColor.rgb );
+		reflectedLight.directDiffuse += aE * aE * GLOW_MAX * aPower * ( 0.68 + 0.32 * inverseTransformDirection( normal, viewMatrix ).y ) * BRDF_Lambert( diffuseColor.rgb );
 	}
 #endif
 `;
@@ -133,7 +133,7 @@ const SHINE = /* glsl */`
 		if ( r.y > 0.02 ) {
 			vec2 q = vAW.xz + r.xz * ( ( aLampY - vAW.y ) / max( r.y, 0.06 ) );
 			float f = 0.1 + 0.9 * pow( 1.0 - saturate( dot( nW, eW ) ), 3.0 );
-			outgoingLight += texture2D( aLamps, ( q - aLampR.xy ) * aLampR.zw, ( 1.0 - aPool ) * 3.0 ).rgb * f * min( aShine, 1.0 ) * ( 0.35 + 1.25 * aPool ) * aV.r;
+			outgoingLight += texture2D( aLamps, ( q - aLampR.xy ) * aLampR.zw, ( 1.0 - aPool ) * 3.0 ).rgb * f * aPower * min( aShine, 1.0 ) * ( 0.35 + 1.25 * aPool ) * aV.r;
 		}
 	}
 	#endif
@@ -156,7 +156,7 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
   vol.minFilter = vol.magFilter = THREE.LinearFilter;
   vol.needsUpdate = true;
   const U = {
-    aNoise: { value: NOISE.texture }, aVol: { value: vol }, aFX: FX, aOff: { value: cell * 0.85 },
+    aNoise: { value: NOISE.texture }, aVol: { value: vol }, aFX: FX, aPower: { value: 1 }, aOff: { value: cell * 0.85 },
     aVol0: { value: new THREE.Vector3(x0, y0, z0) }, aVolS: { value: new THREE.Vector3(1 / (nx * cell), 1 / (ny * cell), 1 / (nz * cell)) },
     aFootC: { value: new THREE.Color(foot.color) },
   };
@@ -313,5 +313,5 @@ export function createSurface({ box, cell, sun = -1, wide = false, foot, lamps =
     U.aSunM.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
     mat.dispose();
   }
-  return { mat, dress, bakeVolume, bakeSun };
+  return { power: U.aPower, mat, dress, bakeVolume, bakeSun };
 }

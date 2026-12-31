@@ -185,6 +185,7 @@ export function createDuel(G, D) {
       if (d.v === myNr()) takeHit(d, from);
     } else if (d.k === 'd') {
       if (G.currentMap !== 'playground') return;
+      if (d.by === myNr() && api.big(from)) setTimeout(() => G.trophies?.earn(0, say), 2400);   // (its skull, trophies.js)
       vanish(from);
       corpse(d, from);
       if (d.by === myNr()) say(`YOU KILLED APE ${from}`, d.w || d.s ? how(d) : '', 2.2, '#ffd070');
