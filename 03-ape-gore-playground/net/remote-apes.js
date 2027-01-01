@@ -112,8 +112,8 @@ export function createRemoteApes(G) {
     const eyes = V(info.eyes), hinge = V(info.jaw_hinge);
     const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
     const graft = graftUniforms();   // the arms they stole (gore/graft.js)
-    const body = G.toneMat(p.color, undefined, undefined, false, false, G.CLEAN, G.PLAYER_TONE_TEX), bodyIn = G.toneMat(p.color, undefined, undefined, true, false, G.CLEAN, G.PLAYER_TONE_TEX, graft);
-    const handMat = G.toneMat(p.color, undefined, undefined, false, true, null, undefined, graft);   // the hands carry blood stains (index.html HAND BLOOD)
+    const body = G.toneMat(p.color, undefined, undefined, false, false, G.CLEAN), bodyIn = G.toneMat(p.color, undefined, undefined, true, false, G.CLEAN, graft);
+    const handMat = G.toneMat(p.color, undefined, undefined, false, true, null, graft);   // the hands carry blood stains (index.html HAND BLOOD)
     const bones = {}, handMeshes = {};
     root.traverse((o) => {
       if (o.isBone) bones[o.name] = o;
@@ -141,7 +141,7 @@ export function createRemoteApes(G) {
       jawG.add(jaw);
       jaw.position.sub(hinge);
       mouthParts = G.buildApeMouth(headG, jawG, jawG.position, jaw);
-    } else mouthParts = info.head.flat ? G.FLAT_MOUTH : G.buildApeTongue(headG, info.head.tongue);   // the jaw is in the head's skin (index.html)
+    } else mouthParts = G.buildApeTongue(headG, info.head.tongue);   // the jaw is in the head's skin (index.html)
     const rig = root.getObjectByName('RIG_ApePlayer');
     p.group.add(rig);
     p.group.updateMatrixWorld(true);

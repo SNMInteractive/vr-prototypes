@@ -84,8 +84,7 @@ addEventListener('error', () => { document.getElementById('stuck')?.removeAttrib
   <label><input type="checkbox" id="goreLow"> Reduced gore</label>
   <details>
     <summary>Credits</summary>
-    <p><small>Player ape: <a href="https://sketchfab.com/3d-models/player-for-your-gorilla-tag-fangame-read-desc-ed1754bd64a14365b81aa959354c2367">Player for your gorilla tag fangame</a> by rpgt (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), with a new face, colours and rig for this game.</small></p>
-    <p><small>Dummy apes, Bonegrin, Gravetail, flashlight, skull pile, statue, hat, glasses, badge, coin and boombox: by Shady, made with Tripo, reworked for the game. Scanner model and the boombox music: Shady.</small></p>
+    <p><small>Apes, Bonegrin, Gravetail, flashlight, skull pile, statue, hat, glasses, badge, coin and boombox: by Shady, made with Tripo, reworked for the game. Scanner model and the boombox music: Shady.</small></p>
     <p><small>Organs: Z-Anatomy (CC BY-SA 4.0), from BodyParts3D, The Database Center for Life Science (CC BY-SA 2.1 Japan). Reshaped for this ape and shared under CC BY-SA 4.0, see <a href="assets/LICENSE-organs.md">the licence</a>.</small></p>
     <p><small>Lettering: Londrina Solid (Marcelo Magalhães), Saira Stencil One (Omnibus-Type) and VT323 (Peter Hull), SIL Open Font License. Permanent Marker (Font Diner) and Special Elite (Astigmatic), Apache License. Texts in <code>assets/fonts</code>.</small></p>
     <p><small>Physics: Rapier (Dimforge), Apache License, see <a href="phys/LICENSE-rapier.txt">the licence</a>.</small></p>
@@ -2714,9 +2713,8 @@ const furLambert = (color, tex, scale) => triplanar(new THREE.MeshLambertMateria
 const APE_SKIN = 0xc4c3c0, APE_MOUTH = 0x2c0707, APE_DARK = 0x141518;
 // his painted patches in his UVs (R light patches, G dark details: 0.5 on the edge), see splitTone
 const APE_DARK_COL = new THREE.Color(APE_DARK);
-const toneTex = (url) => { const t = new THREE.TextureLoader().load(url); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4; return t; };
-const TONE_TEX = toneTex('assets/ape-tone.png');                 // the dummies'
-const PLAYER_TONE_TEX = toneTex('assets/ape-player-tone.png');   // the players': face, belly, ears, nose and mouth (tools/blender/build_player_rpgt.py)
+const TONE_TEX = new THREE.TextureLoader().load('assets/ape-tone.png');
+TONE_TEX.flipY = false; TONE_TEX.colorSpace = THREE.NoColorSpace; TONE_TEX.anisotropy = 4;
 // furInside: the shell's inside faces draw as dark fur (the dummies: where a swinging arm's skin dips into
 // the body at the armpit, that reads as a crease; a torn joint gets its own cut faces). Otherwise they draw
 // as dark red flesh, for the inside of the mouth.
@@ -2724,17 +2722,17 @@ const PLAYER_TONE_TEX = toneTex('assets/ape-player-tone.png');   // the players'
 // bloodMap: what has landed on this ape (gore/spatter.js), laid out like the tone map
 const SWELL = 0.011;   // m, how far the worst bruise stands out
 // graft: a player ape's stolen arms (gore/graft.js): their fur, by side
-function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, stain = false, bloodMap = null, tones = TONE_TEX, graft = null) {
+function toneMat(fur, skin = APE_SKIN, mouth = APE_MOUTH, furInside = false, stain = false, bloodMap = null, graft = null) {
   const mat = new THREE.MeshLambertMaterial({ color: fur, vertexColors: true, side: DS });
   mat.userData.skin = new THREE.Color(skin);
   mat.userData.skinHex = skin;
   mat.userData.bloodMap = { value: bloodMap };
   mat.userData.bloodNow = { value: 0 };   // (what green in it would be now: how old the blood is)
   mat.userData.open = { value: 0 };   // 1: this ape was cut open (gore/skins.js): the skin's inside is raw flesh, not dark fur
-  mat.userData.bloody = (map) => toneMat(mat.color.getHex(), mat.userData.skinHex, mouth, furInside, stain, map, tones, graft);
+  mat.userData.bloody = (map) => toneMat(mat.color.getHex(), mat.userData.skinHex, mouth, furInside, stain, map, graft);
   const mouthCol = new THREE.Color(mouth);
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { furMap: { value: FUR_TEX }, skinMap: { value: SKIN_TEX }, toneMap: { value: tones }, skinCol: { value: mat.userData.skin }, mouthCol: { value: mouthCol }, darkCol: { value: APE_DARK_COL } });
+    Object.assign(sh.uniforms, { furMap: { value: FUR_TEX }, skinMap: { value: SKIN_TEX }, toneMap: { value: TONE_TEX }, skinCol: { value: mat.userData.skin }, mouthCol: { value: mouthCol }, darkCol: { value: APE_DARK_COL } });
     if (graft) { sh.uniforms.graftL = graft.L; sh.uniforms.graftR = graft.R; }
     if (bloodMap) { sh.uniforms.bloodMap = mat.userData.bloodMap; sh.uniforms.uOpen = mat.userData.open; sh.uniforms.bloodNow = mat.userData.bloodNow; }
     sh.vertexShader = sh.vertexShader
@@ -4836,7 +4834,6 @@ const APE_HEAD = { slitY: -0.12, mouthW: 0.092, mouthZ: 0, neckSkin: [-0.27, -0.
 function setApeHead(info) {
   const h = info?.head;
   if (h) for (const k of Object.keys(APE_HEAD)) if (k in h) APE_HEAD[k] = h[k];
-  if (h?.neckPivot) NECK_PIVOT.set(...h.neckPivot);
 }
 const _hr = new THREE.Vector3(), _np = new THREE.Vector3();
 let apeYaw = null, apePitch = 0;
@@ -4897,8 +4894,8 @@ function updateApe(headPos, headQuat, dt = 1 / 72) {
   });
 }
 
-// ---------- Your ape on the Blender body (assets/ape-player.glb: since Dec 30 the model Shady picked, by rpgt, CC BY 4.0,
-// see assets/LICENSE-player.md, fitted by tools/blender/build_player_rpgt.py; before it Shady's own) ----------
+// ---------- Your ape on the Blender body (assets/ape-player.glb: Shady's own model, made with Tripo, fitted and
+// restyled by tools/blender/build_player_shady.py; tools/blender/build_player.py builds the older SDF ape) ----------
 // The same ape as the dummies, rigged: a skinned body (chest, belly, upper arms, forearms), skinned
 // three-finger hands (three joints a finger) and a rigid head with a jaw. The head follows the headset,
 // the chest hangs under it (yaw only), the arms reach the hands by the two-bone IK above, the hand
@@ -5246,9 +5243,6 @@ function buildApeTongue(headG, T) {
   return { set, parts: [tongue], tongue };
 }
 
-// A flat face (json head.flat): the mouth is drawn on the skin and only stretches open, there is nothing in it
-const FLAT_MOUTH = { set() {}, parts: [] };
-
 const MY_GRAFT = graftUniforms();   // the fur of the arms you stole (gore/graft.js)
 function buildPlayerApe(root, info) {
   root.updateMatrixWorld(true);
@@ -5257,8 +5251,8 @@ function buildPlayerApe(root, info) {
   // the big cartoon head puts the eyes well in front of the shoulders; the body hangs 4 cm further
   // forward under the head than in the model, so your shoulders sit nearer where your real ones are
   const eyesB = eyes.clone().add(new THREE.Vector3(0, 0, info.body_fwd ?? 0.04));
-  const body = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, false, false, CLEAN, PLAYER_TONE_TEX), mouthMat = furLambert(APE_MOUTH, SKIN_TEX, 9);
-  const bodyIn = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, true, false, CLEAN, PLAYER_TONE_TEX, MY_GRAFT);   // the body: its inside reads as dark fur (the open wrist ends), not mouth red
+  const body = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, false, false, CLEAN), mouthMat = furLambert(APE_MOUTH, SKIN_TEX, 9);
+  const bodyIn = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, true, false, CLEAN, MY_GRAFT);   // the body: its inside reads as dark fur (the open wrist ends), not mouth red
   const bones = {}, palms = {};
   root.traverse((o) => {
     if (o.isBone) bones[o.name] = o;
@@ -5270,7 +5264,7 @@ function buildPlayerApe(root, info) {
     splitTone(o.geometry);
     let p = o; while (p && !/^SM_ApePlayer_hand_[LR]$/.test(p.name)) p = p.parent;
     if (p) {   // each hand has its own material: its palm and fingers tint while it holds a surface
-      o.material = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, false, true, null, TONE_TEX, MY_GRAFT);   // (blood stains: HAND BLOOD)
+      o.material = toneMat(APE.fur.color.getHex(), APE_SKIN, APE_MOUTH, false, true, null, MY_GRAFT);   // (blood stains: HAND BLOOD)
       palms[p.name.slice(-1)] = o;
     } else o.material = o.name === 'SM_ApePlayer_body' ? bodyIn : body;
     if (p || o.material === bodyIn) graftWeights(o);
@@ -5290,7 +5284,7 @@ function buildPlayerApe(root, info) {
     apeJaw.add(jaw);
     jaw.position.sub(hinge);
     mouthParts = buildApeMouth(apeHead, apeJaw, apeJaw.position, jaw);
-  } else mouthParts = info.head.flat ? FLAT_MOUTH : buildApeTongue(apeHead, info.head.tongue);   // the jaw is in the head's skin
+  } else mouthParts = buildApeTongue(apeHead, info.head.tongue);   // the jaw is in the head's skin
   apeHead.traverse((o) => o.layers.set(HEAD_LAYER));
   // body: hide the procedural torso and arms, show the skinned ones
   for (const c of apeTorso.children) c.visible = false;
@@ -6285,7 +6279,7 @@ const G = {
   NET, CLEAN, batches, arenaProps, spatter, holes, scene, camera, renderer, hands, bodies, friendLights, get colliders() { return playgroundColliders; }, world, settings, voice, listener, playSound, feel, pulse, ripApe, cutting, applyMapLights, resetDummies, ragNetPose, ragNetApply,
   marks,
   toneMat, graftWeights, myGraft: MY_GRAFT, splitTone, furLambert, stainHand, handStain, dryHand, handHit, SKIN_TEX, APE_MOUTH, CURL_ANGLES, get playerApe() { return PLAYER_APE; }, apeHead,
-  skinApeNeck, buildApeMouth, buildApeTongue, FLAT_MOUTH, PLAYER_TONE_TEX, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
+  skinApeNeck, buildApeMouth, buildApeTongue, TEETH_MAT, makeTalk, flattenBodyNeck, taperWristCuff, setApeHead, bodyYawFromHead, HUMAN_NECK, NECK_PIVOT, APE_SCALE,
   get flashlight() { return flashlight; }, flashDir: (out) => flashTarget.getWorldPosition(out).sub(flashLight.getWorldPosition(_tp)).normalize(),
   netStab, addDecal, emitBlood, spawnApe, attachHand, clearBodies, setPlayerForm, setPlayerLook, teleport, get myColor() { return APE.fur.color.getHex(); }, setMyColor,
   prewarm: (o) => prewarmShaders(o), makeMirror, makeMapButton, indexTip, makeModePicker, get modePickers() { return modePickers; }, setMap: (n) => setMap(n), lamp,
