@@ -27,19 +27,17 @@ OUT = args[0] if args and not args[0].startswith('--') else os.path.join(ASSETS,
 SIZE = 512 if QUICK else 1024
 MOST = 3000              # triangles a piece
 random.seed(4)
-INFO = json.load(open(os.path.join(ASSETS, 'ape-player.json'))); e = INFO['eyes']
-# The numbers below were written round the ape before rpgt's (Dec 30), eyes 0.703 up and 0.140 forward. The ape is put in
-# that place, K times its size, and what is made round it is put back at the end.
-K, NEW = 1.12, Vector((e[0], -e[2], e[1])); E = Vector((0, 0.1404, 0.7033))
+e = json.load(open(os.path.join(ASSETS, 'ape-player.json')))['eyes']
+E = Vector((e[0], -e[2], e[1]))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=os.path.join(ASSETS, 'ape-player.glb'))
 dg = bpy.context.evaluated_depsgraph_get()
 def grab(name):
-    o = bpy.data.objects[name].evaluated_get(dg); bm = bmesh.new(); bm.from_mesh(o.to_mesh()); bm.transform(Matrix.Translation(E) @ Matrix.Scale(K, 4) @ Matrix.Translation(-NEW) @ o.matrix_world); return bm
+    o = bpy.data.objects[name].evaluated_get(dg); bm = bmesh.new(); bm.from_mesh(o.to_mesh()); bm.transform(o.matrix_world); return bm
 headB, bodyB = grab('SM_ApePlayer_head'), grab('SM_ApePlayer_body')
 headT, bodyT = BVHTree.FromBMesh(headB), BVHTree.FromBMesh(bodyB)
-eyeR = INFO['eye']['r'] * K; EX = INFO['eye']['x'] * K; EYE = [Vector((s * EX, E.y, E.z)) for s in (-1, 1)]
+eyeR = 0.036; EYE = [Vector((s * 0.0735, E.y, E.z)) for s in (-1, 1)]
 for o in list(bpy.data.objects): bpy.data.objects.remove(o)
 
 # ---------- making shapes ----------
@@ -313,7 +311,7 @@ def mask():
     def f(P):
         d = np.full(len(P), 0.03); x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]; k = y > -0.015
         h = signed(headT, P[k], 0.045)
-        q = np.c_[x, y, z][k]; ex = (q[:, 0] - EX); ez = q[:, 2] - E.z
+        q = np.c_[x, y, z][k]; ex = (q[:, 0] - 0.0735); ez = q[:, 2] - E.z
         brow = np.exp(-((ez - 0.055 - 0.10 * (q[:, 0] - 0.07)) / 0.017) ** 2) * np.clip(1.25 - q[:, 0] / 0.17, 0, 1) * 0.017          # heavy brows
         cheek = np.exp(-((ez + 0.058 - 0.25 * (q[:, 0] - 0.09)) / 0.016) ** 2) * np.exp(-((q[:, 0] - 0.105) / 0.05) ** 2) * 0.013   # cheekbones
         ridge = np.exp(-(q[:, 0] / 0.012) ** 2) * np.clip((ez - 0.02) / 0.05, 0, 1) * 0.006
@@ -520,9 +518,9 @@ for o in objs:
     for p in o.data.polygons: p.material_index = 0
     for a in ('blood',): 
         if a in o.data.attributes: o.data.attributes.remove(o.data.attributes[a])
-    o.data.transform(Matrix.Scale(1 / K, 4) @ Matrix.Translation(-E)); o.data.calc_loop_triangles(); total += len(o.data.loop_triangles)
+    o.data.transform(Matrix.Translation(-E)); o.data.calc_loop_triangles(); total += len(o.data.loop_triangles)
 if 'COS_Cape' in PIECES:
-    d, c = PIECES['COS_Cape_cloth'], PIECES['COS_Cape']; v = (Vector(d['pivot']) - E) / K; d.data.transform(Matrix.Translation(-v)); d.location = v; d.parent = c; del d['pivot']
+    d, c = PIECES['COS_Cape_cloth'], PIECES['COS_Cape']; v = Vector(d['pivot']) - E; d.data.transform(Matrix.Translation(-v)); d.location = v; d.parent = c; del d['pivot']
 print('in all', total, 'triangles')
 if BLEND: bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(BLEND))
 bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_image_format='JPEG', export_jpeg_quality=88, export_attributes=False)
